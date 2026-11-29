@@ -22,6 +22,7 @@ its own `log`, `health` and `metrics` carry every component inside it, as a nati
 
 from __future__ import annotations
 
+import collections
 import itertools
 import sys
 from dataclasses import dataclass, field
@@ -108,6 +109,7 @@ class Binding:
     src: PortRef  # an Out of a sibling, or an input this System exposes
     at: str  # file:line of the add/wire call
     order: int
+    fan: bool = False  # one of several writers batch_wire fanned into this one input
 
 
 @dataclass
@@ -118,6 +120,7 @@ class _Block:
     wires: list[tuple] = field(default_factory=list)  # (component, inputs, file:line, order)
     exposes: list[tuple] = field(default_factory=list)  # (ports, renamed, file:line)
     returned: list[tuple] = field(default_factory=list)  # (what a wiring call returned, its component)
+    fans: list[tuple] = field(default_factory=list)  # batch_wire: (component, input, [sources], file:line, order)
 
 
 def is_role(component: Component) -> bool:
@@ -211,10 +214,35 @@ class System(Component):
     def __call__(self, *args: Any, **inputs: Any) -> Any:
         """Inside a parent's block, ports wire this System like any component. Outside, plain values run one step of
         every child in the derived order (one group, now() = 0.0), and the exposed Outs come back as forward's do.
-        Wiring returns its exposed outputs, as a component's call does."""
+        Wiring returns its *_out, as a component's call does: its exposed outputs and its own log, health, metrics."""
         if call_wires(self, args, inputs):
-            return self._lk_wired()
+            result = self.outputs
+            _blocks.stack[-1]._block.returned.append((result, self))
+            return result
         return self._lk_step(inputs)
+
+    def update(self, **inputs: Any) -> Any:
+        """Inline: one eager step of every child (as a call with values), returned as a NamedTuple of the exposed
+        outputs, None where nothing was sent; the same shape a leaf's update() returns."""
+        names = self._lk_output_names()
+        result = self._lk_step(inputs)
+        values = (result,) if len(names) == 1 else result if result is not None else (None,) * len(names)
+        return collections.namedtuple(f"{snake(self._lk.name).title().replace('_', '')}Outputs", names)(*values)
+
+    def batch_wire(self, *how: Any) -> None:
+        raise TypeError(f"{path(self)}.batch_wire(...): a System's inputs belong to the components inside it. Fix: "
+                        "batch_wire into the component inside it, and expose that input")
+
+    def _lk_fan(self, component: Component, name: str, sources: list[PortRef], at: str) -> None:
+        """Record `component.batch_wire(...)` for the close: several writers into one input."""
+        self._lk_join(component, at)
+        dst = PortRef(component, name)
+        dst_port = port_of(dst, at)
+        for src in sources:
+            if src.owner is not self:
+                self._lk_join(src.owner, at)
+                _check_types(dst, dst_port, src, port_of(src, at), at)
+        self._block.fans.append((component, name, list(sources), at, next(_ORDER)))
 
     def _lk_input_names(self) -> tuple[str, ...]:
         return tuple(name for name, (ref, _) in self._exposed.items() if not port_of(ref).output)
@@ -266,6 +294,9 @@ class System(Component):
                     problem("not_child", port=port, child=path(component), system=path(self), parent=parent, at=at)
                 )
             self._bind(component, inputs, at, order)
+        for component, name, sources, at, order in block.fans:
+            for src in sources:
+                self._bind(component, {name: src}, at, order, fan=True)
 
     def _lk_step(self, inputs: dict[str, Any]) -> Any:
         """One eager step: every leaf in the order one group derives, lagged inputs from the previous call, each
@@ -281,8 +312,9 @@ class System(Component):
             known = sorted(found.exposed_in)
             failures += [f"{path(self)} exposes no input {name!r}; its inputs: {known}" for name in unknown]
             raise ValueError(f"{path(self)}: cannot step:\n" + "\n".join(f"- {failure}" for failure in failures))
-        state = self.__dict__.setdefault("_lk_eager", {"latest": {}, "active": set()})
+        state = self.__dict__.setdefault("_lk_eager", {"latest": {}, "active": set(), "writes": {}, "read": {}})
         latest, before = state["latest"], dict(state["latest"])
+        writes, read, written_before = state["writes"], state["read"], dict(state["writes"])
         feeds = {(id(edge.dst), edge.dst_port): (id(edge.src), edge.src_port) for edge in found.edges}
         boundary = {(id(ref.owner), ref.name): name for name, refs in found.exposed_in.items() for ref in refs}
         for leaf in group.order:
@@ -295,10 +327,15 @@ class System(Component):
                 key = (id(leaf), name)
                 seen = before if type(leaf)._lk_ports[name].lagged else latest  # lagged: the previous step's value
                 values[name] = inputs.get(boundary[key]) if key in boundary else seen.get(feeds.get(key))
+                port = type(leaf)._lk_ports[name]
+                if port.fresh and key not in boundary:  # None unless written since its last read, as inproc (§15 A25)
+                    count = (written_before if port.lagged else writes).get(feeds.get(key), 0)
+                    values[name], read[key] = (values[name] if count != read.get(key, 0) else None), count
             result, outs = leaf.forward(**values), type(leaf)._lk_outs
             for port, value in zip(outs, (result,) if len(outs) == 1 else result or (None,) * len(outs)):
                 if value is not None:
                     latest[(id(leaf), port)] = value
+                    writes[(id(leaf), port)] = writes.get((id(leaf), port), 0) + 1
         exposed = [latest.get((id(ref.owner), ref.name)) for ref in found.exposed_out.values()]
         return exposed[0] if len(exposed) == 1 else tuple(exposed) if exposed else None
 
@@ -380,7 +417,9 @@ class System(Component):
         elif hasattr(System, name) or name == "params":
             raise ValueError(problem("member", port=f"{path(self)}.{name}", at=at))
 
-    def _bind(self, component: Component, inputs: dict[str, Any], at: str, order: int | None = None) -> None:
+    def _bind(
+        self, component: Component, inputs: dict[str, Any], at: str, order: int | None = None, fan: bool = False
+    ) -> None:
         for name, source in inputs.items():
             dst, src = PortRef(component, name), as_ref(source)
             dst_port, src_port = port_of(dst, at), port_of(src, at)
@@ -390,10 +429,10 @@ class System(Component):
             if not (sibling and src_port.output or src.owner is self and not src_port.output):
                 raise ValueError(problem("writer", port=dst, src=src, system=path(self), at=at))
             for binding in self._bindings:
-                if binding.dst == dst:
+                if binding.dst == dst and not (fan and binding.fan):
                     raise ValueError(problem("twice", port=dst, src=binding.src, first=binding.at, at=at))
             _check_types(dst, dst_port, src, src_port, at)
-            self._bindings.append(Binding(dst, src, at, next(_ORDER) if order is None else order))
+            self._bindings.append(Binding(dst, src, at, next(_ORDER) if order is None else order, fan))
 
 
 def _identifier(name: str, at: str) -> None:
@@ -502,7 +541,12 @@ def graph(top: System) -> Graph:
     while stack:
         systems.append(stack.pop())
         stack += [child for child in systems[-1]._children.values() if isinstance(child, System)]
-    writer = {binding.dst: binding for system in systems for binding in system._bindings}
+    writer = {binding.dst: binding for system in systems for binding in system._bindings if not binding.fan}
+    fans: dict[PortRef, list[Binding]] = {}  # batch_wire: an input with several writers
+    for system in systems:
+        for binding in system._bindings:
+            if binding.fan:
+                fans.setdefault(binding.dst, []).append(binding)
     exposed_as = {
         inner: (PortRef(system, name), at) for system in systems for name, (inner, at) in system._exposed.items()
     }
@@ -534,6 +578,11 @@ def graph(top: System) -> Graph:
             failures.append(problem("no_forward", child=path(leaf), at=leaf._lk.site))
         for name in type(leaf)._lk_ins:
             ref = PortRef(leaf, name)
+            if ref in fans:  # batch_wire: every writer's leaf Outs, fanned in to this one input
+                edges += [
+                    Edge(src.owner, src.name, leaf, name, b.at, b.order) for b in fans[ref] for src in leaf_outs(b.src)
+                ]
+                continue
             binding, outermost = find_writer(ref)
             if outermost.owner is top and binding is not None:
                 expose_at = exposed_as[ref][1]

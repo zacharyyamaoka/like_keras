@@ -2,9 +2,11 @@
 (README §2 there). Additive: a `forward` component is unchanged, and is the one-callback case.
 
 - Inside: `on_<input>(self, <input>: T) -> SomeOut` callbacks; the return NamedTuple's fields are the outputs it sends,
-  `-> None` sends nothing; ports are read from the class; `step(**tick)` runs it inline.
-- Outside: a positional port binds to the input of the same name; the call returns its output port (or a NamedTuple
-  of ports when several).
+  `-> None` sends nothing; ports are read from the class; `update(**tick)` runs it inline.
+- Outside (Zach, 2026-11-28): a positional port binds to the input of the same name; keyword and one-at-a-time wiring
+  stay; the call returns ONE object holding every output port, facility ports included (`world_model_out.state`).
+- Ports on the component: `.outputs`/`.o`, `.inputs`/`.i`; `batch_wire` fans one output of many into one input;
+  `update(**tick)` runs it inline; a System is called, updated and nested like a component.
 
     env -u VIRTUAL_ENV uv run --frozen --extra test pytest -q tests/test_inside_view.py
 """
@@ -18,7 +20,7 @@ import pytest
 
 import like_keras as lk
 from like_keras.component import PortRef
-from robot_msgs.std import Header
+from robot_msgs.std import Header, LogRecord
 
 
 @dataclasses.dataclass(frozen=True)
@@ -117,9 +119,9 @@ def test_ports_are_read_from_the_callbacks():
 
 def test_step_runs_inline_in_callback_order_and_none_sends_nothing():
     model = WorldModel(gain=0.3)
-    assert [model.step(**tick).state for tick in TICKS] == EXPECTED
-    assert model.activations == 1, "step() activates once, at its first call"
-    assert model.step(action=Action(1.0, 0.03)) == WorldModel.Outputs(state=None), "-> None sends nothing"
+    assert [model.update(**tick).state for tick in TICKS] == EXPECTED
+    assert model.activations == 1, "update() activates once, at its first call"
+    assert model.update(action=Action(1.0, 0.03)) == WorldModel.Outputs(state=None), "-> None sends nothing"
 
 
 def test_one_callback_is_a_plain_method_call():
@@ -135,9 +137,9 @@ def test_the_eager_call_runs_one_step_and_returns_the_value_as_forward_does():
 
 
 def test_a_forward_component_steps_inline_too():
-    assert Echo().step(value=Header(stamp=2.0)) == Echo.Outputs(out=Header(stamp=2.0))
-    with pytest.raises(TypeError, match=r"echo.step\(valu=...\): no such input; its inputs: value"):
-        Echo().step(valu=Header(stamp=2.0))
+    assert Echo().update(value=Header(stamp=2.0)) == Echo.Outputs(out=Header(stamp=2.0))
+    with pytest.raises(TypeError, match=r"echo.update\(valu=...\): no such input; its inputs: value"):
+        Echo().update(valu=Header(stamp=2.0))
 
 
 def test_several_callbacks_share_one_output_port_and_several_outputs_come_back_in_order():
@@ -156,7 +158,7 @@ def test_several_callbacks_share_one_output_port_and_several_outputs_come_back_i
             return self.Only(State(feedback.position, 0.0, feedback.stamp))
 
     assert Fuse._lk_outs == ("state", "confidence")
-    assert Fuse().step(feedback=Feedback(2.0, 1.0)) == Fuse.Outputs(state=State(2.0, 0.0, 1.0), confidence=None)
+    assert Fuse().update(feedback=Feedback(2.0, 1.0)) == Fuse.Outputs(state=State(2.0, 0.0, 1.0), confidence=None)
     assert Fuse()(obs=Obs(1.0, 0.0)) == (State(1.0, 0.0, 0.0), 1.0)
 
 
@@ -274,7 +276,7 @@ def test_returning_something_else_at_run_time_names_the_tuple():
             return State(0.0, 0.0, 0.0)  # forgot the NamedTuple
 
     with refused(r"liar.on_obs returned State, not its Out1.*Fix: return self.Out1\(state=...\)"):
-        Liar().step(obs=Obs(0.0, 0.0))
+        Liar().update(obs=Obs(0.0, 0.0))
 
 
 # ---------------------------------------------------------------- outside: name-matched positional ports
@@ -351,15 +353,17 @@ def test_positional_values_and_ports_keep_main_s_refusals():
             Echo()(Header(stamp=0.0))
 
 
-def test_the_call_returns_its_output_port():
+def test_the_call_returns_one_object_holding_every_output_port():
     with lk.System("cell") as s:
         clock, echo = Clock(), Echo()
-        out = echo(clock.value)
-        s.expose(out)
-    assert out == PortRef(echo, "out") and s._exposed["out"][0] == out
+        echo_out = echo(clock.value)
+        s.expose(echo_out.out)
+    assert echo_out.out == PortRef(echo, "out") and s._exposed["out"][0] == echo_out.out
+    assert echo_out._fields == ("out", "log", "health", "metrics"), "data outputs first, then the facility ports"
+    assert echo_out.log == PortRef(echo, "log") and echo_out == echo.outputs == echo.o
 
 
-def test_several_outputs_return_a_named_tuple_of_ports():
+def test_unpacking_works_but_attribute_access_is_the_stable_form():
     class Split(lk.Component):
         value = lk.In(Header)
         first = lk.Out(Header)
@@ -370,31 +374,131 @@ def test_several_outputs_return_a_named_tuple_of_ports():
 
     with lk.System("cell"):
         clock, split = Clock(), Split()
-        outs = split(clock.value)
-        first, second = outs
-    assert outs.first == first == PortRef(split, "first") and outs.second == second == PortRef(split, "second")
+        split_out = split(clock.value)
+        first, second, log, health, metrics = split_out  # shifts if Split gains an output: read by attribute
+    assert (first, second, log) == (split_out.first, split_out.second, split_out.log) == (
+        PortRef(split, "first"), PortRef(split, "second"), PortRef(split, "log"))
 
 
-def test_a_chained_call_names_the_component_after_the_variable_holding_its_output():
+def test_inputs_and_outputs_on_the_component_and_their_short_forms():
+    model = WorldModel()
+    assert model.inputs == model.i and model.i._fields == ("action", "feedback", "obs")
+    assert model.i.obs == PortRef(model, "obs") and model.o.state == model.outputs.state == PortRef(model, "state")
+
+
+def test_wiring_one_input_at_a_time_and_by_keyword_build_the_same_graph():
+    def one_at_a_time() -> lk.System:
+        with lk.System("cell") as s:
+            sensors, actor, actuators = Source(), ActorStub(), ActuatorsStub()
+            world_model = WorldModel()
+            world_model(obs=sensors.o.obs)
+            world_model(actuators.o.feedback)
+            world_model.i  # noqa: B018  (reading ports wires nothing)
+            world_model(action=actor.o.action)
+            actor(world_model.o.state)
+            actuators(actor.o.action)
+        return s
+
+    assert sheet(one_at_a_time()) == sheet(build("named"))
+
+
+def test_a_chained_call_names_the_component_after_the_variable_holding_its_out():
     with lk.System("cell") as s:
         clock = Clock()
-        last = Echo()(value=Echo()(clock.value))  # echo.out feeds value: the names differ, so it is named
-        s.expose(last)
+        last = Echo()(value=Echo()(clock.value).out)  # echo.out feeds value: the names differ, so it is named
+        s.expose(last.out)
     assert sorted(s._children) == ["clock", "echo", "last"] and s._exposed["out"][0].owner is s.last
 
 
-def test_a_system_binds_positional_ports_by_exposed_name_and_returns_its_exposed_outputs():
+def test_a_system_binds_positional_ports_by_exposed_name_and_returns_its_out():
     def box() -> lk.System:
         with lk.System("box") as b:
             echo = Echo()
-            b.expose(echo.value, echo.out)
+            b.expose(echo.i.value, echo.o.out)
         return b
 
     with lk.System("cell") as s:
         clock, inner = Clock(), box()
-        out = inner(clock.value)
-    assert out == PortRef(inner, "out")
+        inner_out = inner(clock.value)
+    assert inner_out.out == PortRef(inner, "out") and inner_out.log == PortRef(inner, "log")
+    assert inner.i.value == PortRef(inner, "value")
     assert [(b.dst.name, b.src.name) for b in s._bindings] == [("value", "value")]
+
+
+def test_a_system_updates_inline_like_a_component():
+    with lk.System("box") as box:
+        model = WorldModel(gain=0.3)
+        box.expose(model.i.obs, model.i.action, model.i.feedback, model.o.state)
+    assert [box.update(**tick).state for tick in TICKS] == EXPECTED
+
+
+# ---------------------------------------------------------------- generated __init__ and __call__
+
+
+def test_init_and_call_are_generated_from_params_and_callbacks():
+    import inspect
+
+    init, call = inspect.signature(WorldModel), inspect.signature(WorldModel.__call__)
+    assert str(init) == "(*, gain: 'float' = 0.3)"
+    assert list(call.parameters) == ["self", "action", "feedback", "obs"] and call.return_annotation == "WorldModelOut"
+    assert "WorldModelOut(state, log, health, metrics)" in WorldModel.__call__.__doc__
+    with pytest.raises(TypeError, match="gian"):
+        WorldModel(gian=0.1)
+
+
+# ---------------------------------------------------------------- batch_wire
+
+
+class Logger(lk.Component):
+    record = lk.In(LogRecord, queue=64)  # its only input: batch_wire(".log", ...) feeds it
+
+    def activate(self) -> None:
+        self.paths: list[str] = []
+
+    def on_record(self, record: LogRecord) -> None:
+        self.paths.append(record.path)
+
+
+class Talker(lk.Component):
+    value = lk.Out(Header)
+
+    def forward(self):
+        self.log.info("tick")
+        return Header(stamp=self.now())
+
+
+def test_batch_wire_fans_one_output_of_many_into_one_input_either_order(tmp_path):
+    def talkers() -> lk.System:
+        with lk.System("talkers") as t:
+            first, second = Talker(), Talker()
+            t.expose(first.value)
+        return t
+
+    with lk.System("cell") as s:
+        alone, group, logger, other = Talker(), talkers(), Logger(), Logger()
+        logger.batch_wire(".log", [alone, group])
+        other.batch_wire([alone], ".log")
+    dep = lk.Deployment(s, realtime=False)
+    dep.place(s.alone, s.group, hz=10)
+    dep.place(s.logger)
+    dep.place(s.other)
+    try:
+        dep.start(until=0.25)
+    finally:
+        dep.stop()
+    assert sorted(set(s.logger.paths)) == ["cell.alone", "cell.group.first", "cell.group.second"]
+    assert s.logger.paths.count("cell.alone") == s.other.paths.count("cell.alone") >= 3
+
+
+def test_batch_wire_refuses_a_member_without_the_output_naming_it():
+    with refused(r"logger.batch_wire\('.state', ...\): echo has no output 'state'; its outputs: out, log, health, "
+                 r"metrics .*Fix: drop it"):
+        with lk.System("cell"):
+            echo, logger = Echo(), Logger()
+            logger.batch_wire(".state", [echo])
+    with refused(r"it takes one port name and one list of components"):
+        with lk.System("cell"):
+            Logger().batch_wire(".log")
 
 
 # ---------------------------------------------------------------- wired: per arrival, on a backend

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import collections
 import dataclasses
+import functools
 import inspect
 import logging
 import os
@@ -23,7 +24,8 @@ ABI = 1
 STANDARD_METRICS = frozenset({"steps", "step_p50_s", "step_p99_s", "step_max_s", "period_error_p99_s", "overruns"})
 PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
 FACILITY_PORTS = ("log", "health", "metrics")
-MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "step"})
+MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
+                     "batch_wire", "inputs", "outputs", "i", "o"})
 
 
 def site(depth: int = 2) -> str:
@@ -301,7 +303,7 @@ class Component:
         cls._lk_ports = ports
         cls._lk_ins = tuple(name for name, port in ports.items() if not port.output)
         cls._lk_outs = tuple(name for name, port in ports.items() if port.output and name not in FACILITY_PORTS)
-        if "Outputs" not in vars(cls) and (cls._lk_ins or cls._lk_outs):  # what step() returns (I1); a System has none
+        if "Outputs" not in vars(cls) and (cls._lk_ins or cls._lk_outs):  # what update() returns; a System has none
             cls.Outputs = collections.namedtuple(f"{cls.__name__}Outputs", cls._lk_outs)
         if not (dataclasses.is_dataclass(cls.Params) and cls.Params.__dataclass_params__.frozen):
             raise TypeError(f"{cls.__qualname__}.Params must be a @dataclasses.dataclass(frozen=True)")
@@ -353,30 +355,81 @@ class Component:
 
     def __call__(self, *args: Any, **inputs: Any) -> Any:
         """Eager: forward on plain values, now() = 0.0, no backend, no thread (a component tested alone). Inside
-        `with lk.System(...)` the same call with ports is the wiring, `planner(state=arm.state)` or by name-matched
-        position `planner(arm.state)`, and returns the outputs: its one output port, or a NamedTuple of them (P1 and
-        the inside-view outside rule)."""
+        `with lk.System(...)` the same call with ports is the wiring: `planner(state=arm.state)`, or by name-matched
+        position `planner(arm.state)`, all inputs at once or one at a time. It returns ONE object holding every output
+        port, the facility ports included: `planner_out.trajectory`, `planner_out.log` (the outside rule). Read it by
+        attribute: unpacking works, but a new output port shifts it."""
         if call_wires(self, args, inputs):
-            return self._lk_wired()
+            result = self.outputs
+            open_block()._block.returned.append((result, self))  # names a component nobody holds after its *_out
+            return result
         if type(self)._lk_callbacks:
             self._lk_activate_inline()
         self._lk.now = 0.0
         return self.forward(**inputs)
 
-    def step(self, **inputs: Any) -> Any:
+    @property
+    def outputs(self) -> Any:
+        """Every output port, by name, for wiring (never data): `world_model.outputs.state`; the call returns it too.
+        Its data outputs first, then the facility ports log, health and metrics."""
+        names = (*self._lk_output_names(), *FACILITY_PORTS)
+        return _ports_type(type(self).__name__ + "Out", names)(*(PortRef(self, name) for name in names))
+
+    @property
+    def inputs(self) -> Any:
+        """Every input port, by name, for wiring one at a time or a DAG: `world_model.inputs.obs`."""
+        names = self._lk_input_names()
+        return _ports_type(type(self).__name__ + "In", names)(*(PortRef(self, name) for name in names))
+
+    o = outputs  # the short forms: world_model.o.state, world_model.i.obs
+    i = inputs
+
+    def update(self, **inputs: Any) -> Any:
         """Inline, as plain Python: one step on this tick's values (an input left out did not arrive), no graph, no
         backend, no thread; activate() runs before the first. Each on_<input> callback whose input arrived runs, in
         definition order (I1), else forward. Returns `type(self).Outputs`, None where nothing was sent."""
         cls = type(self)
         unknown = [name for name in inputs if name not in cls._lk_ins]
         if unknown:
-            raise TypeError(f"{path(self)}.step({unknown[0]}=...): no such input; its inputs: "
+            raise TypeError(f"{path(self)}.update({unknown[0]}=...): no such input; its inputs: "
                             f"{', '.join(cls._lk_ins) or 'none'}")
         self._lk_activate_inline()
         self._lk.now = 0.0
         result, outs = self.forward(**{name: inputs.get(name) for name in cls._lk_ins}), cls._lk_outs
         values = (result,) if len(outs) == 1 else result if result is not None else (None,) * len(outs)
         return cls.Outputs(*values)
+
+    def batch_wire(self, *how: Any) -> None:
+        """Fan one named output of many components into one input of this one, inside a block:
+        `logger.batch_wire(".log", [planner, arm, cell])`, or `aggregator.batch_wire([planner, arm], ".health")`. The
+        input is the one of the same name, else this component's only input. A System in the list contributes its
+        own port of that name: for log, health and metrics, that is every component inside it (CONTRACT §15 A21)."""
+        at, name = user_site(), self._lk.name
+        names = [item for item in how if isinstance(item, str)]
+        members = [item for item in how if isinstance(item, (list, tuple))]
+        if len(how) != 2 or len(names) != 1 or len(members) != 1:
+            raise TypeError(f"{name}.batch_wire{how!r} (at {at}): it takes one port name and one list of components. "
+                            f"Fix: {name}.batch_wire('.log', [a, b])")
+        port, block = names[0].removeprefix("."), open_block()
+        if block is None:
+            raise TypeError(f"{name}.batch_wire(...) outside a System (at {at}): it wires. Fix: call it inside "
+                            '`with lk.System("...") as s:`')
+        ins = self._lk_input_names()
+        target = port if port in ins else ins[0] if len(ins) == 1 else None
+        if target is None:
+            raise TypeError(f"{name}.batch_wire({names[0]!r}, ...) (at {at}): {name} has inputs "
+                            f"{', '.join(ins) or 'none'}, none named {port!r}. Fix: give it one input, or one "
+                            f"named {port}")
+        sources = []
+        for member in members[0]:
+            if not isinstance(member, Component):
+                raise TypeError(f"{name}.batch_wire: {member!r} is not a component (at {at})")
+            if port not in (*member._lk_output_names(), *FACILITY_PORTS):
+                raise TypeError(f"{name}.batch_wire({names[0]!r}, ...): {member._lk.name} has no output {port!r}; its "
+                                f"outputs: {', '.join((*member._lk_output_names(), *FACILITY_PORTS))} (at {at}). "
+                                "Fix: drop it from the list, or wire it on its own")
+            sources.append(PortRef(member, port))
+        block._lk_fan(self, target, sources, at)
 
     def _lk_activate_inline(self) -> None:
         if not self.__dict__.get("_lk_inline_active"):
@@ -389,21 +442,6 @@ class Component:
     def _lk_output_names(self) -> tuple[str, ...]:
         return type(self)._lk_outs
 
-    def _lk_wired(self) -> Any:
-        """What a wiring call returns: its one output port, else a NamedTuple of them (`state, confidence = ...`).
-        The open block keeps it, so a component nobody holds is named after the variable holding its output."""
-        names = self._lk_output_names()
-        refs = [PortRef(self, name) for name in names]
-        if len(refs) == 1:
-            result = refs[0]
-        else:
-            fields = getattr(type(self), "Outputs", None)
-            if fields is None or getattr(fields, "_fields", None) != tuple(names):
-                fields = collections.namedtuple(f"{type(self).__name__}Outputs", names)
-            result = fields(*refs)
-        open_block()._block.returned.append((result, self))
-        return result
-
     def __getattr__(self, name: str):
         if name.startswith("_"):
             raise AttributeError(name)
@@ -412,6 +450,12 @@ class Component:
 
     def _lk_params(self) -> dict[str, Any]:
         return dataclasses.asdict(self.params)
+
+
+@functools.cache
+def _ports_type(name: str, fields: tuple[str, ...]) -> type:
+    """The NamedTuple of a component's ports (`WorldModelOut`, `WorldModelIn`), one class per name and fields."""
+    return collections.namedtuple(name, fields)
 
 
 def _read_callbacks(cls: type) -> None:
@@ -499,6 +543,46 @@ def _read_callbacks(cls: type) -> None:
     cls._lk_callbacks = tuple(callbacks)
     cls._lk_returns = returns  # input -> the NamedTuple its callback returns, None for `-> None`
     cls.forward = _forward_from_callbacks
+    _generate_signatures(cls, callbacks, declared, outputs)
+
+
+def _generate_signatures(cls: type, callbacks: dict[str, Any], declared: dict[str, _Port], outputs: dict) -> None:
+    """`__init__` and `__call__`, generated from Params and the callbacks (Zach, 2026-11-28: the author writes only
+    Params, activate and on_<input>): the same behaviour as Component's, with signatures and docs that name this
+    class's params, inputs and outputs, so help(), the IDE and an agent see them without reading the callbacks."""
+    Parameter = inspect.Parameter
+    self_parameter = Parameter("self", Parameter.POSITIONAL_ONLY)
+    shown = {name: getattr(cls, name).type for name in callbacks}
+    outs = ", ".join((*outputs, *FACILITY_PORTS))
+
+    def __call__(self, *args: Any, **inputs: Any) -> Any:
+        return Component.__call__(self, *args, **inputs)
+
+    __call__.__signature__ = inspect.Signature(
+        [self_parameter, *(Parameter(name, Parameter.POSITIONAL_OR_KEYWORD, default=None,
+                                     annotation=f"PortRef | {getattr(kind, '__name__', kind)}")
+                           for name, kind in shown.items())],
+        return_annotation=f"{cls.__name__}Out",
+    )
+    __call__.__doc__ = (f"Inside `with lk.System(...)`: wire {', '.join(shown)} (ports, by keyword or by name-matched "
+                        f"position) and return {cls.__name__}Out({outs}). Outside: one eager step on values.")
+    __call__.__qualname__ = f"{cls.__qualname__}.__call__"
+    cls.__call__ = __call__
+    if "__init__" in vars(cls) or not dataclasses.is_dataclass(cls.Params):
+        return
+
+    def __init__(self, **params: Any) -> None:
+        Component.__init__(self, **params)
+
+    __init__.__signature__ = inspect.Signature([
+        self_parameter,
+        *(Parameter(field.name, Parameter.KEYWORD_ONLY, annotation=field.type,
+                    default=Parameter.empty if field.default is dataclasses.MISSING else field.default)
+          for field in dataclasses.fields(cls.Params)),
+    ])
+    __init__.__doc__ = f"{cls.__name__}(**Params): frozen params; state is made in activate()."
+    __init__.__qualname__ = f"{cls.__qualname__}.__init__"
+    cls.__init__ = __init__
 
 
 def _forward_from_callbacks(self, **inputs: Any) -> Any:

@@ -1,13 +1,18 @@
-"""The inside view (I1) and the outside rule, on one component: a world model that fuses what the sensors saw, what
-the actor commanded and what the actuators measured into one state.
+"""The inside view (I1) and the outside rule (Zach, 2026-11-28), on one component: a world model that fuses what the
+sensors saw, what the actor commanded and what the actuators measured into one state.
 
-- I1, the inside: `WorldModel` has one `on_<input>` callback per input. Each callback's parameter is its input and
-  type; its return annotation is a NamedTuple declared beside it, the outputs it sends (`-> None` sends nothing). The
-  state lives on `self`, next to the callbacks that change it.
-- The outside rule: `state = world_model(sensors.obs, actor.action, actuators.feedback)`. Each positional port binds
-  to the input of the same name, and the call returns the output port.
-- Inline: the same class runs as plain Python, `WorldModel().step(obs=..., action=..., feedback=...)`, with no graph,
-  backend or thread; and wired, on inproc in lockstep, it sends the same states.
+1. Inside: `WorldModel` writes only Params, activate and one `on_<input>` callback per input. Each callback's return
+   annotation is a NamedTuple declared beside it: the outputs it sends (`-> None` sends nothing). The state lives on
+   `self`. `__init__` and `__call__` are generated from them (`help(WorldModel)` shows `gain`, the inputs, the outputs).
+2. Outside: `world_model_out = world_model(sensors.obs, actor.action, actuators.feedback)`. Each positional port binds
+   to the input of its own name; keywords and one input at a time work too. The call returns ONE object holding every
+   output port, the facility ports included: `world_model_out.state`, `world_model_out.log`. Read it by attribute:
+   unpacking works, but a new output port would shift it.
+3. Ports on the component: `world_model.o.state` (`.outputs`) and `world_model.i.obs` (`.inputs`).
+4. `log_sink.batch_wire(".log", [sensors, actor, actuators])`: one output of many, into one input.
+5. Inline: `WorldModel().update(obs=..., action=..., feedback=...)`, no graph, backend or thread.
+6. A System is a component: `estimator()` wires a world model inside, exposes its ports, and is then called, updated
+   and nested exactly as the world model is.
 
 Its peers are scripted stand-ins (they replay SCRIPT), written with `forward`: the one-callback case, unchanged.
 The proposal: ~/like_keras_agent/proposals/inside-view/I1-callback-class.md.
@@ -19,6 +24,8 @@ from __future__ import annotations
 
 import dataclasses
 from typing import Any, NamedTuple
+
+from robot_msgs.std import LogRecord
 
 import like_keras as lk
 
@@ -105,7 +112,7 @@ SCRIPT: list[dict[str, Any]] = [  # per tick, what each peer publishes (absent: 
 
 
 class Scripted(lk.Component):
-    """Replays one SCRIPT column, one row per step; None (nothing sent) once the script ends."""
+    """Replays one SCRIPT column, one row per step (logging what it sent); None once the script ends."""
 
     def activate(self) -> None:
         self.tick = 0
@@ -113,6 +120,8 @@ class Scripted(lk.Component):
     def replay(self, column: str) -> Any:
         row = SCRIPT[self.tick] if self.tick < len(SCRIPT) else {}
         self.tick += 1
+        if column in row:
+            self.log.info("sent %s", column)
         return row.get(column)
 
 
@@ -149,44 +158,104 @@ class Probe(lk.Component):
         self.seen.append(state)
 
 
-# ---------------------------------------------------------------- outside, inline, wired
+class LogSink(lk.Component):
+    """Keeps (path, message) of every log record fanned into it."""
+
+    record = lk.In(LogRecord, queue=64)  # WHY a queue: several writers per tick, and each record counts
+
+    def activate(self) -> None:
+        self.records: list[tuple[str, str]] = []
+
+    def on_record(self, record: LogRecord) -> None:
+        self.records.append((record.path, record.message))
+
+
+# ---------------------------------------------------------------- outside: flat, and nested (a System is a component)
 
 
 def cell(gain: float = 0.3) -> lk.System:
     with lk.System("cell") as s:
         sensors, actor, actuators = Sensors(), Actor(), Actuators()
-        world_model, probe = WorldModel(gain=gain), Probe()
-        state = world_model(sensors.obs, actor.action, actuators.feedback)  # the call is the wiring
-        action = actor(state)
-        feedback = actuators(action)  # closes the loop
-        probe(state)
-    assert feedback == s.actuators.feedback  # the call returned the output port
+        world_model, probe, log_sink = WorldModel(gain=gain), Probe(), LogSink()
+        world_model_out = world_model(sensors.obs, actor.action, actuators.feedback)  # the call is the wiring
+        actor_out = actor(world_model_out.state)
+        actuators(actor_out.action)  # closes the loop
+        probe(state=world_model.o.state)  # a port read off the component: the same port the call returned
+        log_sink.batch_wire(".log", [sensors, actor, actuators])
     return s
 
 
+def estimator(gain: float = 0.3) -> lk.System:
+    """A world model boxed as a System: its inside is call-style wiring, its ports are the ones it exposes."""
+    with lk.System("estimator") as s:
+        world_model = WorldModel(gain=gain)
+        s.expose(world_model.i.obs, world_model.i.action, world_model.i.feedback, world_model.o.state)
+    return s
+
+
+def nested_cell(gain: float = 0.3) -> lk.System:
+    with lk.System("cell") as s:
+        sensors, actor, actuators = Sensors(), Actor(), Actuators()
+        box, probe, log_sink = estimator(gain), Probe(), LogSink()
+        box_out = box(sensors.obs, actor.action, actuators.feedback)  # called exactly as the world model is
+        actor_out = actor(box_out.state)
+        actuators(actor_out.action)
+        probe(box_out.state)
+        log_sink.batch_wire([sensors, actor, actuators, box], ".log")  # the other order; a System brings its members'
+    return s
+
+
+# ---------------------------------------------------------------- inline and wired
+
+
 def inline(gain: float = 0.3) -> list[State | None]:
-    """Plain Python: no graph, no backend, no thread. One step(**tick) per SCRIPT row."""
+    """Plain Python: no graph, no backend, no thread. One update(**tick) per SCRIPT row."""
     model = WorldModel(gain=gain)
-    return [model.step(**tick).state for tick in SCRIPT]
+    return [model.update(**tick).state for tick in SCRIPT]
 
 
-def wired(gain: float = 0.3) -> list[State]:
-    """The cell on inproc in lockstep, one group at 100 Hz, for as many steps as SCRIPT has rows."""
-    s = cell(gain)
+def inline_system(gain: float = 0.3) -> list[State | None]:
+    """The boxed world model, inline: a System updates as a component does."""
+    box = estimator(gain)
+    return [box.update(**tick).state for tick in SCRIPT]
+
+
+def inline_logs() -> list[tuple[str, str]]:
+    """What the three peers log over SCRIPT, run inline: each peer's own records, as the cell names them."""
+    records = []
+    for name, peer, column in (("sensors", Sensors(), "obs"), ("actor", Actor(), "action"),
+                               ("actuators", Actuators(), "feedback")):
+        peer.activate()
+        for _ in SCRIPT:
+            if peer.replay(column) is not None:
+                records.append((f"cell.{name}", f"sent {column}"))
+    return records
+
+
+def wired(build=cell, gain: float = 0.3) -> dict[str, list]:
+    """The cell on inproc in lockstep, one group at 100 Hz for as many steps as SCRIPT has rows; the log sink
+    rate-less (one step per record)."""
+    s = build(gain)
+    leaves = [child for name, child in s._children.items() if name != "log_sink"]
     dep = lk.Deployment(s, realtime=False)
-    dep.place(s.sensors, s.actor, s.actuators, s.world_model, s.probe, hz=100)
+    dep.place(*leaves, hz=100)
+    dep.place(s.log_sink)
     try:
         dep.start(until=(len(SCRIPT) - 0.5) / 100)
     finally:
         dep.stop()
-    return list(s.probe.seen)
+    return {"states": list(s.probe.seen), "logs": list(s.log_sink.records)}
 
 
 def main() -> None:
     cell().summary()
+    nested_cell().summary()
+    flat, nested = wired(cell), wired(nested_cell)
     print("inline:", *inline(), sep="\n  ")
-    print("wired: ", *wired(), sep="\n  ")
-    print("wired == inline:", wired() == inline())
+    print("wired: ", *flat["states"], sep="\n  ")
+    print("wired == inline:", flat["states"] == inline())
+    print("nested wired == system inline == inline:", nested["states"] == inline_system() == inline())
+    print("batch_wire logs == inline logs:", sorted(flat["logs"]) == sorted(inline_logs()))
 
 
 if __name__ == "__main__":
