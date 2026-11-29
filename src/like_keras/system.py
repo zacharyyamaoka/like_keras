@@ -709,7 +709,8 @@ def port_of(ref: PortRef, at: str = ""):
         return port_of(owner._exposed[ref.name][0], at)
     if isinstance(owner, System) and ref.name in FACILITY_PORTS:
         return vars(Component)[ref.name]
-    port = None if isinstance(owner, System) else type(owner)._lk_ports.get(ref.name)
+    # A System's own class ports beyond the facilities: a Deployment's declared ports nothing inside backs (A58)
+    port = type(owner)._lk_ports.get(ref.name)
     if port is None:
         ports = owner._exposed if isinstance(owner, System) else type(owner)._lk_ports
         ins = [name for name in ports if not port_of(PortRef(owner, name)).output]

@@ -176,7 +176,8 @@ def test_a_scene_alone_is_fine_on_a_real_deployment():
 
 def test_a_deployment_declares_its_outside_ports_and_wires_none_yet():
     # A57 (Zach, 2026-11-29): "a deployment actually is just as much a system as everything else. it also has ad hoc
-    # connections but we 100% need the ports as well". Declared, listed, not wired: still not a Component.
+    # connections but we 100% need the ports as well". Declared and listed here; A58 made them real ports of a
+    # Deployment that is a System (tests/test_deployment_is_system.py).
     dep = deployed(cell(), scene=SCENE)
     listed = {(port.name, port.direction, port.link) for port in dep.ports}
     assert listed == {
@@ -192,5 +193,5 @@ def test_a_deployment_declares_its_outside_ports_and_wires_none_yet():
 
     known = robot_msgs.message_types()
     assert all(port.type in known for port in dep.ports if port.type is not None)
-    assert not isinstance(dep, lk.Component) and not hasattr(type(dep), "_lk_ports")
-    assert "ports" not in dep.describe()  # declared, not wired: the datasheet (and its hash) is unchanged
+    assert isinstance(dep, lk.System)  # A58 (was: not a Component, A57)
+    assert "ports" not in dep.describe()  # nothing wired outside: the datasheet (and its hash) is unchanged

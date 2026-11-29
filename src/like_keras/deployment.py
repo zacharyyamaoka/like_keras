@@ -31,7 +31,9 @@ from like_keras.component import (
     FACILITY_PORTS,
     Component,
     ComponentState,
+    In,
     Migration,
+    Out,
     PortRef,
     _Health,
     _Log,
@@ -43,7 +45,19 @@ from like_keras.component import (
     site,
     type_name,
 )
-from like_keras.system import Edge, Graph, System, graph, leaves_of, out_leaves, port_of, problem
+from like_keras.system import (
+    _ORDER,
+    Binding,
+    Edge,
+    Graph,
+    System,
+    _check_types,
+    graph,
+    leaves_of,
+    out_leaves,
+    port_of,
+    problem,
+)
 
 VERSION = "0.1.0"
 # WHY 22: on this machine a shared transport daemon runs there and has stalled for up to 4 s (CONTRACT §4.3 check 4).
@@ -88,9 +102,9 @@ class Plan:
 # Deployment is a System whose ONLY outside ports are declared ones (operator user_request/user_response, uplink of
 # Dx/logs/episodes, downlink of updates). Connections onto a declared port can be made at runtime (many users on the
 # one operator port); adding a port at runtime is not allowed, and ad-hoc sessions (a browser user) enter through a
-# sensor inside (`dep.live.connect`, A56). Replacing the system still means a new Deployment. DECLARED, NOT WIRED
-# (A57): `Deployment.ports` lists them so a fleet can read the shape; no backend carries them yet, and this class is
-# still not a Component. The fleet design is like_keras reports/fleet-architecture-2026-11-29.html.
+# sensor inside (`dep.live.connect`, A56). Replacing the system still means a new Deployment. `Deployment.ports` lists
+# them so a fleet can read the shape; since A58 they are also real ports of the Deployment, which is a System (the WHY
+# at `class Deployment`). The fleet design is like_keras reports/fleet-architecture-2026-11-29.html.
 @dataclass(frozen=True)
 class DeclaredPort:
     """One declared outside port of a Deployment (A57): its name, "in" or "out" (seen from the deployment), the link it
@@ -113,8 +127,29 @@ DEPLOYMENT_PORTS = (
 )
 
 
-class Deployment:
-    ports: tuple[DeclaredPort, ...] = DEPLOYMENT_PORTS  # A57: declared, not wired (the WHY above)
+# What backs a declared port the System inside does not expose under its name: its own facility ports (A21), which
+# carry every component inside it, are the uplink's diagnostics and logs.
+_FACILITY_BACKING = {"diagnostics": "health", "logs": "log"}
+
+
+# WHY a System (A58; Zach, 2026-11-29): "a deployment actually is just as much a system as everything else. it also
+# has ad hoc connections but we 100% need the ports as well", and "a deployment is yes another system. its a type of
+# system ... A fleet is also a system". So `dep.updates`, `dep.diagnostics`, ... are ports like any component's: each
+# declared port is the System inside's exposed port of that name (diagnostics and logs default to its health and log),
+# and a declared port it does not back is still a port, with nothing inside behind it. Components outside the robot
+# (the company's uplink, an operator) are children of the Deployment, not of the System it deploys, and are wired to
+# these ports with `dep.live` (`live.add(..., into=dep)`, `live.connect(out, dep.updates)`), running or not. The
+# System inside is not re-parented: its paths, its datasheet and its hash are what they were. NOT a port and not in
+# the constructor: the scenario ("Scenario shouldn't be apart of deployment"): `dep.reset(scenario)`, sim-only (A55).
+class Deployment(System):
+    ports: tuple[DeclaredPort, ...] = DEPLOYMENT_PORTS  # A57: what a fleet reads; the ports themselves follow
+    # A58: the declared ports as ports (In/Out), so each is a port of every deployment. No message type yet: object.
+    user_request = In("interaction/UserRequest", optional=True)
+    user_response = Out("interaction/UserResponse")
+    diagnostics = Out("std/DiagnosticRecord")
+    logs = Out("std/LogRecord")
+    episodes = Out(object)
+    updates = In(object, optional=True)
 
     def __init__(
         self,
@@ -133,7 +168,9 @@ class Deployment:
         `self.scene` and in the datasheet; nothing pushes it into components (hand it to the mind as Config).
         A scenario is not given here: it changes while the deployment stays the same, so it goes in through
         `reset(scenario)` (A55, revised)."""
-        self._system, self._backend, self._realtime, self._at = system, backend, realtime, site()
+        at = site()
+        super().__init__("deployment")  # A58: a System; its children are the components outside the robot
+        self._system, self._backend, self._realtime, self._at = system, backend, realtime, at
         self.scene, self.scenario = scene, None
         self._places: list[tuple[tuple[Component, ...], dict[str, Any], str]] = []
         self._recordings: list[tuple[str, list[PortRef], str]] = []
@@ -143,9 +180,104 @@ class Deployment:
         self._stopping = threading.RLock()  # a stop in progress on another thread finishes before a signal ends us
         # WHY resolved here, not in the System (P5): the System wires roles and stays the same in sim, on the robot
         # and in a test; which implementation runs is this deployment's one line. `cell.arm` reads the bound one.
-        self._bind = None if bind is None else dict(bind)
-        self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._bind or {}, self._at)
+        self._binds = None if bind is None else dict(bind)
+        self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._binds or {}, self._at)
         _apply(system, self._swaps)
+        self._declare()
+
+    def _declare(self) -> None:
+        """A58: back each declared port with the deployed System's exposed port of its name (diagnostics and logs:
+        its own health and log); refuse one exposed the wrong way round or with another message type."""
+        exposed = {}
+        for declared in DEPLOYMENT_PORTS:
+            given = getattr(self._system, "_exposed", {})  # a leaf deployed alone exposes nothing
+            inner = declared.name if declared.name in given else _FACILITY_BACKING.get(declared.name)
+            if inner is None:
+                continue
+            ref = PortRef(self._system, inner)
+            port = port_of(ref)
+            wrong = port.output != (declared.direction == "out")
+            if wrong or declared.type is not None and type_name(port.type) != declared.type:
+                raise TypeError(f"{ref!r} backs the deployment's {declared.direction} port {declared.name!r} "
+                                f"({declared.type or 'any type'}), but it is {_side(port)} (Deployment at {self._at}). "
+                                f"Fix: expose {declared.name!r} as {'an Out' if declared.direction == 'out' else 'an In'}"
+                                f" of {declared.type or 'any type'}, or give the port another name")
+            exposed[declared.name] = (ref, self._at)
+        self._exposed = exposed
+
+    def wire(self, component: Component, **inputs: PortRef) -> None:
+        """Bind inputs of an outside component, or (`dep.wire(dep, updates=company.software)`) a declared input."""
+        if component is self:
+            self._bind(self, inputs, site())
+            return
+        super().wire(component, **inputs)
+
+    def _bind(self, component: Component, inputs: dict[str, Any], at: str, order: int | None = None,
+              fan: bool = False) -> None:
+        """A58: outside, a writer is an outside component's Out or one of this deployment's declared Outs; a declared
+        In is written by an outside component's Out."""
+        for name, source in inputs.items():
+            if isinstance(source, (list, tuple)):
+                fanned = next(_ORDER) if order is None else order
+                for port in source:
+                    self._bind(component, {name: port}, at, fanned, fan=True)
+                continue
+            dst, src = PortRef(component, name), as_ref(source)
+            dst_port, src_port = port_of(dst, at), port_of(src, at)
+            if dst_port.output:
+                raise ValueError(problem("not_input", port=dst, at=at))
+            outside = src.owner is not self and src.owner._lk.parent is self
+            if not src_port.output or not (outside or src.owner is self and component is not self):
+                raise ValueError(problem("writer", port=dst, src=src, system=path(self), at=at))
+            for binding in self._bindings:
+                if binding.dst == dst and not (fan and binding.fan):
+                    writers = ", ".join(f"{ref.owner._lk.name}.{ref.name}" for ref in (binding.src, src))
+                    raise ValueError(problem("twice", port=dst, src=binding.src, first=binding.at, at=at,
+                                             child=component._lk.name, name=name, writers=writers))
+            _check_types(dst, dst_port, src, src_port, at)
+            self._bindings.append(Binding(dst, src, at, next(_ORDER) if order is None else order, fan))
+
+    def _claim(self, name: str, at: str, value: Component | PortRef) -> None:
+        if hasattr(Deployment, name) or name in self.__dict__:  # start, live, updates, ...: attributes too
+            raise ValueError(problem("member", port=f"{path(self)}.{name}", at=at))
+        super()._claim(name, at, value)
+
+    def _outside(self, found: Graph) -> Graph:
+        """A58: the run's graph with the components outside the robot and their edges through the declared ports."""
+        leaves, edges, failures = [*found.leaves], [*found.edges], [*found.failures]
+        exposed_in = {name: list(refs) for name, refs in found.exposed_in.items()}
+
+        def sources(ref: PortRef) -> list[PortRef]:  # a declared Out: the leaf Outs of what backs it, if anything
+            if ref.owner is self:
+                return out_leaves(self._exposed[ref.name][0]) if ref.name in self._exposed else []
+            return [ref]
+
+        for child in self._children.values():
+            if isinstance(child, System):
+                failures.append(f"{path(child)}: a System outside the robot (added at {child._lk.site}). Fix: in v0 "
+                                "a component outside a Deployment is a leaf; add its components one by one")
+                continue
+            leaves.append(child)
+            if child._lk_language == "python" and type(child).forward is Component.forward:
+                failures.append(problem("no_forward", child=path(child), at=child._lk.site))
+        bound, into = {binding.dst for binding in self._bindings}, {}
+        for binding in self._bindings:
+            if binding.dst.owner is self:  # into a declared In: the leaf inputs the System inside exposes under it
+                name = binding.dst.name
+                if name not in into:  # wired from outside now, so no longer an attach client's to write
+                    inner = self._exposed.get(name)
+                    into[name] = exposed_in.pop(inner[0].name, []) if inner is not None else []
+                targets = into[name]
+            else:
+                targets = [binding.dst]
+            edges += [Edge(src.owner, src.name, dst.owner, dst.name, binding.at, binding.order)
+                      for src in sources(binding.src) for dst in targets]
+        for leaf in (child for child in self._children.values() if not isinstance(child, System)):
+            for name in type(leaf)._lk_ins:
+                ref = PortRef(leaf, name)
+                if ref not in bound and not type(leaf)._lk_ports[name].optional:
+                    failures.append(problem("unbound", port=ref, name=name, at=leaf._lk.site))
+        return Graph(leaves, edges, found.exposed_out, exposed_in, failures)
 
     # WHY reset, not a constructor argument (Zach, 2026-11-29): "Scenario shouldn't be apart of deployment, its something
     # that you change even as the deployment stays the same." Gym's env.reset(): the same deployment, a new episode.
@@ -202,7 +334,7 @@ class Deployment:
         try:
             plan = self._plan()
             self._running_plan = plan
-            for leaf in leaves_of(self._system):  # get/set Config and State now go through the run (A56)
+            for leaf in [*leaves_of(self._system), *leaves_of(self)]:  # get/set Config, State go through the run (A56)
                 leaf._lk.live = self.live
             self._run = self._backend.start(plan, None if self._realtime else until)
             _ending.running.append(self)
@@ -246,7 +378,7 @@ class Deployment:
 
     def _unlive(self) -> None:
         self._running_plan = None
-        for leaf in leaves_of(self._system):
+        for leaf in [*leaves_of(self._system), *leaves_of(self)]:
             leaf._lk.live = None
 
     def _live_run(self):
@@ -257,7 +389,10 @@ class Deployment:
 
     def _plan(self) -> Plan:
         _apply(self._system, self._swaps)  # this deployment's bindings, whatever another Deployment bound since
+        self._declare()  # the System inside may expose otherwise since (live edits)
         found, backend = graph(self._system), self._backend
+        if self._children or self._bindings:  # A58: components outside the robot, wired to the declared ports
+            found = self._outside(found)
         failures = [*self._bind_failures, *found.failures]
         groups = self._groups(found, failures)
         group_of = {id(leaf): group for group in groups for leaf in group.leaves}
@@ -292,7 +427,7 @@ class Deployment:
                 + "\n".join(f"- {failure}" for failure in failures)
             )
         plan = Plan(self._system, groups, found, crossing, recordings, self._realtime)
-        plan.datasheet = _datasheet(plan, backend, None if self._bind is None else self._bound_by, self._world())
+        plan.datasheet = _datasheet(plan, backend, None if self._binds is None else self._bound_by, self._world())
         return plan
 
     def _world(self) -> dict[str, Any]:
@@ -663,7 +798,9 @@ class Live:
     def add(self, component: Component, name: str | None = None, *, into: System | None = None,
             hz: float | None = None, place_with: Component | None = None, **inputs: PortRef) -> Component:
         """Add a component (or a System) and bind its inputs, as System.add does. It runs in a group of its own at
-        `hz` (rate-less without it), or in `place_with`'s group. `into` is the System it joins (the top one)."""
+        `hz` (rate-less without it), or in `place_with`'s group. `into` is the System it joins (the top one); the
+        Deployment itself (`into=dep`, implied when an input reads a declared port) for a component outside the
+        robot, wired to the deployment's ports (A58)."""
         if not isinstance(component, Component):
             raise TypeError(f"live.add({component!r}): it takes a component (at {site()}). Fix: "
                             "live.add(Monitor(), hz=50, joint_feedback=arm.o.joint_feedback)")
@@ -673,7 +810,10 @@ class Live:
             if not deployment._places and hz is not None:  # the implicit group, placed explicitly first
                 made_explicit = "the one group, made explicit by live.add"
                 deployment._places.append((tuple(leaves_of(deployment._system)), _OPTIONS, made_explicit))
-            parent = deployment._system if into is None else into
+            sources = [src for given in inputs.values() for src in (given if isinstance(given, (list, tuple))
+                                                                   else (given,))]
+            outside = into is None and any(as_ref(src).owner is deployment for src in sources)
+            parent = deployment if outside else deployment._system if into is None else into
             parent.add(component, name, **inputs)
             if place_with is not None:
                 entry = next((index for index, (members, _, _) in enumerate(deployment._places)
@@ -777,7 +917,7 @@ class Live:
     def disconnect(self, in_port: PortRef) -> None:
         """Unbind `in_port` from its writer. Unless it is optional, connect it again in the same change."""
         dst = as_ref(in_port)
-        parent = dst.owner._lk.parent
+        parent = self._deployment if dst.owner is self._deployment else dst.owner._lk.parent
         bound = parent is not None and any(binding.dst == dst for binding in parent._bindings)
         if not bound:
             raise ValueError(f"live.disconnect({dst!r}): it is not connected in {path(self._deployment._system)}. "
@@ -870,16 +1010,23 @@ def _systems(top: System) -> list[System]:
 def _parent_in(deployment: Deployment, component: Component, what: str) -> System:
     if not isinstance(component, Component):
         raise TypeError(f"live.{what}({component!r}): it takes a component of {path(deployment._system)}")
+    if component is deployment and what == "connect":  # A58: a declared input, written from outside
+        return deployment
     parent = component._lk.parent
-    if parent is None or parent not in _systems(deployment._system):
+    if parent is None or not any(parent is system for system in _all_systems(deployment)):
         raise ValueError(f"live.{what}: {path(component)} is not in {path(deployment._system)}. Fix: name a "
                          "component of the deployed System")
     return parent
 
 
+def _all_systems(deployment: Deployment) -> list[System]:
+    """The deployed System tree, and the Deployment with what is outside the robot (A58)."""
+    return [*_systems(deployment._system), *_systems(deployment)]
+
+
 def _model(deployment: Deployment) -> dict[str, Any]:
     """The System tree's structure and the deployment's placement, as they are: what a refused change puts back."""
-    systems = _systems(deployment._system)
+    systems = _all_systems(deployment)
     members = [child for system in systems for child in system._children.values()]
     return {
         "systems": [(system, dict(system._children), list(system._bindings), dict(system._exposed),
@@ -892,7 +1039,7 @@ def _model(deployment: Deployment) -> dict[str, Any]:
 
 def _put_back(deployment: Deployment, model: dict[str, Any]) -> None:
     known = {id(member) for member, *_ in model["members"]}
-    for system in _systems(deployment._system):
+    for system in _all_systems(deployment):
         for child in system._children.values():
             if id(child) not in known:  # joined in the refused change: free again, as it was
                 child._lk.parent = None
