@@ -190,3 +190,26 @@ def test_v2_speaks_robot_msgs_interaction_types_with_teleop_in_si():
     out = driver.system.update(tick=common.Header(stamp=driver.next_stamp))
     assert all(isinstance(item, UserResponse) for item in out.user_response.items)
     assert {item.request_id for item in out.user_response.items} == {"zach-1", "zach-2"}
+
+
+def test_v2_a_long_running_request_streams_its_lifecycle_until_done():
+    """Zach, 2026-11-29 (feedback fb-e3ddf286): "Ok I like how you can support long running tasks of course via the
+    text stream". A request that takes many ticks is answered as a stream, never by blocking: a receipt, then
+    accepted, running and done in that order, and the robot keeps answering other requests while it runs."""
+    from examples.user_text import v2_request_stream as v2
+
+    driver = common.Driver(v2.FRONTEND)
+    home = driver.say("zach", "please go home")  # from 40 deg: takes most of a second on the twin
+    driver.run_for(0.2)
+    status = driver.say("guest", "/status")  # asked while home is still running
+    driver.run_for(1.5)
+
+    lifecycle = [reply for reply in driver.replies if reply.about == home]
+    statuses = [reply.text.split(":", 1)[0] for reply in lifecycle]
+    assert statuses[:4] == ["received", "accepted", "running", "done"], statuses
+    accepted, done = lifecycle[1], lifecycle[3]
+    assert done.stamp - accepted.stamp > 0.3, (accepted, done)  # long-running: many ticks between accepted and done
+
+    answers = [reply for reply in driver.replies if reply.about == status]
+    assert any(reply.text.startswith("answer") and "home" in reply.text for reply in answers), answers
+    assert all(reply.stamp < done.stamp for reply in answers), (answers, done)  # answered while home was running
