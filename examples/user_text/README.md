@@ -20,12 +20,13 @@ Three variants of one robot, so the boundary can be compared on the same job. Th
 **V1, `UserTextStream`: text only** ([v1_text_stream.py](v1_text_stream.py)). It has one input, `user_text`, which carries a `UserText(stamp, source, text)` per line, and one reply stream, `user_reply`, which carries `RobotText(stamp, in_reply_to, text)`. A slash command and free text arrive the same way, and the `TextParser` inside the robot turns either into an intent. A reply ties to its line by `source@stamp`, because text has no id of its own. Teleop is text too (`/jog 40` per sample), so every sample gets a receipt.
 `env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras python -m examples.user_text.v1_text_stream`
 
-**V2, `UserRequest` stream: typed requests, with text as one modality** ([v2_request_stream.py](v2_request_stream.py)). It has one input, `user_requests`, and anything on it is a `UserRequest` (`request_id`, `source`):
-- `TextRequest(text)`, from chat or voice, is parsed in the robot;
+**V2, `UserRequest` stream: typed requests, with text as one modality** ([v2_request_stream.py](v2_request_stream.py)). It has one input, `user_requests`, and anything on it is a `UserRequest` (`header`, `request_id`, `source`, and the user's raw `text` on every kind):
+- `TextRequest`, from chat or voice, is parsed in the robot;
 - `CommandRequest(verb, args)`, from the CLI or SDK, is already parsed at the edge;
-- `TeleopRequest(velocity_deg_s)` is a teleop sample.
+- `TeleopRequest(name, velocity)` is a teleop sample in rad/s (the edge converts the user's degrees).
 
-Out comes `user_response`, a `UserResponse(request_id, status, text)` that walks received → accepted | refused → running → done. The caller follows its own id.
+Out comes `user_response`, a batch of `UserResponse(header, request_id, status, text)` that walks received → accepted | refused → running → done (or answer, for a query). The caller follows its own id.
+V2 is Zach's default pick (2026-11-29), so these types live in robot_msgs (`from robot_msgs.interaction import ...`) for every robot; only the per-tick batch `UserResponses` stays in the example.
 `env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras python -m examples.user_text.v2_request_stream`
 
 **V3, one sensor per modality** ([v3_sensor_per_modality.py](v3_sensor_per_modality.py)). There are three inputs:

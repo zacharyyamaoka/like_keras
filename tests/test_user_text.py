@@ -170,3 +170,23 @@ def test_sdk_and_cli_append_to_the_same_stream(variant):
     with contextlib.redirect_stdout(printed):
         cli.main(["--variant", str(variant), "home"])
     assert "done: home" in printed.getvalue()
+
+
+def test_v2_speaks_robot_msgs_interaction_types_with_teleop_in_si():
+    """V2 is the default pick (Zach, 2026-11-29), so its boundary types live in robot_msgs.interaction."""
+    import math
+
+    from robot_msgs.interaction import TeleopRequest, TextRequest, UserRequest, UserResponse
+
+    from examples.user_text import v2_request_stream as v2
+
+    assert v2.UserRequest is UserRequest and v2.UserResponse is UserResponse
+    driver = common.Driver(v2.FRONTEND)
+    driver.say("zach", "/jog 40")
+    driver.say("zach", "please go home")
+    teleop, text = (next(iter(inputs.values())) for inputs in driver.stream[:2])
+    assert isinstance(teleop, TeleopRequest) and isinstance(text, TextRequest)
+    assert teleop.text == "/jog 40" and math.isclose(teleop.velocity_of("pendulum"), math.radians(40))
+    out = driver.system.update(tick=common.Header(stamp=driver.next_stamp))
+    assert all(isinstance(item, UserResponse) for item in out.user_response.items)
+    assert {item.request_id for item in out.user_response.items} == {"zach-1", "zach-2"}

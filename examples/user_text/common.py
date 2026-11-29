@@ -18,6 +18,8 @@ from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from robot_msgs.control import BackendUnavailable, ServoCommand, ServoState
+from robot_msgs import Msg
+from robot_msgs import from_dict as msg_from_dict
 from robot_msgs.std import Header
 
 import like_keras as lk
@@ -776,19 +778,27 @@ def replay(frontend: Frontend, stream: list[dict]) -> SessionResult:
 
 
 def dump_stream(stream: list[dict]) -> list[dict]:
-    """The recorded stream as plain JSON-able dicts: {input: {"_type": Name, field: value}}."""
+    """The recorded stream as plain JSON-able dicts: {input: {"_type": Name, field: value}}. A robot_msgs message
+    with a nested message (V2's requests carry a Header) is written by its own lossless `to_dict()`."""
     def plain(value: Any) -> Any:
         return dict(value) if isinstance(value, Mapping) else value  # Header.meta is a frozen mapping
 
-    return [{name: {"_type": type(message).__name__, **{field.name: plain(getattr(message, field.name))
-                                                         for field in dataclasses.fields(message)}}
-             for name, message in inputs.items()} for inputs in stream]
+    def dump(message: Any) -> dict:
+        if isinstance(message, Msg) and any(isinstance(getattr(message, field.name), Msg)
+                                            for field in dataclasses.fields(message)):
+            return message.to_dict()  # "_type": "interaction/TextRequest"
+        return {"_type": type(message).__name__, **{field.name: plain(getattr(message, field.name))
+                                                     for field in dataclasses.fields(message)}}
+
+    return [{name: dump(message) for name, message in inputs.items()} for inputs in stream]
 
 
 def load_stream(dumped: list[dict], frontend: Frontend) -> list[dict]:
     types = {kind.__name__: kind for kind in (*frontend.messages, Header)}
 
     def rebuild(fields: dict) -> Any:
+        if "/" in fields["_type"]:  # a robot_msgs type_name: its own decoder
+            return msg_from_dict(fields)
         kind = types[fields["_type"]]
         hints = {field.name: field.type for field in dataclasses.fields(kind)}
         values = {key: tuple(value) if isinstance(value, list) and "tuple" in str(hints[key]) else value

@@ -5,11 +5,16 @@
 `RequestStreamPendulum(lk.System)` takes ONE user input, `user_requests`, carrying any `UserRequest`:
 - `TextRequest(text)`: chat or voice, parsed inside the robot as in V1;
 - `CommandRequest(verb, args)`: what the CLI and the SDK emit, already parsed at the edge;
-- `TeleopRequest(velocity_deg_s)`: a teleop sample.
-Each carries `request_id` and `source`. Back out comes `user_response`: `UserResponse(request_id, status, text)` with
-status received -> accepted | refused -> running -> done, so a caller follows its own request by id. WHY (Zach,
+- `TeleopRequest(name, velocity)`: a teleop sample, rad/s (the edge converts the user's degrees).
+Each carries `header`, `request_id`, `source` and the user's raw `text`. Back out comes `user_response`, a batch of
+`UserResponse(header, request_id, status, text)` with status received -> accepted | refused -> running -> done, so a
+caller follows its own request by id. WHY (Zach,
 2026-11-29): "UserRequest Stream and UserResponse Actuator basically" and "every request gets an answer, at least a
 confirmed receipt" — still streams, never a blocking call.
+
+The message types are robot_msgs' (`robot_msgs.interaction`, since 2026-11-29: V2 is Zach's default pick, so every robot
+can use them; undo = revert that commit here and in robot_msgs). Only the per-tick batch `UserResponses` stays here:
+it is the like_keras one-message-per-step gap, not a robot message.
 
 Inside: the same Supervisor, skills and pendulum interface as V1; only `RequestReader` differs from V1's parser.
 
@@ -19,47 +24,43 @@ STAND-IN: the pendulum twin and the keyword parser (common.py).
 from __future__ import annotations
 
 import dataclasses
+import math
 from typing import Any, NamedTuple
 
 from robot_msgs.control import ServoState
+from robot_msgs.interaction import CommandRequest, TeleopRequest, TextRequest, UserRequest, UserResponse
 from robot_msgs.std import Header
 
 import like_keras as lk
 
-from examples.user_text.common import (HARDWARE, SKILLS, Frontend, PendulumSkills, Replies, Reply, ReplyLine,
+from examples.user_text.common import (HARDWARE, JOINT, SKILLS, Frontend, PendulumSkills, Replies, ReplyLine,
                                        Supervisor, UserIntent, parse_text, print_session)
 
-__all__ = ["UserRequest", "TextRequest", "CommandRequest", "TeleopRequest", "UserResponse", "RequestStreamPendulum",
-           "FRONTEND"]
+__all__ = ["UserRequest", "TextRequest", "CommandRequest", "TeleopRequest", "UserResponse", "UserResponses",
+           "RequestStreamPendulum", "FRONTEND"]
 
 
 @dataclasses.dataclass(frozen=True)
-class UserRequest:
-    """Anything a user asks, on the one stream. The id is the sender's; the robot only echoes it."""
+class UserResponses:
+    """Everything the robot said this tick, as robot_msgs `UserResponse`s (one output message per step), counted by
+    `seq`. WHY a batch here, not in robot_msgs: it is the like_keras one-message-per-step gap (README), not a
+    message the robot domain needs."""
 
-    stamp: float
-    source: str
-    request_id: str
-
-
-@dataclasses.dataclass(frozen=True)
-class TextRequest(UserRequest):
-    text: str
+    seq: int
+    items: tuple[UserResponse, ...]
 
 
-@dataclasses.dataclass(frozen=True)
-class CommandRequest(UserRequest):
-    verb: str  # a SKILLS verb; anything else is refused as unknown
-    args: tuple[float, ...] = ()
+class ResponseWriter(lk.Component):
+    """The supervisor's replies, as robot_msgs `UserResponse`s: the request id echoed, the status, the text."""
 
+    class ResponseOut(NamedTuple):
+        user_response: UserResponses
 
-@dataclasses.dataclass(frozen=True)
-class TeleopRequest(UserRequest):
-    velocity_deg_s: float  # degrees at the user edge; the skills convert to SI
-
-
-UserResponse = Reply  # WHY the supervisor's Reply as is: it already carries request_id, status and text
-UserResponses = Replies  # everything said this tick, one output message per step
+    def on_robot_replies(self, robot_replies: Replies) -> ResponseOut:
+        return self.ResponseOut(user_response=UserResponses(seq=robot_replies.seq, items=tuple(
+            UserResponse(header=Header(stamp=reply.stamp), request_id=reply.request_id, status=reply.status,
+                         text=reply.text)
+            for reply in robot_replies.items)))
 
 
 class RequestReader(lk.Component):
@@ -77,11 +78,13 @@ class RequestReader(lk.Component):
             (verb, args), said = parse_text(request.text), request.text
         elif isinstance(request, CommandRequest):
             verb, args, said = (request.verb if request.verb in SKILLS else "unknown"), request.args, request.verb
-        elif isinstance(request, TeleopRequest):
-            verb, args, said = "jog", (request.velocity_deg_s,), f"teleop {request.velocity_deg_s:+.0f}°/s"
+        elif isinstance(request, TeleopRequest) and JOINT[0] in request.name:
+            # WHY degrees here: the message is SI (rad/s); the shared skills table's jog argument is deg/s
+            velocity_deg_s = math.degrees(request.velocity_of(JOINT[0]))
+            verb, args, said = "jog", (velocity_deg_s,), f"teleop {velocity_deg_s:+.0f}°/s"
         else:
             verb, said = "unknown", type(request).__name__
-        return self.IntentOut(user_intent=UserIntent(stamp=request.stamp, source=request.source,
+        return self.IntentOut(user_intent=UserIntent(stamp=request.header.stamp, source=request.source,
                                                      request_id=request.request_id, verb=verb, args=args, said=said))
 
 
@@ -99,12 +102,13 @@ class RequestStreamPendulum(lk.System):
 
     def __call__(self, user_requests: UserRequest, tick: Header) -> RequestStreamPendulumOut:
         reader, supervisor, skills = RequestReader(), Supervisor(config=self.config.supervisor), PendulumSkills()
-        pendulum_hwi = HARDWARE[self.config.hardware]()
+        pendulum_hwi, response_writer = HARDWARE[self.config.hardware](), ResponseWriter()
         reader_out = reader(user_requests=user_requests)
         pendulum_out = pendulum_hwi(servo_command=skills.o.servo_command, tick=tick)
         skills_out = skills(skill_command=supervisor.o.skill_command, joint_state=pendulum_out.joint_state, tick=tick)
         supervisor_out = supervisor(user_intent=reader_out.user_intent, skill_status=skills_out.skill_status, tick=tick)
-        return self.RequestStreamPendulumOut(user_response=supervisor_out.robot_replies,
+        writer_out = response_writer(robot_replies=supervisor_out.robot_replies)
+        return self.RequestStreamPendulumOut(user_response=writer_out.user_response,
                                              joint_state=pendulum_out.joint_state)
 
 
@@ -115,19 +119,20 @@ class RequestFrontend(Frontend):
     messages = (TextRequest, CommandRequest, TeleopRequest)
 
     def encode(self, source: str, stamp: float, text: str, request_id: str) -> tuple[list[dict], str]:
-        common = {"stamp": stamp, "source": source, "request_id": request_id}
+        # WHY text on every kind: robot_msgs keeps the user's raw words, so a replay after a parser change is unambiguous
+        common = {"header": Header(stamp=stamp), "source": source, "request_id": request_id, "text": text}
         if not text.strip().startswith("/"):
-            return [{"user_requests": TextRequest(**common, text=text)}], request_id
+            return [{"user_requests": TextRequest(**common)}], request_id
         verb, args = parse_text(text)
-        if verb == "jog":
-            return [{"user_requests": TeleopRequest(**common, velocity_deg_s=args[0])}], request_id
+        if verb == "jog":  # degrees at the user's edge -> rad/s in the message (robot_msgs is SI)
+            return [{"user_requests": TeleopRequest(**common, name=JOINT, velocity=[math.radians(args[0])])}], request_id
         verb = verb if verb != "unknown" else text.strip()[1:].split(" ")[0]  # the robot refuses it, by id
         return [{"user_requests": CommandRequest(**common, verb=verb, args=args)}], request_id
 
     def replies(self, out: Any) -> tuple[int, list[ReplyLine]]:
         if out.user_response is None:
             return 0, []
-        return out.user_response.seq, [ReplyLine(response.stamp, response.request_id,
+        return out.user_response.seq, [ReplyLine(response.header.stamp, response.request_id,
                                                  f"{response.status}: {response.text}")
                                        for response in out.user_response.items]
 
@@ -138,7 +143,7 @@ class RequestFrontend(Frontend):
         elif isinstance(request, CommandRequest):
             what = f"command {request.verb}{''.join(f' {arg:g}' for arg in request.args)}"
         else:
-            what = f"teleop {request.velocity_deg_s:+.0f}°/s"
+            what = f"teleop {math.degrees(request.velocity_of(JOINT[0])):+.0f}°/s"
         return f"{request.source:<22} {request.request_id:<20} {what}"
 
 

@@ -52,10 +52,11 @@ code{font-size:12.5px} a{color:var(--accent)} li{margin:3px 0}
 
 <h2>Decision surface</h2>
 <ul>
-<li><b>Done and proved:</b> three variants, chat REPL, CLI and SDK all on one skills table; 52 tests pass (37 new + 15 scenario tests). The new tests were checked against five deliberate breaks, and each one went red.</li>
-<li><b>Decided for you:</b> e-stop latches until an operator sends <code>/reset</code>; anyone, including the guest, may e-stop; anyone with motion permission may soft-stop, whatever their priority; the message types stay inside the example, not in robot_msgs, until you pick a variant. Undo: <code>git revert c690daa</code> in like_keras.</li>
-<li><b>Left:</b> move the chosen types (<code>UserText</code>/<code>UserRequest</code>, <code>UserResponse</code>) into robot_msgs; put the text stream on the body of the <code>Robot</code>, with parsing in the mind; an LLM fallback for free text that outputs the same typed request.</li>
+<li><b>Done and proved:</b> three variants, chat REPL, CLI and SDK all on one skills table; 53 tests pass (38 user-text + 15 scenario tests). The first 37 were checked against five deliberate breaks, and each one went red. V2's transcripts (scripted session and piped chat) are byte-identical before and after the move to robot_msgs.</li>
+<li><b>Decided for you:</b> e-stop latches until an operator sends <code>/reset</code>; anyone, including the guest, may e-stop; anyone with motion permission may soft-stop, whatever their priority; undo: <code>git revert c690daa</code> in like_keras.</li>
+<li><b>Decided for you:</b> V2 is the default pick, so its types now live in <code>robot_msgs.interaction</code> (robot_msgs <code>64789ef</code>): <code>UserRequest</code> (<code>header</code>, the sender's <code>request_id</code>, <code>source</code>, the raw <code>text</code> on every kind) with <code>TextRequest</code>, <code>CommandRequest</code> and <code>TeleopRequest</code> (<code>name</code> + <code>velocity</code> in rad/s; the edge converts degrees), and <code>UserResponse</code> (status received / accepted / refused / running / done, plus answer for a query). Only the per-tick <code>UserResponses</code> batch stays in the example. Revertable: revert that robot_msgs commit and the like_keras commit that switched V2.</li>
+<li><b>Left:</b> your confirmation of V2 (the move to robot_msgs is cheap to undo if you pick V1 or V3); an LLM fallback for free text that outputs the same typed request. The stream stays an input of the robot's own <code>lk.System</code>; front-ends append to it from outside.</li>
 <li><b>like_keras gaps found:</b> a port sends one message per step (replies are batched); <code>update()</code> returns an old output again (a <code>seq</code> number works around it); there's no queue input that also ticks, so a placed dora run could drop messages; a system input can't be typed as a union.</li>
-<li><b>Needs you:</b> pick V1, V2 or V3. My default is V2.</li>
+<li><b>Needs you:</b> confirm V2 (already applied as the default) or pick V1 / V3.</li>
 </ul>
 </body></html>
