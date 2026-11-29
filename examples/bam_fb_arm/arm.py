@@ -1,9 +1,9 @@
-"""The BAM five-bar arm (bam_fb_v2) at the top level, on like_keras: six blocks wired once, run inline or placed.
+"""The BAM five-bar arm (bam_fb_v2) at the top level, on like_keras: seven blocks wired once, run inline or placed.
 
     env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.arm
 
 `BamFBArm(lk.System)` (S1: the `__call__` signature is the boundary, the body the wiring, traced once) holds hardware,
-detector, policy, controller, recorder and logger. The hardware is itself a system whose three slots (servos, overhead
+detector, policy, controller, recorder, trace and logger. The hardware is itself a system whose three slots (servos, overhead
 camera, front camera) a `Binding` fills with a twin or a real part; twin, real and mixed flatten to one graph. Skills
 are pure functions that return a robot_msgs JointCommandSequence or JointTrajectory; the controller (robot_msgs'
 ControllerManager over a JointCommandController and robot_controllers' JointTrajectoryController) is the one writer to
@@ -84,16 +84,6 @@ class SkillCall:
     skill: str
     detection: Detection3D | None = None
     plan: JointCommandSequence | None = None
-
-
-@dataclasses.dataclass(frozen=True)
-class Plan:
-    """A robot_msgs JointCommandSequence on a port. WORKAROUND, not a design: like_keras builds a wire schema for every
-    robot_msgs-typed port when a deployment starts (deployment._port_sheet -> codec.schema), and JointCommandSequence
-    has none (`steps: tuple[Any, ...]`: "typing.Any has no v0 wire layout", CONTRACT §7.1). Wrapped in a plain Python
-    type it passes by reference on inproc; on dora it would still need a codec. Drop this once the JCS has a layout."""
-
-    sequence: JointCommandSequence
 
 
 @dataclasses.dataclass(frozen=True)
@@ -414,26 +404,26 @@ class Skills(lk.Component):
         self.position = tuple(float(x) for x in state.position)
 
     class PlanOut(NamedTuple):
-        jcs: Plan
+        jcs: JointCommandSequence  # a robot_msgs port type like any other (its steps travel as JSON, CONTRACT A51)
         jtc: JointTrajectory
 
     def on_skill(self, skill: SkillCall) -> PlanOut:
         rd = twin.DESCRIPTION
         self.log.info("skill %s", skill.skill)
         if skill.skill == "home":
-            return self.PlanOut(jcs=Plan(home(rd)), jtc=None)
+            return self.PlanOut(jcs=home(rd), jtc=None)
         if skill.skill == "approach":
             return self.PlanOut(jcs=None, jtc=approach(rd, self.position, skill.detection))
         if skill.skill == "grasp":
-            return self.PlanOut(jcs=Plan(grasp(rd, self.position)), jtc=None)
-        return self.PlanOut(jcs=Plan(skill.plan), jtc=None)  # "run": a plan made outside, e.g. calibration_sequence
+            return self.PlanOut(jcs=grasp(rd, self.position), jtc=None)
+        return self.PlanOut(jcs=skill.plan, jtc=None)  # "run": a plan made outside, e.g. calibration_sequence
 
 
 class Policy(lk.System):
     """The mind's decision part: a behaviour tree over pure skills. Its outputs are the two plan types, nothing else."""
 
     class PolicyOut(NamedTuple):
-        jcs: Plan
+        jcs: JointCommandSequence
         jtc: JointTrajectory
 
     def __call__(self, task: Task, state: ServoState, detections: Detection3DArray,
@@ -465,8 +455,8 @@ class Controller(lk.Component):
         self.plan, self.recorded = sequence.name, []
         self.log.info("plan %s", sequence.name)
 
-    def on_jcs(self, jcs: Plan) -> None:
-        self.start(jcs.sequence)
+    def on_jcs(self, jcs: JointCommandSequence) -> None:
+        self.start(jcs)
 
     def on_jtc(self, jtc: JointTrajectory) -> None:
         name = jtc.header.meta.get("name", "follow")
@@ -493,40 +483,41 @@ class Controller(lk.Component):
 
 
 class Recorder(lk.Component):
-    """Keeps what it is fed (the real one: like_keras records -> Rerun / the run ledger). One input per writer: an
-    input has one writer in like_keras (a fan-in is `batch_wire` of one output name, as the logger's)."""
+    """Keeps the camera frames it is fed, every camera into one input (the real one: like_keras records -> Rerun /
+    the run ledger). Several writers into one queue input: each one's frames, in the order they were sent."""
 
-    overhead_image = lk.In(Image, queue=8)  # WHY queues: placed rate-less, it steps once per message, none dropped
-    front_image = lk.In(Image, queue=8)
-    state = lk.In(ServoState, queue=8)
+    image = lk.In(Image, queue=8)  # WHY a queue: placed rate-less, it steps once per frame, none dropped
 
     def activate(self) -> None:
         self.images: dict[str, int] = {}
-        self.trace: list[tuple[float, ...]] = []
 
-    def count(self, image: Image) -> None:
+    def on_image(self, image: Image) -> None:
         self.images[image.header.frame_id] = self.images.get(image.header.frame_id, 0) + 1
 
-    def on_overhead_image(self, overhead_image: Image) -> None:
-        self.count(overhead_image)
 
-    def on_front_image(self, front_image: Image) -> None:
-        self.count(front_image)
+class Trace(lk.Component):
+    """Keeps the joint positions of every servo state. WHY apart from the Recorder: a component steps when every
+    queue input it has holds a message, and two frames arrive per state, so one component would starve its frames."""
+
+    state = lk.In(ServoState, queue=8)
+
+    def activate(self) -> None:
+        self.positions: list[tuple[float, ...]] = []
 
     def on_state(self, state: ServoState) -> None:
-        self.trace.append(tuple(round(float(x), 12) for x in state.position))
+        self.positions.append(tuple(round(float(x), 12) for x in state.position))
 
 
 class Logger(lk.Component):
-    """Keeps (path, message) of every log record fanned into it."""
+    """Keeps (path, tick, level, message) of every log record fanned into it, the path below the arm's own."""
 
     record = lk.In(LogRecord, queue=64)
 
     def activate(self) -> None:
-        self.lines: list[tuple[str, str]] = []
+        self.lines: list[tuple[str, int, int, str]] = []
 
     def on_record(self, record: LogRecord) -> None:
-        self.lines.append((record.path, record.message))
+        self.lines.append((record.path, record.tick, record.level, record.message))
 
 
 # ---------------------------------------------------------------- the top level
@@ -551,14 +542,15 @@ class BamFBArm(lk.System):
     def __call__(self, task: Task, tick: Tick) -> BamFBArmOut:
         hw = BamFBHardware(name="hw", binding=self.params.binding)
         detector, policy, controller = ItemDetector(), Policy(), Controller()
-        recorder, logger = Recorder(), Logger()
+        recorder, trace, logger = Recorder(), Trace(), Logger()
 
         hw_out = hw(controller.o.command, tick)
         detector_out = detector(image=hw_out.overhead_image)
         policy_out = policy(task, hw_out.state, detector_out.detections, controller.o.result)
         controller_out = controller(policy_out.jcs, policy_out.jtc, hw_out.state)
 
-        recorder(hw_out.overhead_image, hw_out.front_image, hw_out.state)
+        recorder(image=[hw_out.overhead_image, hw_out.front_image])  # two writers, one input
+        trace(hw_out.state)
         logger.batch_wire(".log", [hw, detector, policy, controller])
         return self.BamFBArmOut(state=hw_out.state, detections=detector_out.detections,
                                 status=controller_out.status, result=controller_out.result)
@@ -596,13 +588,19 @@ def pick_inline(ticks: int = 900) -> dict:
             "frames": dict(recorder.images), "arm": arm}
 
 
-def trace_inline(ticks: int) -> list[tuple[float, ...]]:
-    """`ticks` inline steps of a pick on the twin: the joint positions the recorder kept, one row per step."""
+def kept(arm: lk.System, top: str) -> dict:
+    """What the arm's recorder, trace and logger kept; log paths below `top`, the arm's path in its run."""
+    lines = [(p.removeprefix(top + "."), *rest) for p, *rest in leaf(arm, Logger).lines]
+    return {"trace": list(leaf(arm, Trace).positions), "frames": dict(leaf(arm, Recorder).images), "log": lines}
+
+
+def trace_inline(ticks: int) -> dict:
+    """`ticks` inline steps of a pick on the twin: the joint positions, frames and log records the arm kept."""
     arm = BamFBArm(binding=TWIN)
     arm.update(task=Task("pick"), tick=Tick(0.0))
     for k in range(1, ticks):
         arm.update(tick=Tick(k * DT))
-    return list(leaf(arm, Recorder).trace)
+    return kept(arm, path(arm))
 
 
 class TickSource(lk.Component):
@@ -635,20 +633,20 @@ class TaskOnce(lk.Component):
 
 def trace_wired(ticks: int) -> dict:
     """The same arm on inproc in lockstep under a live bench that sends the task and the ticks: every leaf in one group
-    at 100 Hz for `ticks` steps; the recorder and the logger rate-less (one step per message)."""
+    at 100 Hz for `ticks` steps; the recorder, the trace and the logger rate-less (one step per message)."""
     with lk.System("bench") as bench:
         clock, orders, arm = TickSource(), TaskOnce(), BamFBArm(binding=TWIN)
         arm(orders.o.task, clock.o.tick)
-    recorder, logger = leaf(arm, Recorder), leaf(arm, Logger)
+    keepers = [leaf(arm, kind) for kind in (Recorder, Trace, Logger)]
     dep = lk.Deployment(bench, realtime=False)
-    dep.place(*(x for x in leaves_of(bench) if x not in (recorder, logger)), hz=1 / DT)
-    dep.place(recorder)
-    dep.place(logger)
+    dep.place(*(x for x in leaves_of(bench) if x not in keepers), hz=1 / DT)
+    for keeper in keepers:
+        dep.place(keeper)
     try:
         dep.start(until=(ticks - 0.5) * DT)
     finally:
         dep.stop()
-    return {"trace": list(recorder.trace), "frames": dict(recorder.images), "log_paths": {p for p, _ in logger.lines}}
+    return kept(arm, path(arm))
 
 
 def run_plan(arm: BamFBArm, plan: JointCommandSequence, start: int = 0) -> tuple[SequenceRun, int]:
@@ -769,9 +767,11 @@ def main() -> None:
         BamFBArm(binding=REAL).update(task=Task("pick"), tick=Tick(0.0))
     except BackendUnavailable as error:
         print(f"  refused: {error}")
-    wired = trace_wired(60)
-    print("== inline == wired (inproc lockstep, 60 ticks):", trace_inline(60) == wired["trace"][:60])
-    print(f"  wired: recorder frames {wired['frames']}; logger lines from {sorted(wired['log_paths'])}")
+    wired, inline = trace_wired(60), trace_inline(60)
+    print("== inline == wired (inproc lockstep, 60 ticks): trace", inline["trace"] == wired["trace"],
+          "frames", inline["frames"] == wired["frames"], "log", inline["log"] == wired["log"])
+    print(f"  recorder frames {wired['frames']}; {len(wired['log'])} log records from "
+          f"{sorted({p for p, *_ in wired['log']})}")
     print(f"== calibrate(): skill -> runner -> fit -> new binding (TRUTH hides J2 damping {TRUTH.j2_damping_nm_s})")
     nominal = nominal_of(TRUTH)
     fitted, result = calibrate(twin.DESCRIPTION, TRUTH)

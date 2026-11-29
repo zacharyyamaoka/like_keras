@@ -38,7 +38,7 @@ def test_twin_real_and_mixed_flatten_to_the_same_graph():
     prints = {label: example.fingerprint(arm) for label, arm in built.items()}
     assert prints["twin"] == prints["real"] == prints["mixed"]
     leaves = graph(built["twin"]).leaves
-    assert len(leaves) == 9 and not graph(built["twin"]).failures
+    assert len(leaves) == 10 and not graph(built["twin"]).failures
     slots = {label: {leaf._lk.name: type(leaf).__name__ for leaf in arm.hw._children.values()}
              for label, arm in built.items()}
     assert slots["twin"] == {"servos": "TwinServos", "overhead_cam": "TwinCamera", "front_cam": "TwinCamera"}
@@ -71,13 +71,11 @@ def test_inline_pick_homes_approaches_and_grasps_in_mujoco(picked):
 def test_inline_equals_wired_on_inproc_lockstep():
     ticks = 60
     alone, run = example.trace_inline(ticks), example.trace_wired(ticks)
-    assert len(alone) == ticks and run["trace"][: len(alone)] == alone
-    assert alone[0] != alone[-1]  # the trace is a moving arm, not a still one
-    assert set(run["frames"]) == {"overhead_d435", "front_obsbot"}
-    # WHY wired only: an inline update() steps forward() and routes its outputs, not the log facility (system.py
-    # _lk_step), so the logger's batch_wire fan-in fills only when the arm is placed
-    sources = {p.removeprefix("bench.arm.") for p in run["log_paths"]}
-    assert sources >= {"controller", "policy.skills"}
+    assert len(alone["trace"]) == ticks and run["trace"] == alone["trace"]
+    assert alone["trace"][0] != alone["trace"][-1]  # the trace is a moving arm, not a still one
+    assert run["frames"] == alone["frames"] == {"overhead_d435": ticks, "front_obsbot": ticks}  # two writers, one input
+    # inline routes the log facility as placed (CONTRACT A52): the same records, path, tick, level and message
+    assert run["log"] == alone["log"] and {p for p, *_ in run["log"]} >= {"controller", "policy.skills"}
 
 
 def test_calibrate_recovers_the_hidden_parameter():
