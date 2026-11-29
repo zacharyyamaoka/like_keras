@@ -32,7 +32,7 @@ from typing import Any
 from like_keras.component import FACILITY_PORTS, Component, In, Out, path
 
 HELLO, DESCRIBE, SUB, DATA, WRITE, LEASE, REFUSED, CONTROL = range(1, 9)
-FACILITIES = "lk.facilities"  # SUB name of every component's health and metrics (lk top)
+FACILITIES = "lk.facilities"  # SUB name of every component's log, health and metrics (lk top), and the socket's own
 FACILITY_PORT = 0xFFFF  # their DATA port index
 QUEUE_FRAMES = 16
 
@@ -108,6 +108,7 @@ class Server:
         # `verdict` are two processes; one lease per socket refused the guard while the planner wrote
         self.leases: dict[str, tuple[_Client, float]] = {}  # input -> (holder, when its lease lapses)
         self.refused = collections.Counter()
+        self.granted = 0  # leases granted: the tick of the socket's own LogRecords
         self.heard = {name: time.monotonic() for name, port in self.ports.items() if port["dir"] == "out"}
         self.rates = {leaf: group["hz"] for group in sheet["groups"] for leaf in group["order"]}
         self.path = socket_path(sheet["attach"]["socket"])
@@ -316,6 +317,9 @@ class Server:
                 frame(REFUSED, json.dumps({"reason": "lease held", "holder": holder.name, "port": name}).encode()),
             )
             return
+        if holder is not client or name not in self.leases:
+            self.granted += 1
+            self._log(f"lease on {name!r} granted to {client.name}")
         self.leases[name] = (client, now + client.lease_s)
         value = codec.decode(payload[2:], message_type(self.ports[name]["type"]))
         sent = self.clock()
@@ -324,7 +328,8 @@ class Server:
 
     def _retract(self, name: str) -> None:
         """The input's lease lapsed: it reads None (a queue is emptied) until its next value."""
-        del self.leases[name]
+        holder, _ = self.leases.pop(name)
+        self._log(f"lease on {name!r} released: {holder.name} left or went silent; {name!r} retracted")
         for slot in self.inputs.get(name, []):
             if hasattr(slot, "ready"):
                 slot.ready.clear()
@@ -372,6 +377,15 @@ class Server:
             pass
         client.connection.close()
 
+    def _log(self, message: str) -> None:
+        """The socket's own LogRecord (path = the System's), on lk.facilities beside every component's log: a lease
+        granted, a lease released. WHY: a client attached to a core can then read what happened to its writes there."""
+        from robot_msgs.std import Header, LogRecord
+
+        self.news.append((None, LogRecord(header=Header(stamp=time.time()), path=self.sheet["system"], tick=self.granted,
+                                          level=20, message=message)))
+        self._wake()
+
     def _records(self) -> None:
         """The socket's own health and metrics, path = the System's (it has no facility ports of its own): lease
         refusals, and InputStale for an exposed Out that stopped arriving (a transport stall, T4)."""
@@ -412,14 +426,15 @@ class Server:
 
 
 def serve(run) -> Server:
-    """The inproc deployment's attach socket (CONTRACT §9.1): its exposed ports, and every component's health
-    and metrics for `lk top`. Producers hand values over in their own sinks; the socket thread does the rest."""
+    """The inproc deployment's attach socket (CONTRACT §9.1): its exposed ports, and every component's log, health
+    and metrics for `lk top` (CONTRACT §8's facilities, A30: log lines reach attach). Producers hand values over in
+    their own sinks; the socket thread does the rest."""
     plan = run.plan
     server = Server(plan.datasheet, run.inputs, clock=lambda: run.epoch0 + time.monotonic() - run.mono0)
     for name, ref in plan.graph.exposed_out.items():
         run.subscribe(ref.owner, ref.name, lambda value, sent, name=name: server.publish(name, value))
     for leaf in plan.graph.leaves:
-        for port in ("health", "metrics"):
+        for port in FACILITY_PORTS:  # log, health, metrics
             run.subscribe(leaf, port, lambda value, sent: server.facility(value))
     return server
 
