@@ -117,6 +117,7 @@ class _Block:
     members: dict[int, list] = field(default_factory=dict)  # id -> [component, explicit name or None, file:line]
     wires: list[tuple] = field(default_factory=list)  # (component, inputs, file:line, order)
     exposes: list[tuple] = field(default_factory=list)  # (ports, renamed, file:line)
+    returned: list[tuple] = field(default_factory=list)  # (what a wiring call returned, its component)
 
 
 def is_role(component: Component) -> bool:
@@ -209,10 +210,17 @@ class System(Component):
 
     def __call__(self, *args: Any, **inputs: Any) -> Any:
         """Inside a parent's block, ports wire this System like any component. Outside, plain values run one step of
-        every child in the derived order (one group, now() = 0.0), and the exposed Outs come back as forward's do."""
+        every child in the derived order (one group, now() = 0.0), and the exposed Outs come back as forward's do.
+        Wiring returns its exposed outputs, as a component's call does."""
         if call_wires(self, args, inputs):
-            return self
+            return self._lk_wired()
         return self._lk_step(inputs)
+
+    def _lk_input_names(self) -> tuple[str, ...]:
+        return tuple(name for name, (ref, _) in self._exposed.items() if not port_of(ref).output)
+
+    def _lk_output_names(self) -> tuple[str, ...]:
+        return tuple(name for name, (ref, _) in self._exposed.items() if port_of(ref).output)
 
     def _lk_join(self, component: Component, at: str, name: str | None = None) -> None:
         """`component` becomes a child when this block closes, unless it has a parent or an open block already."""
@@ -242,6 +250,10 @@ class System(Component):
         for variable, value in local_names.items():
             if isinstance(value, Component) and id(value) in block.members:
                 named.setdefault(id(value), variable)
+        for variable, value in local_names.items():  # WHY: `last = Echo()(...)` holds only what the call returned
+            for held, component in block.returned:
+                if value is held and id(component) in block.members:
+                    named.setdefault(id(component), variable)
         for component, name, at in block.members.values():
             if component._lk.parent is None:  # else an explicit add() in another System claimed it meanwhile
                 self._adopt(component, name or named.get(id(component)), at)

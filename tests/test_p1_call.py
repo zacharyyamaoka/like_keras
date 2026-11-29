@@ -147,12 +147,14 @@ def test_a_builder_called_in_a_block_makes_a_subsystem_and_a_system_is_called_li
     assert sorted(cell._children) == ["clock", "constant", "echo", "inner"]
 
 
-def test_the_call_returns_the_component_so_outputs_read_as_attributes():
+def test_the_call_returns_its_output_port_so_calls_chain():
+    # WHY changed (inside-view outside rule, box/inside-view-i1): the call returns its output port, not the component;
+    # a component nobody holds is named after the variable that holds its output
     with lk.System("cell") as s:
         clock = Clock()
-        last = Echo()(value=Echo()(value=clock.value).out)
-        s.expose(last.out)
-    assert s._exposed["out"][0].owner is last
+        last = Echo()(value=Echo()(value=clock.value))
+        s.expose(last)
+    assert s._exposed["out"][0] == last and last.owner is s.last
 
 
 def test_one_call_two_meanings_never_switch_silently():

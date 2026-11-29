@@ -7,12 +7,15 @@ core): port types may be robot_msgs registry names, resolved when a plan is buil
 
 from __future__ import annotations
 
+import collections
 import dataclasses
+import inspect
 import logging
 import os
 import re
 import sys
 import threading
+import typing
 from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
@@ -20,7 +23,7 @@ ABI = 1
 STANDARD_METRICS = frozenset({"steps", "step_p50_s", "step_p99_s", "step_max_s", "period_error_p99_s", "overruns"})
 PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
 FACILITY_PORTS = ("log", "health", "metrics")
-MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric"})
+MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "step"})
 
 
 def site(depth: int = 2) -> str:
@@ -57,11 +60,18 @@ def call_wires(component, args: tuple, inputs: dict) -> bool:
     runs the component (False). WHY two hard errors and no silent switch: one call with two meanings must never pick
     the other one quietly, and an agent reading the error must see the fix."""
     at, name = user_site(), component._lk.name
-    if args:
-        example = (type(component)._lk_ins or ("input",))[0]
+    block = open_block()
+    if args and block is None:
+        port = next((arg for arg in args if is_ref(arg)), None)
+        if port is not None:
+            raise TypeError(f"{name}({as_ref(port)!r}) passes a port outside a System (at {at}): a call with ports "
+                            f'wires. Fix: call it inside `with lk.System("...") as s:`')
+        example = (component._lk_input_names() or ("input",))[0]
         raise TypeError(f"{name}(...) got {len(args)} positional argument(s) (at {at}). Fix: name each input, e.g. "
                         f"{name}({example}=...): a new port must never break a caller")
-    block, ports = open_block(), [key for key, value in inputs.items() if is_ref(value)]
+    if args:
+        inputs = {**bind_positional(component, args, inputs, at), **inputs}
+    ports = [key for key, value in inputs.items() if is_ref(value)]
     if block is None:
         if ports:
             raise TypeError(f"{name}({ports[0]}=...) passes a port outside a System (at {at}): a call with ports "
@@ -73,6 +83,26 @@ def call_wires(component, args: tuple, inputs: dict) -> bool:
                         "call wires. Fix: pass a port (e.g. arm.state), or call it outside the block to run it")
     block._lk_call(component, inputs, at)
     return True
+
+
+def bind_positional(component, args: tuple, inputs: dict, at: str) -> dict:
+    """The outside rule (inside-view README §2): in a block, a positional port binds to the input of its own name, so
+    `world_model(sensors.obs, actor.action)` wires `obs` and `action`. WHY by name, never by position: reordering the
+    arguments never changes the graph, and adding an input never breaks a caller (the two reasons positional binding
+    was refused in 2025)."""
+    name, names, bound = component._lk.name, component._lk_input_names(), {}
+    for arg in args:
+        if not is_ref(arg):
+            raise TypeError(f"{name}({arg!r}) passes a value inside `with lk.System(...)` (at {at}), where a call "
+                            "wires. Fix: pass a port (e.g. arm.state), or call it outside the block to run it")
+        ref = as_ref(arg)
+        if ref.name not in names:
+            raise TypeError(f"{name}({ref!r}): {name} has no input {ref.name!r}; its inputs are "
+                            f"{', '.join(names) or 'none'} (at {at}). Fix: name it, {name}(<input>={ref!r})")
+        if ref.name in bound or ref.name in inputs:
+            raise TypeError(f"{name}({ref!r}, ...) binds input {ref.name!r} twice (at {at}). Fix: pass each input once")
+        bound[ref.name] = arg
+    return bound
 
 
 def snake(name: str) -> str:
@@ -252,9 +282,12 @@ class Component:
     _lk_ports: dict[str, _Port] = {}
     _lk_ins: tuple[str, ...] = ()
     _lk_outs: tuple[str, ...] = ()
+    _lk_callbacks: tuple[str, ...] = ()  # the inputs that have an on_<input> callback, in definition order (I1)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        if cls._lk_language == "python":
+            _read_callbacks(cls)
         ports: dict[str, _Port] = {}
         for klass in reversed(cls.__mro__):
             ports.update({name: value for name, value in vars(klass).items() if isinstance(value, _Port)})
@@ -268,6 +301,8 @@ class Component:
         cls._lk_ports = ports
         cls._lk_ins = tuple(name for name, port in ports.items() if not port.output)
         cls._lk_outs = tuple(name for name, port in ports.items() if port.output and name not in FACILITY_PORTS)
+        if "Outputs" not in vars(cls) and (cls._lk_ins or cls._lk_outs):  # what step() returns (I1); a System has none
+            cls.Outputs = collections.namedtuple(f"{cls.__name__}Outputs", cls._lk_outs)
         if not (dataclasses.is_dataclass(cls.Params) and cls.Params.__dataclass_params__.frozen):
             raise TypeError(f"{cls.__qualname__}.Params must be a @dataclasses.dataclass(frozen=True)")
         forward = cls.forward
@@ -318,12 +353,56 @@ class Component:
 
     def __call__(self, *args: Any, **inputs: Any) -> Any:
         """Eager: forward on plain values, now() = 0.0, no backend, no thread (a component tested alone). Inside
-        `with lk.System(...)` the same call with ports is the wiring, `planner(state=arm.state)`, and returns the
-        component, so its outputs read as attributes (P1)."""
+        `with lk.System(...)` the same call with ports is the wiring, `planner(state=arm.state)` or by name-matched
+        position `planner(arm.state)`, and returns the outputs: its one output port, or a NamedTuple of them (P1 and
+        the inside-view outside rule)."""
         if call_wires(self, args, inputs):
-            return self
+            return self._lk_wired()
+        if type(self)._lk_callbacks:
+            self._lk_activate_inline()
         self._lk.now = 0.0
         return self.forward(**inputs)
+
+    def step(self, **inputs: Any) -> Any:
+        """Inline, as plain Python: one step on this tick's values (an input left out did not arrive), no graph, no
+        backend, no thread; activate() runs before the first. Each on_<input> callback whose input arrived runs, in
+        definition order (I1), else forward. Returns `type(self).Outputs`, None where nothing was sent."""
+        cls = type(self)
+        unknown = [name for name in inputs if name not in cls._lk_ins]
+        if unknown:
+            raise TypeError(f"{path(self)}.step({unknown[0]}=...): no such input; its inputs: "
+                            f"{', '.join(cls._lk_ins) or 'none'}")
+        self._lk_activate_inline()
+        self._lk.now = 0.0
+        result, outs = self.forward(**{name: inputs.get(name) for name in cls._lk_ins}), cls._lk_outs
+        values = (result,) if len(outs) == 1 else result if result is not None else (None,) * len(outs)
+        return cls.Outputs(*values)
+
+    def _lk_activate_inline(self) -> None:
+        if not self.__dict__.get("_lk_inline_active"):
+            self.activate()
+            self.__dict__["_lk_inline_active"] = True
+
+    def _lk_input_names(self) -> tuple[str, ...]:
+        return type(self)._lk_ins
+
+    def _lk_output_names(self) -> tuple[str, ...]:
+        return type(self)._lk_outs
+
+    def _lk_wired(self) -> Any:
+        """What a wiring call returns: its one output port, else a NamedTuple of them (`state, confidence = ...`).
+        The open block keeps it, so a component nobody holds is named after the variable holding its output."""
+        names = self._lk_output_names()
+        refs = [PortRef(self, name) for name in names]
+        if len(refs) == 1:
+            result = refs[0]
+        else:
+            fields = getattr(type(self), "Outputs", None)
+            if fields is None or getattr(fields, "_fields", None) != tuple(names):
+                fields = collections.namedtuple(f"{type(self).__name__}Outputs", names)
+            result = fields(*refs)
+        open_block()._block.returned.append((result, self))
+        return result
 
     def __getattr__(self, name: str):
         if name.startswith("_"):
@@ -333,6 +412,120 @@ class Component:
 
     def _lk_params(self) -> dict[str, Any]:
         return dataclasses.asdict(self.params)
+
+
+def _read_callbacks(cls: type) -> None:
+    """I1, the inside view: each `on_<input>(self, <input>: T) -> SomeOut` is an input of type T, and the fields of
+    the NamedTuple it returns are the outputs it sends (`-> None` sends nothing). The ports are made here, at class
+    creation, so describe(), the viewer and the C++ header read them without running anything. A shared output name
+    is one port; a type clash is refused. An `In`/`Out` attribute of the same name stays, for timing (queue, stale,
+    lagged). WHY fresh: a callback runs once per arrival, never again on a held latest value."""
+    callbacks: dict[str, Any] = {}
+    names: dict[str, Any] = {}
+    declared: dict[str, _Port] = {}
+    for klass in reversed(cls.__mro__):
+        names.update(vars(klass))
+        callbacks.update({key[3:]: value for key, value in vars(klass).items()
+                          if key.startswith("on_") and len(key) > 3 and inspect.isfunction(value)})
+        declared.update({key: value for key, value in vars(klass).items() if isinstance(value, _Port)})
+    if not callbacks:
+        return
+    owner = cls.__qualname__
+    if cls.forward is not Component.forward and not getattr(cls.forward, "_lk_from_callbacks", False):
+        raise TypeError(f"{owner} defines forward and on_{next(iter(callbacks))}: forward takes every input once per "
+                        "tick, an on_<input> callback one input per arrival. Fix: one or the other")
+    outputs: dict[str, Any] = {}
+    returns: dict[str, Any] = {}
+    for name, method in callbacks.items():
+        where, fix = f"{owner}.on_{name}", f"def on_{name}(self, {name}: <type>) -> <a NamedTuple> | None"
+        parameters = list(inspect.signature(method).parameters)[1:]
+        if parameters != [name]:
+            raise TypeError(f"{where} takes ({', '.join(parameters)}); it must take exactly ({name}). Fix: {fix}")
+        try:
+            hints = typing.get_type_hints(method, localns=names)
+        except Exception as error:
+            raise TypeError(f"{where}: its annotations do not resolve ({error}). Fix: define the types at module "
+                            "level, or a NamedTuple in the class body") from error
+        kind, port = hints.get(name), declared.get(name)
+        if port is None:
+            if not isinstance(kind, (type, str)):
+                raise TypeError(f"{where}: annotate its input with one message type. Fix: {fix}")
+            port = In(kind)
+            setattr(cls, name, port)
+            port.__set_name__(cls, name)
+        elif port.output:
+            raise TypeError(f"{owner}.{name} is an Out, but on_{name} takes it as an input. Fix: rename one")
+        elif kind is not None and type_name(port.type) != type_name(kind):
+            raise TypeError(f"{owner}.{name} is In({type_name(port.type)}) but on_{name} takes {type_name(kind)}. "
+                            "Fix: make them agree, or drop the In (keep one only for timing: queue, stale, lagged)")
+        if port.queue is None:
+            port.fresh = True
+        if "return" not in hints:
+            raise TypeError(f"{where}: annotate what it sends. Fix: {fix}")
+        returned = hints["return"]
+        if returned is type(None):
+            returns[name] = None
+            continue
+        if not (isinstance(returned, type) and issubclass(returned, tuple) and hasattr(returned, "_fields")):
+            shown = getattr(returned, "__name__", repr(returned))
+            raise TypeError(f"{where} returns {shown}: a callback returns the outputs it sends. Fix: declare class "
+                            f"{name.title().replace('_', '')}Out(NamedTuple) beside it, one typed field per output, "
+                            "and return it; or -> None")
+        fields = typing.get_type_hints(returned)
+        if tuple(fields) != returned._fields:
+            raise TypeError(f"{where} returns {returned.__name__}, whose fields are not all typed. Fix: a "
+                            "typing.NamedTuple with one annotated field per output")
+        returns[name] = returned
+        for field, kind in fields.items():
+            if field in callbacks:
+                raise TypeError(f"{where}: output {field!r} is also an input. Fix: rename one")
+            if field in outputs and type_name(outputs[field]) != type_name(kind):
+                raise TypeError(f"{owner}: output {field!r} is {getattr(outputs[field], '__name__', outputs[field])} "
+                                f"in one callback and {getattr(kind, '__name__', kind)} in on_{name}")
+            outputs.setdefault(field, kind)
+    for field, kind in outputs.items():
+        port = declared.get(field)
+        if port is None:
+            port = Out(kind)
+            setattr(cls, field, port)
+            port.__set_name__(cls, field)
+        elif not port.output or type_name(port.type) != type_name(kind):
+            raise TypeError(f"{owner}.{field} is declared {type(port).__name__}({type_name(port.type)}) but a "
+                            f"callback sends it as {type_name(kind)}. Fix: make them agree, or drop the attribute")
+    for field, port in declared.items():
+        if not port.output and field not in callbacks:
+            raise TypeError(f"{owner}.{field} has no on_{field} callback: with callbacks, every input has one. Fix: "
+                            f"add def on_{field}(self, {field}: <type>) -> ..., or drop the In")
+    cls._lk_callbacks = tuple(callbacks)
+    cls._lk_returns = returns  # input -> the NamedTuple its callback returns, None for `-> None`
+    cls.forward = _forward_from_callbacks
+
+
+def _forward_from_callbacks(self, **inputs: Any) -> Any:
+    """The on_<input> callbacks as one step, which is how every backend runs them: each input that arrived goes to
+    its callback, in definition order; the fields they return are sent (None is not sent)."""
+    cls, sent = type(self), {}
+    for name in cls._lk_callbacks:
+        value = inputs.get(name)
+        if value is None:
+            continue
+        result, declared = getattr(self, "on_" + name)(value), cls._lk_returns[name]
+        if result is None:
+            continue
+        if declared is None:
+            raise TypeError(f"{path(self)}.on_{name} returned {type(result).__name__} but is annotated -> None. Fix: "
+                            "return nothing, or declare the NamedTuple it sends as its return annotation")
+        if not isinstance(result, declared):
+            raise TypeError(f"{path(self)}.on_{name} returned {type(result).__name__}, not its {declared.__name__}. "
+                            f"Fix: return self.{declared.__name__}({declared._fields[0]}=...)")
+        sent.update((field, value) for field, value in result._asdict().items() if value is not None)
+    outs = cls._lk_outs
+    if len(outs) == 1:
+        return sent.get(outs[0])
+    return tuple(sent.get(name) for name in outs) if sent else None
+
+
+_forward_from_callbacks._lk_from_callbacks = True
 
 
 class _Log(logging.Logger):
