@@ -14,6 +14,7 @@ import dataclasses
 import functools
 import hashlib
 import itertools
+import json
 import pathlib
 import struct
 import sys
@@ -51,6 +52,10 @@ class Node:
     children: tuple[Node, ...] = ()
     message: type | None = None
     sample: bool = False  # an (N, J) array of a trajectory, flattened C-order on the wire
+    # WHY a JSON child (CONTRACT §15 A51): a field typed Any or a union of messages (JointCommandSequence.steps: a
+    # step, a Command, a Delay or a Condition, each nesting unions and a trajectory) has no one Arrow layout; it goes
+    # as the utf8 JSON robot_msgs' own to_dict / from_dict round-trip writes, telling the kinds apart by "_type".
+    json: bool = False
 
 
 @functools.cache
@@ -66,7 +71,8 @@ def _node(cls: type, name: str, annotation, sample: bool = False) -> Node:
     args = typing.get_args(annotation)
     nullable = type(None) in args and typing.get_origin(annotation) in (typing.Union, types.UnionType)
     if nullable:
-        (annotation,) = [arg for arg in args if arg is not type(None)]
+        kept = [arg for arg in args if arg is not type(None)]
+        annotation = kept[0] if len(kept) == 1 else typing.Union[tuple(kept)]  # noqa: UP007  (a union of messages)
         args = typing.get_args(annotation)
     origin = typing.get_origin(annotation)
     scalar = {float: "g", int: "l", bool: "b", str: "u"}.get(annotation)
@@ -82,6 +88,10 @@ def _node(cls: type, name: str, annotation, sample: bool = False) -> Node:
         return Node(name, "+m", nullable, (entries,))
     if isinstance(annotation, type) and issubclass(annotation, robot_msgs.Msg):
         return Node(name, "+s", nullable, schema(annotation), message=annotation)
+    if annotation is typing.Any or origin in (typing.Union, types.UnionType) and all(
+        isinstance(arg, type) and issubclass(arg, robot_msgs.Msg) for arg in args
+    ):
+        return Node(name, "u", nullable, json=True)
     raise TypeError(
         f"{cls.type_name}.{name}: {annotation} has no v0 wire layout (CONTRACT §7.1); "
         "send a type made of numbers, strings, arrays and nested messages"
@@ -161,7 +171,7 @@ def _encode(node: Node, values: list, out: list[bytes]) -> None:
     elif kind == "b":
         out.append(np.packbits(np.array([bool(value) for value in values]), bitorder="little").tobytes())
     elif kind == "u":
-        encoded = [b"" if value is None else value.encode() for value in values]
+        encoded = [b"" if value is None else text(node, value).encode() for value in values]
         out += [_offsets(map(len, encoded)), b"".join(encoded)]
     elif kind == "+l":
         item = node.children[0]
@@ -186,6 +196,20 @@ def _encode(node: Node, values: list, out: list[bytes]) -> None:
         pairs = [pair for row in entries for pair in row]
         _encode(key, [name for name, _ in pairs], out)
         _encode(item, [element for _, element in pairs], out)
+
+
+def text(node: Node, value) -> str:
+    """A utf8 child's text: the value, or for a JSON child (A51) robot_msgs' JSON of it. NaN and infinities are
+    written as Python's json writes them (NaN, Infinity), which it reads back bit for bit but the payload."""
+    if not node.json:
+        return value
+    if isinstance(value, robot_msgs.Msg):
+        return json.dumps(value.to_dict(), separators=(",", ":"))
+    raise TypeError(f"{node.name}: a {type(value).__name__} on a JSON child; it carries robot_msgs messages")
+
+
+def untext(value: str):
+    return robot_msgs.from_dict(json.loads(value)) if value else None  # "": a null struct slot's zero (_zero)
 
 
 # ---------------------------------------------------------------- decode
@@ -227,6 +251,8 @@ def _decode(node: Node, length: int, parts) -> list:
     elif kind == "u":
         offsets, data = np.frombuffer(next(parts), "<i4").tolist(), bytes(next(parts))
         column = [data[offsets[i] : offsets[i + 1]].decode() for i in range(length)]
+        if node.json:
+            column = [untext(value) if _valid(validity, i) else None for i, value in enumerate(column)]
     elif kind == "+l":
         offsets, item = np.frombuffer(next(parts), "<i4").tolist(), node.children[0]
         if item.format in NUMBER:

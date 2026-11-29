@@ -595,7 +595,7 @@ def _one(node, value, nodes: list, codec, np) -> int:
     if kind in codec.NUMBER:  # struct packs a float's bits as they are: a NaN keeps its payload
         buffers.append(struct.pack("<d" if kind == "g" else "<q", value if present else 0))
     elif kind == "u":
-        encoded = value.encode() if present else b""
+        encoded = (codec.text(node, value) if node.json else value).encode() if present else b""
         buffers += [struct.pack("<2i", 0, len(encoded)), encoded]
     elif kind == "+l":
         item = node.children[0]
@@ -628,7 +628,8 @@ def _walk(node, values: list, nodes: list, codec, np) -> int:
     elif kind == "b":
         buffers.append(np.packbits(np.array([bool(value) for value in values]), bitorder="little").tobytes())
     elif kind == "u":
-        encoded = [b"" if value is None else value.encode() for value in values]
+        texts = [codec.text(node, value) if node.json and value is not None else value for value in values]
+        encoded = [b"" if value is None else value.encode() for value in texts]
         buffers += [codec._offsets(map(len, encoded)), b"".join(encoded)]
     elif kind == "+l":
         item, rows = node.children[0], [() if value is None else value for value in values]

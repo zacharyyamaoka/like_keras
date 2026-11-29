@@ -57,6 +57,18 @@ def is_ref(value) -> bool:
     return isinstance(value, PortRef) or getattr(value, "_lk_ref", None) is not None
 
 
+def is_ref_list(value, where: str, at: str) -> bool:
+    """A list (or tuple) of ports: several writers into one input (CONTRACT §15 A53), `recorder(image=[a.image,
+    b.image])`. A list holding anything but ports is refused naming it, never read as a value."""
+    if not isinstance(value, (list, tuple)) or not any(is_ref(item) for item in value):
+        return False
+    for item in value:
+        if not is_ref(item):
+            raise TypeError(f"{where} holds {item!r}, not a port (at {at}). Fix: a list of writers holds only "
+                            "ports, e.g. [overhead.image, front.image]")
+    return True
+
+
 def call_wires(component, args: tuple, inputs: dict) -> bool:
     """P1, the call form: inside `with lk.System(...)` a call with ports is wiring (True); outside, a call with values
     runs the component (False). WHY two hard errors and no silent switch: one call with two meanings must never pick
@@ -73,7 +85,7 @@ def call_wires(component, args: tuple, inputs: dict) -> bool:
                         f"{name}({example}=...): a new port must never break a caller")
     if args:
         inputs = {**bind_positional(component, args, inputs, at), **inputs}
-    ports = [key for key, value in inputs.items() if is_ref(value)]
+    ports = [key for key, value in inputs.items() if is_ref(value) or is_ref_list(value, f"{name}({key}=[...])", at)]
     if block is None:
         if ports:
             raise TypeError(f"{name}({ports[0]}=...) passes a port outside a System (at {at}): a call with ports "

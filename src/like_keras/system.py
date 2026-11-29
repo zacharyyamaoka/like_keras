@@ -10,6 +10,7 @@ or, the same wiring as calls (P1, the Keras form), inside a block:
         planner = PickPlanner()
         planner(target=targets.target, state=arm.state)   # the call binds inputs; it runs nothing
         arm(trajectory=planner.trajectory)
+        recorder(image=[overhead.image, front.image])   # several writers into one input: a list (CONTRACT §15 A53)
         s.expose(arm.state)
 
 A component joins the block it is made in, or the one where it is first called, exposed or named as a source; when
@@ -41,6 +42,7 @@ from like_keras.component import (
     as_ref,
     call_wires,
     is_ref,
+    is_ref_list,
     message_type,
     path,
     site,
@@ -65,7 +67,7 @@ PROBLEMS = {
     "no_port": "{port} (at {at}): {owner} has no port {name!r}; its inputs: {ins}; its outputs: {outs}. Fix: use one of them",
     "not_input": "{port} is an output (at {at}). Fix: add()/wire() bind inputs: name one of its In ports",
     "writer": "{port} <- {src} (at {at}): a writer is an Out of a sibling or an input {system} exposes. Fix: expose {src} first",
-    "twice": "{port} is already bound to {src} (at {first}; again at {at}): an input has one writer. Fix: merge the two in a component of yours",
+    "twice": "{port} is already bound to {src} (at {first}; again at {at}): an input has one writer unless it is given several at once. Fix: give every writer in one list, {child}({name}=[{writers}]) (a queue input gets each one's messages in the order sent, a latest one the newest), or merge them in a component of yours",
     "type": "{port} takes {want} but {src} sends {got} (at {at}). Fix: wire an Out of {want}",
     "hash": "{port} <- {src} (at {at}): {side} was built with schema hash {theirs} for {want}; this robot_msgs has {ours}. Fix: rebuild the .so",
     # the graph, refused by describe() and start()
@@ -375,7 +377,17 @@ class System(Component):
     def _lk_call(self, component: Component, inputs: dict[str, Any], at: str) -> None:
         """Record `component(**inputs)` for the close; refuse at the call what the two ports alone show wrong."""
         self._lk_join(component, at)
-        for name, source in inputs.items():
+        for name, source in list(inputs.items()):
+            if isinstance(source, (list, tuple)):  # several writers at once (A53): batch_wire's fan, by its input
+                writers = [as_ref(port) for port in source]
+                if self._block.body is not None and any(ref.owner is self for ref in writers):
+                    raise TypeError(f"{path(component)}({name}=[...]) holds an input of {type(self).__qualname__}"
+                                    f".__call__ (at {at}). Fix: wire that input into a component on its own")
+                if port_of(PortRef(component, name), at).output:
+                    raise ValueError(problem("not_input", port=PortRef(component, name), at=at))
+                self._lk_fan(component, name, writers, at)
+                del inputs[name]
+                continue
             dst, src = PortRef(component, name), as_ref(source)
             dst_port = port_of(dst, at)
             if dst_port.output:
@@ -415,7 +427,14 @@ class System(Component):
     def _lk_step(self, inputs: dict[str, Any]) -> Any:
         """One eager step: every leaf in the order one group derives, lagged inputs from the previous call, each
         leaf activated at its first step. WHY a convenience, not a runtime: a composite tested alone, like a leaf's
-        eager call; nothing here touches a backend or a thread."""
+        eager call; nothing here touches a backend or a thread.
+
+        What a leaf reads is what a placed run delivers (CONTRACT §15 A52): one slot per input, however many writers
+        feed it (batch_wire, a list of ports); a latest input holds the newest write, a queue input every message
+        once, in the order sent, and a leaf with wired queue inputs steps once per message of each (as a rate-less
+        group steps), never on a held one. A log record goes to the components wired to read it in the step that
+        logs it, as placed. health and metrics are published once a second, and an eager step has no clock (now()
+        is 0.0): wired consumers of those get nothing here, only when placed."""
         from like_keras.deployment import Group, _derive_order
 
         found = graph(self)
@@ -426,31 +445,73 @@ class System(Component):
             known = sorted(found.exposed_in)
             failures += [f"{path(self)} exposes no input {name!r}; its inputs: {known}" for name in unknown]
             raise ValueError(f"{path(self)}: cannot step:\n" + "\n".join(f"- {failure}" for failure in failures))
-        state = self.__dict__.setdefault("_lk_eager", {"latest": {}, "active": set(), "writes": {}, "read": {}})
-        latest, before = state["latest"], dict(state["latest"])
-        writes, read, written_before = state["writes"], state["read"], dict(state["writes"])
-        feeds = {(id(edge.dst), edge.dst_port): (id(edge.src), edge.src_port) for edge in found.edges}
+        state = self.__dict__.setdefault(
+            "_lk_eager", {"active": set(), "slots": {}, "queues": {}, "read": {}, "outs": {}}
+        )
+        slots, queues, read, outs = (state[key] for key in ("slots", "queues", "read", "outs"))
+        before = {key: tuple(slot) for key, slot in slots.items()}  # what a lagged input reads: the last step's
+        routes: dict[tuple[int, str], list[tuple]] = collections.defaultdict(list)
+        for edge in found.edges:
+            routes[(id(edge.src), edge.src_port)].append((id(edge.dst), edge.dst_port, edge.dst))
         boundary = {(id(ref.owner), ref.name): name for name, refs in found.exposed_in.items() for ref in refs}
+        wired = {(dst, port) for targets in routes.values() for dst, port, _ in targets} | set(boundary)
+
+        def deliver(leaf: Component, port: str, value: Any) -> None:
+            outs[(id(leaf), port)] = value
+            for dst, name, owner in routes.get((id(leaf), port), ()):
+                size = type(owner)._lk_ports[name].queue
+                if size:  # drop-oldest beyond n, as a placed queue
+                    queues.setdefault((dst, name), collections.deque(maxlen=size)).append(value)
+                else:
+                    slot = slots.setdefault((dst, name), [None, 0])
+                    slot[0], slot[1] = value, slot[1] + 1
+
+        for (leaf_id, name), exposed in boundary.items():  # what the caller hands a queue input is one message
+            owner = next(leaf for leaf in group.order if id(leaf) == leaf_id)
+            size = type(owner)._lk_ports[name].queue
+            if size and inputs.get(exposed) is not None:
+                queues.setdefault((leaf_id, name), collections.deque(maxlen=size)).append(inputs[exposed])
         for leaf in group.order:
             leaf._lk.now = 0.0
+            leaf.log.name = path(leaf)  # as a Deployment names it (its records' path), the tree being built now
             if id(leaf) not in state["active"]:
                 leaf.activate()
                 state["active"].add(id(leaf))
-            values = {}
-            for name in type(leaf)._lk_ins:
-                key = (id(leaf), name)
-                seen = before if type(leaf)._lk_ports[name].lagged else latest  # lagged: the previous step's value
-                values[name] = inputs.get(boundary[key]) if key in boundary else seen.get(feeds.get(key))
-                port = type(leaf)._lk_ports[name]
-                if port.fresh and key not in boundary:  # None unless written since its last read, as inproc (§15 A25)
-                    count = (written_before if port.lagged else writes).get(feeds.get(key), 0)
-                    values[name], read[key] = (values[name] if count != read.get(key, 0) else None), count
-            result, outs = leaf.forward(**values), type(leaf)._lk_outs
-            for port, value in zip(outs, (result,) if len(outs) == 1 else result or (None,) * len(outs)):
-                if value is not None:
-                    latest[(id(leaf), port)] = value
-                    writes[(id(leaf), port)] = writes.get((id(leaf), port), 0) + 1
-        exposed = [latest.get((id(ref.owner), ref.name)) for ref in found.exposed_out.values()]
+            ports = type(leaf)._lk_ports
+            queued = [name for name in type(leaf)._lk_ins if ports[name].queue and (id(leaf), name) in wired]
+
+            def latest(name: str, leaf: Component = leaf, ports: dict = ports) -> Any:
+                key, port = (id(leaf), name), ports[name]
+                if key in boundary:
+                    return None if port.queue else inputs.get(boundary[key])
+                if port.queue:
+                    return None  # unwired (optional): no slot, None
+                value, count = (before if port.lagged else slots).get(key, (None, 0))
+                if port.fresh:  # None unless written since its last read, as inproc (§15 A25)
+                    value, read[key] = (value if count != read.get(key, 0) else None), count
+                return value
+
+            while not queued or all(queues.get((id(leaf), name)) for name in queued):
+                values = {name: latest(name) for name in type(leaf)._lk_ins}
+                values.update((name, queues[(id(leaf), name)].popleft()) for name in queued)
+                logs = routes.get((id(leaf), "log"))
+                if logs:  # WHY (A52): inline == placed log records; the sink is the placed run's (component._LogPort)
+                    held = leaf._lk.log_sinks
+                    leaf._lk.log_sinks = (lambda record, sent, leaf=leaf: deliver(leaf, "log", record),)
+                try:
+                    result = leaf.forward(**values)
+                finally:
+                    if logs:
+                        leaf._lk.log_sinks = held
+                leaf._lk.steps += 1  # a log record's tick, as a placed step counts it
+                names = type(leaf)._lk_outs
+                for port, value in zip(names, (result,) if len(names) == 1 else result or (None,) * len(names)):
+                    if value is not None:
+                        deliver(leaf, port, value)
+                if not queued:
+                    break
+        # WHY the newest value, not only this step's: callers read update() so (tests/test_system_class.py pins it)
+        exposed = [outs.get((id(ref.owner), ref.name)) for ref in found.exposed_out.values()]
         return exposed[0] if len(exposed) == 1 else tuple(exposed) if exposed else None
 
     def summary(self) -> str:
@@ -536,6 +597,12 @@ class System(Component):
         self, component: Component, inputs: dict[str, Any], at: str, order: int | None = None, fan: bool = False
     ) -> None:
         for name, source in inputs.items():
+            if isinstance(source, (list, tuple)):  # add()/wire() outside a block: several writers at once (A53)
+                is_ref_list(source, f"{path(component)}({name}=[...])", at)
+                fanned = next(_ORDER) if order is None else order  # one call: its writers share its binding order
+                for port in source:
+                    self._bind(component, {name: port}, at, fanned, fan=True)
+                continue
             dst, src = PortRef(component, name), as_ref(source)
             dst_port, src_port = port_of(dst, at), port_of(src, at)
             if dst_port.output:
@@ -545,7 +612,9 @@ class System(Component):
                 raise ValueError(problem("writer", port=dst, src=src, system=path(self), at=at))
             for binding in self._bindings:
                 if binding.dst == dst and not (fan and binding.fan):
-                    raise ValueError(problem("twice", port=dst, src=binding.src, first=binding.at, at=at))
+                    writers = ", ".join(f"{ref.owner._lk.name}.{ref.name}" for ref in (binding.src, src))
+                    raise ValueError(problem("twice", port=dst, src=binding.src, first=binding.at, at=at,
+                                             child=component._lk.name, name=name, writers=writers))
             _check_types(dst, dst_port, src, src_port, at)
             self._bindings.append(Binding(dst, src, at, next(_ORDER) if order is None else order, fan))
 
