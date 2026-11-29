@@ -6,9 +6,11 @@ The spec this file holds:
 1. A robot is a System, and a cell of robots is a System of the same kind: it is called like a component and nests
    inside a bigger System exactly as one robot does (closure under composition, CONTRACT S1).
 2. Each robot inside the group still does its own job, and is reachable by its path.
-3. A Deployment takes a single robot or any depth of group the same way, and is not a Component itself, so it can't
-   be nested ("once you make a deployment you cannot compose it any more", 2026-11-28; design note
-   ~/zach_brain/Projects/robot_msgs/The Whole Stack — Description, System, Scene, Deployment, 3 Proposals (2026-11-29).md).
+3. A Deployment takes a single robot or any depth of group the same way, and the system it places is the one the
+   caller built, unchanged ("If you want to replace the system, at the deployment level is likely where it happens").
+   Whether a Deployment is itself a System with declared company ports (Zach later on 2026-11-29: "a deployment is
+   yes another system ... A fleet is also a system") is not built yet, so nothing here asserts either way; see the
+   WHY at `class Deployment` and reports/fleet-architecture-2026-11-29.html.
 
     env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras pytest -q tests/test_robot_of_robots.py
 """
@@ -75,7 +77,9 @@ def test_each_robot_inside_the_group_still_does_its_own_job():
     assert out.left_state.position > 0.5 and out.right_state.position < -0.5
 
 
-def test_a_deployment_takes_any_depth_the_same_way_and_is_not_itself_composable():
+def test_a_deployment_takes_any_depth_the_same_way():
     for box in (Robot(), TwoRobotCell(), Line()):
+        leaves = len(graph(box).leaves)
         dep = lk.Deployment(box)
-        assert not isinstance(dep, lk.Component)  # closed: the top box, never a part
+        assert dep.scene is None and dep.scenario is None  # one constructor, whatever the depth
+        assert len(graph(box).leaves) == leaves  # placing a group never adds to or reshapes it

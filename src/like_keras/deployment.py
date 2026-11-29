@@ -76,9 +76,14 @@ class Plan:
     datasheet: dict[str, Any] = field(default_factory=dict)
 
 
-# WHY no ports (Zach, 2026-11-29): "You can wire to a deployment BUT that needs to be done from the inside". A
-# Deployment is the closed top-level box, not a Component: outside IO enters through a component inside it (a
-# UserRequest sensor, network IO), and replacing the system means a new Deployment.
+# WHY declared ports only (Zach, 2026-11-29, revising his "closed" call the same day): "a deployment is yes another
+# system. its a type of system ... A fleet is also a system", with "explicit wires to the deployment" back to the
+# company "so that like now you can run daignistics on thoose". Target: a Deployment is a System whose ONLY outside
+# ports are declared ones (operator user_request/user_response, uplink of Dx/logs/episodes, downlink of updates).
+# Connections onto a declared port can be made at runtime (many users on the one operator port); adding a port at
+# runtime is not allowed, and ad-hoc sessions (a browser user) enter through a sensor inside. Replacing the system
+# still means a new Deployment. NOT BUILT YET: today this class is not a Component and has no ports; the fleet
+# design is like_keras reports/fleet-architecture-2026-11-29.html.
 class Deployment:
     def __init__(
         self,
