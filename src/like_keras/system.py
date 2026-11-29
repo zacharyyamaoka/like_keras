@@ -879,10 +879,74 @@ def _relative(leaf: Component, top: Component) -> str:
     return path(leaf).removeprefix(path(top)).removeprefix(".") or path(leaf)
 
 
-def snapshot(top: Component) -> Any:
+def _live(top: Component):
+    """The running deployment's `live` that owns `top`'s leaves, or None when nothing runs them."""
+    return next((leaf._lk.live for leaf in leaves_of(top) if leaf._lk.live is not None), None)
+
+
+def _python_leaves(top: Component) -> dict[str, Component]:
+    return {_relative(leaf, top): leaf for leaf in leaves_of(top) if leaf._lk_language == "python"}
+
+
+def get_config(top: Component) -> Any:
+    """What `top` is built with: a component's frozen Config, or for a System `{leaf path below it: Config}` of every
+    Python leaf (CONTRACT §15 A56). Frozen, so it is a value already: no copy."""
+    if not isinstance(top, System):
+        return top.config
+    return {where: leaf.config for where, leaf in _python_leaves(top).items()}
+
+
+def set_config(top: Component, config: Any) -> None:
+    """Give `top` a new Config: a component a whole frozen Config of its class, a System `{leaf path: Config}` for
+    the leaves to change (the rest keep theirs). On a running deployment it lands at the next step boundary, never
+    in the middle of a callback; called from inside a step, after that step. WHY whole Configs (Zach, 2026-11-29:
+    "Config itself is also data ... Get/set Config, Get/set State"): a config is one value, as calibrate returns
+    it, so a change is never half a config. What activate() built from the old config is not rebuilt: a change
+    to what activate() opens is a replace (a new node)."""
+    if isinstance(top, System):
+        if not isinstance(config, dict):
+            raise TypeError(f"set_config({path(top)}, {type(config).__name__}): a System takes {{leaf path: Config}}, "
+                            f'e.g. {{"controller": PdJointController.Config(...)}}. Fix: key each Config by its path')
+        leaves = _python_leaves(top)
+        given = {}
+        for where, value in config.items():
+            if where not in leaves:
+                raise KeyError(f"set_config({path(top)}, ...): it has no leaf {where!r}; its leaves: "
+                               f"{', '.join(sorted(leaves)) or 'none'}. Fix: use one of them")
+            given[leaves[where]] = value
+    else:
+        given = {top: config}
+    for leaf, value in given.items():
+        cls = type(leaf)
+        if not isinstance(value, cls.Params):
+            kind = "a dict (a Config is a frozen dataclass)" if isinstance(value, dict) else type(value).__name__
+            raise TypeError(f"set_config({path(leaf)}, {kind}): it takes a {cls.__name__}.{cls._lk_config_name}. "
+                            f"Fix: {cls.__name__}.{cls._lk_config_name}(...), or dataclasses.replace(get_config(...), "
+                            "field=...)")
+
+    def apply() -> None:
+        for leaf, value in given.items():
+            leaf.__dict__["config"] = leaf.__dict__["params"] = value
+
+    live = _live(top)
+    if live is None:
+        apply()
+    else:
+        live._at_boundary(apply, "set_config", top)
+
+
+def get_state(top: Component) -> Any:
     """What `top` carries, deep-copied so the next step never reaches it: a component's `State`, or for a System
     `{leaf path below it: State}` of every leaf that declares one. Resources (what activate() opened) are never in
-    it. WHY a deep copy: State is changed in place by its callbacks; a snapshot is a value."""
+    it. WHY a deep copy: State is changed in place by its callbacks; a snapshot is a value. On a running deployment
+    it is read between two steps (a consistent cut across groups), unless called from inside a step."""
+    live = _live(top)
+    if live is not None:
+        return live._read(lambda: _get_state(top))
+    return _get_state(top)
+
+
+def _get_state(top: Component) -> Any:
     if not isinstance(top, System):
         if type(top)._lk_state is None:
             raise TypeError(f"{path(top)} declares no State, so it carries nothing. Fix: declare "
@@ -891,11 +955,12 @@ def snapshot(top: Component) -> Any:
     return {_relative(leaf, top): copy.deepcopy(leaf.state) for leaf in leaves_of(top) if type(leaf)._lk_state}
 
 
-def restore(top: Component, saved: Any) -> None:
-    """Put `saved` (from `snapshot`) back: into this component, or by leaf path into a System, which may be another
+def set_state(top: Component, saved: Any) -> None:
+    """Put `saved` (from `get_state`) back: into this component, or by leaf path into a System, which may be another
     copy of the same System bound to other hardware (twin -> real). A leaf not yet activated gets it after its
     activate() runs, so a resource opened there never overwrites it. A path the System lacks, or a State of another
-    type, is refused naming it; leaves the snapshot does not name keep their own state."""
+    type, is refused naming it; leaves the snapshot does not name keep their own state. On a running deployment it
+    lands at the next step boundary (CONTRACT §15 A56; Zach: "you can restart the system at any given state")."""
     targets = {"": top} if not isinstance(top, System) else {
         _relative(leaf, top): leaf for leaf in leaves_of(top) if type(leaf)._lk_state}
     given = {"": saved} if not isinstance(top, System) else dict(saved)
@@ -908,8 +973,19 @@ def restore(top: Component, saved: Any) -> None:
         if kind is None or not isinstance(state, kind):
             raise TypeError(f"restore: {path(leaf)} carries {getattr(kind, '__qualname__', 'nothing')}, not "
                             f"{type(state).__qualname__}. Fix: restore a snapshot of the same component class")
-    for where, state in given.items():
-        leaf = targets[where]
-        leaf.__dict__["state"] = copy.deepcopy(state)
-        if not leaf.__dict__.get("_lk_sealed"):  # not active yet: land it after activate(), whatever that sets
-            leaf.__dict__["_lk_restore"] = copy.deepcopy(state)
+    landing = {targets[where]: copy.deepcopy(state) for where, state in given.items()}
+
+    def apply() -> None:
+        for leaf, state in landing.items():
+            leaf.__dict__["state"] = state
+            if not leaf.__dict__.get("_lk_sealed"):  # not active yet: land it after activate(), whatever that sets
+                leaf.__dict__["_lk_restore"] = copy.deepcopy(state)
+
+    live = _live(top)
+    if live is None:
+        apply()
+    else:
+        live._at_boundary(apply, "set_state", top)
+
+
+snapshot, restore = get_state, set_state  # the A54 names, kept: one function each

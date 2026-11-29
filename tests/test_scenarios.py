@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import io
+import itertools
 import math
 import pathlib
 
@@ -18,9 +19,9 @@ SCENARIOS = sorted(path.stem for path in (pathlib.Path(__file__).parents[1] / "e
                    if not path.name.startswith("_"))
 
 
-def test_there_are_six_to_eight_scenarios_and_the_readme_lists_each():
+def test_there_are_six_to_nine_scenarios_and_the_readme_lists_each():
     readme = (pathlib.Path(__file__).parents[1] / "examples" / "scenarios" / "README.md").read_text()
-    assert 6 <= len(SCENARIOS) <= 8
+    assert 6 <= len(SCENARIOS) <= 9
     for name in SCENARIOS:
         assert f"examples.scenarios.{name}" in readme, name
 
@@ -105,3 +106,20 @@ def test_the_nested_cell_places_both_items_and_snapshots_by_path():
     assert carried["robot.sequencer"].picks_done == 2
     assert all(x > 0.25 for x, _ in carried["robot.cell_hwi"].items.values())
     assert carried["shift_log"].lines == 2
+
+
+def test_live_updates_keep_the_joint_controlled_and_the_loop_stepping():
+    from examples.scenarios.live_update_tiers import DEG, PdffJointControllerV2, run_tiers
+
+    result = run_tiers(phase_s=0.5)
+    phases = {phase["label"]: phase for phase in result["phases"]}
+    ticks = [phase["ticks"] for phase in result["phases"]]
+    assert all(later > earlier + 50 for earlier, later in itertools.pairwise(ticks))  # stepped through every change
+    assert result["longest_gap_s"] < 0.1  # never stopped (the period is 5 ms; 0.1 s is load headroom)
+    assert abs(phases["start"]["error_deg"]) > 1.0  # friction held it short before T0
+    for label in ("T0 set_config", "T1 set_state", "T2 replace", "T3 add+connect", "then 45 deg"):
+        assert abs(phases[label]["error_deg"]) < 0.5, (label, phases[label])
+    migration = result["migration"]
+    assert migration.copied["position_error_rad"] == "error_rad" and migration.defaulted == ("filtered_velocity_rad_s",)
+    assert abs(migration.state.setpoint_rad * DEG - 30.0) < 1e-9  # the setpoint was carried, never resent
+    assert isinstance(result["running"], PdffJointControllerV2) and result["monitor"].samples > 10

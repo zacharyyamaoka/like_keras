@@ -5,6 +5,13 @@ A backend module declares what it can honour as data (NAME, VERSION, CAPABILITIE
 that steps components in this process also has `subscribe(leaf, port, sink)`: the one seam attach, `lk top` and a
 transport backend's Python host read a leaf's outputs through (CONTRACT §15 A11; `inproc.Run.subscribe`).
 
+A backend that can change a running graph lists "live" in CAPABILITIES, and its run has `change(fn, plan, added,
+removed, replaced)`: make the added components, then at one step boundary (every group between two steps) call `fn`
+and move the running graph to `plan`, then break the removed ones (CONTRACT §15 A56; `inproc.Run.change`). Without
+it, `Deployment.live` refuses with LiveChangeUnsupported. WHY a capability and one method: additive, so a transport
+backend with dynamic topology implements the same seam later, and the backend decides how. A backend may say why
+it refuses in LIVE_REFUSAL, a string the refusal quotes.
+
 WHY backends load on first use: a deployment file names its backend at the top (`from like_keras.backends import
 <name>`), and the all-Python fallback one line away in the same file must run where that backend's transport is
 not installed (the lean core: robot_msgs is the one runtime dependency).
@@ -34,6 +41,10 @@ def __getattr__(name: str):
         spec.loader.exec_module(module)  # lazy: the module body runs at its first attribute access
     globals()[name] = module
     return module
+
+
+class LiveChangeUnsupported(RuntimeError):
+    """A live change (CONTRACT §15 A56) asked of a running deployment whose backend cannot apply it."""
 
 
 def address(system: str) -> str:

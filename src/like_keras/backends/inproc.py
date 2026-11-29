@@ -27,7 +27,7 @@ from like_keras.component import FACILITY_PORTS, message_type, path
 NAME = "inproc"
 SEVERITY = {"ok": 0, "unknown": 1, "warn": 2, "error": 3}  # what "the worse" of two health levels means (§15 A22)
 VERSION = "0.1.0"
-CAPABILITIES = ("latest", "queue", "lagged", "lockstep", "mixed_process")
+CAPABILITIES = ("latest", "queue", "lagged", "lockstep", "mixed_process", "live")
 
 
 def start(plan, until: float | None):
@@ -148,10 +148,14 @@ class Group:
 
     def __init__(self, run: Run, placed, index: int) -> None:
         self.run, self.index, self.hz, self.dead = run, index, placed.hz, False
+        self.key, self.first_tick = placed.key, 0  # a live change keeps this group by key; one added live starts late
         self.boxes = [run.boxes[id(leaf)] for leaf in placed.order]
         for box in self.boxes:
             box.state.period = 1.0 / placed.hz if placed.hz else 0.0  # period(), from activate() on (§15 A20)
         self.wake = threading.Event()
+        # WHY a lock per group, held for its step (CONTRACT §15 A56): a live change takes every group's lock, so it
+        # lands between two steps of each, never mid-callback. Uncontended, it costs a step one acquire and release.
+        self.lock, self.owner = threading.Lock(), None
 
     def activate(self, now: float) -> None:
         done = []
@@ -178,7 +182,19 @@ class Group:
             self.wake.set()
 
     def step(self, now: float) -> bool:
-        """One step of the group; True when a component stepped on a queued message."""
+        """One step of the group; True when a component stepped on a queued message. A live change asked during it
+        (from one of its callbacks) is applied right after it, at the boundary (CONTRACT §15 A56)."""
+        with self.lock:
+            self.owner = threading.get_ident()
+            try:
+                triggered = self._step(now)
+            finally:
+                self.owner = None
+        if self.run.pending:
+            self.run.drain()
+        return triggered
+
+    def _step(self, now: float) -> bool:
         stepped, triggered, box = set(), False, None
         self.entered = None  # when the step's first forward began (monotonic), None when nothing stepped
         try:
@@ -203,7 +219,7 @@ class Group:
     def loop(self) -> None:
         """Real time. hz: absolute deadlines from the deployment's start; an overrun skips the missed ticks, counted,
         never caught up with a burst (§5.2). Rate-less: steps while queued messages let a component step."""
-        run, tick, not_before = self.run, 0, -math.inf
+        run, tick, not_before = self.run, self.first_tick, -math.inf
         while not self.dead:
             if self.hz is None:
                 if run.stopping.is_set():
@@ -724,6 +740,11 @@ class Run:
         self.slots: dict[tuple[int, str], Latest | Queue] = {}  # (leaf, input) -> the one slot it reads
         self.sequence = itertools.count()
         self.epoch0 = self.mono0 = 0.0
+        plan.run = self  # a live change during a lockstep start() reaches this run before start() returns it (A56)
+        self.wires: dict[tuple, tuple] = {}  # (src, src port, dst, dst port) -> (writer, its sink): what to undo
+        self.pending: list = []  # live changes asked inside a step, applied after it (A56)
+        self.clock = 0.0  # lockstep: the logical time of the step being run
+        self.facility_lock, self.facility_owner = threading.Lock(), None
         self.boxes = {
             id(leaf): Box(leaf) for group in plan.groups if group.language == "python" for leaf in group.order
         }
@@ -737,6 +758,9 @@ class Run:
             id(leaf): group for group, placed in zip(self.groups, plan.groups, strict=True) for leaf in placed.order
         }
         self.natives = {id(group.component): group for group in self.groups if isinstance(group, NativeGroup)}
+        for group, placed in zip(self.groups, plan.groups, strict=True):
+            group.key = placed.key
+        self._gone: dict[int, Box] = {}  # boxes a live change took out, deactivated after the switch
         for edge in plan.graph.edges:
             self._connect(edge, group_of[id(edge.src)], group_of[id(edge.dst)])
         self.inputs = {
@@ -805,7 +829,9 @@ class Run:
     def _connect(self, edge, producer, consumer) -> None:
         slot = self._slot(edge.dst, edge.dst_port, consumer, producer)
         writer = self._box(edge.src)
-        writer.sinks[edge.src_port].append(slot.push if isinstance(slot, Queue) else slot.write)
+        sink = slot.push if isinstance(slot, Queue) else slot.write
+        writer.sinks[edge.src_port].append(sink)
+        self.wires[(id(edge.src), edge.src_port, id(edge.dst), edge.dst_port)] = (writer, sink)
         if consumer is producer and not type(edge.dst)._lk_ports[edge.dst_port].lagged:
             self._box(edge.dst).upstream.append(writer)
 
@@ -848,6 +874,7 @@ class Run:
         heapq.heappush(heap, (0.0, -1, 0, 0, 0))  # the facilities, once a logical second
         while heap and heap[0][0] < until:
             now, kind, _, index, tick = heapq.heappop(heap)
+            self.clock = now
             if kind < 0:
                 self._publish(now)
                 heapq.heappush(heap, (float(tick + 1), -1, 0, 0, tick + 1))
@@ -872,8 +899,17 @@ class Run:
             tenth += 1
 
     def _publish(self, now: float) -> None:
-        """health and metrics of every component, once a second (CONTRACT §8); the recordings written out."""
-        for box in self.boxes.values():
+        """health and metrics of every component, once a second (CONTRACT §8); the recordings written out. Held
+        apart from a live change, which adds and removes boxes (CONTRACT §15 A56)."""
+        with self.facility_lock:
+            self.facility_owner = threading.get_ident()
+            try:
+                self._publish_all(now)
+            finally:
+                self.facility_owner = None
+
+    def _publish_all(self, now: float) -> None:
+        for box in list(self.boxes.values()):
             state = box.state
             durations, state.durations = state.durations, []
             lateness, state.period_errors = state.period_errors, []
@@ -947,6 +983,168 @@ class Run:
             names=tuple(values),
             values=[float(value) for value in values.values()],
         )
+
+    # ------------------------------------------------------------ live changes (CONTRACT §15 A56)
+
+    def stepping_here(self) -> bool:
+        """True on a thread inside a step of this run (or its facility round): a change asked there waits for it."""
+        me = threading.get_ident()
+        return self.facility_owner == me or any(getattr(group, "owner", None) == me for group in self.groups)
+
+    def change(self, fn, plan=None, added=(), removed=(), replaced=(), read: bool = False):
+        """The live seam (like_keras.backends): make `added` (activate them while the old graph runs), then with
+        every group between two steps call `fn` and move the running graph to `plan`, keeping each replaced
+        component's slots and readers for its replacement; then break `removed` (deactivate). Returns fn's result.
+        Asked from inside a step, `fn` alone runs right after that step (`read=True`: at once, on this thread)."""
+        if self.stepping_here():
+            if read:
+                return fn()
+            if plan is not None:
+                raise RuntimeError("a live graph change from inside a step: make it from another thread")
+            self.pending.append(fn)
+            return None
+        if self.stopped:
+            return fn()
+        boxes = {}
+        if plan is not None:
+            hz = {id(leaf): placed.hz for placed in plan.groups for leaf in placed.leaves}
+            try:
+                for leaf in added:  # make: before the switch, while the old graph still runs
+                    box = boxes[id(leaf)] = Box(leaf)
+                    box.state.reset()
+                    box.state.period = 1.0 / hz[id(leaf)] if hz.get(id(leaf)) else 0.0
+                    leaf.activate()
+                    box.state.mode, box.state.started = "operational", self._now()
+            except BaseException as error:
+                for box in boxes.values():
+                    _deactivate(box)
+                error.add_note("raised by a component's activate() in a live change: nothing was switched")
+                raise
+        started = []
+        with self._paused():
+            try:
+                result = fn()
+            except BaseException:
+                for box in boxes.values():
+                    _deactivate(box)
+                raise
+            if plan is not None:
+                started = self._rewire(plan, boxes, replaced)
+        for leaf in removed:  # break: after the switch
+            box = self._gone.pop(id(leaf), None)
+            if box is not None:
+                _deactivate(box)
+        for group in started:
+            self.threads.append(threading.Thread(target=group.loop, name=f"lk-{path(plan.system)}-{group.index}",
+                                                 daemon=True))
+            self.threads[-1].start()
+        return result
+
+    def drain(self) -> None:
+        """Apply the changes asked inside a step, now that it is over: at one boundary of every group."""
+        if not self.pending or self.stepping_here():
+            return
+        with self._paused():
+            pending, self.pending = self.pending, []
+            for fn in pending:
+                fn()
+
+    def _now(self) -> float:
+        return self.clock if self.lockstep else self.epoch0 + time.monotonic() - self.mono0
+
+    def _paused(self):
+        """Every Python group between two steps, and no facility round: the boundary a live change lands at.
+        WHY in index order: two changes at once then take the locks in one order, never deadlocking."""
+        run = self
+
+        class Paused:
+            def __enter__(self):
+                self.locks = [group.lock for group in run.groups if isinstance(group, Group)] + [run.facility_lock]
+                for lock in self.locks:
+                    lock.acquire()
+
+            def __exit__(self, *_):
+                for lock in reversed(self.locks):
+                    lock.release()
+
+        return Paused()
+
+    def _rewire(self, plan, made: dict, replaced) -> list:
+        """Move the running graph to `plan` (called paused). A replacement takes over the old box's slots (latest
+        values and queued messages stay) and its readers (edges, attach, recordings, facility subscribers): make
+        before break, nothing dropped. Returns the groups that need a thread."""
+        self._gone = {}
+        for old, new in replaced:
+            old_box, new_box = self.boxes.pop(id(old)), made.pop(id(new))
+            new_box.queues, new_box.latest, new_box.fresh = old_box.queues, old_box.latest, old_box.fresh
+            for port, sinks in old_box.sinks.items():
+                new_box.sinks[port] = sinks
+            self.slots = {(id(new) if leaf == id(old) else leaf, name): slot
+                          for (leaf, name), slot in self.slots.items()}
+            self.wires = {
+                (id(new) if src == id(old) else src, src_port, id(new) if dst == id(old) else dst, dst_port):
+                    (new_box if writer is old_box else writer, sink)
+                for (src, src_port, dst, dst_port), (writer, sink) in self.wires.items()
+            }
+            for group in self.groups:
+                if isinstance(group, Group):
+                    group.boxes = [new_box if box is old_box else box for box in group.boxes]
+            self.boxes[id(new)] = new_box
+            self._gone[id(old)] = old_box
+        self.boxes.update(made)
+        group_of_leaf = {id(leaf): placed for placed in plan.groups for leaf in placed.leaves}
+        runtime = {group.key: group for group in self.groups if not getattr(group, "dead", False)}
+        started = []
+        for placed in plan.groups:  # groups first: a new edge's slot reads its consumer's group
+            group = runtime.get(placed.key)
+            if group is None:
+                group = Group(self, placed, len(self.groups))
+                if placed.hz:
+                    now = self._now()
+                    group.first_tick = math.floor((now - self.epoch0) * placed.hz) + 1
+                    if self.lockstep:
+                        heapq.heappush(self.heap, (group.first_tick / placed.hz, 0, group.index, group.index,
+                                                   group.first_tick))
+                self.groups.append(group)
+                started.append(group)
+                runtime[placed.key] = group
+            elif isinstance(group, Group):
+                group.boxes = [self.boxes[id(leaf)] for leaf in placed.order]
+        keys = {placed.key for placed in plan.groups}
+        for group in list(runtime.values()):
+            if group.key not in keys and isinstance(group, Group):  # its last component left: its thread ends
+                group.dead, group.boxes = True, []
+                group.wake.set()
+        group_by_key = {group.key: group for group in self.groups if not getattr(group, "dead", False)}
+        new_edges = {(id(edge.src), edge.src_port, id(edge.dst), edge.dst_port): edge for edge in plan.graph.edges}
+        for key in [key for key in self.wires if key not in new_edges]:
+            writer, sink = self.wires.pop(key)
+            writer.sinks[key[1]].remove(sink)
+            dst, port = key[2], key[3]
+            if not any(other[2:] == key[2:] for other in self.wires) and (dst, port) in self.slots:
+                slot = self.slots.pop((dst, port))
+                box = self.boxes.get(dst) or self._gone.get(dst)
+                if box is not None:
+                    box.queues[:] = [entry for entry in box.queues if entry[1] is not slot]
+                    box.latest[:] = [entry for entry in box.latest if entry[1] is not slot]
+                    box.fresh.pop(port, None)
+        for key, edge in new_edges.items():
+            if key not in self.wires:
+                producer = group_by_key[group_of_leaf[id(edge.src)].key]
+                consumer = group_by_key[group_of_leaf[id(edge.dst)].key]
+                self._connect(edge, producer, consumer)
+        leaves = {id(leaf) for leaf in plan.graph.leaves}
+        for key in [key for key in self.boxes if key not in leaves]:
+            self._gone[key] = self.boxes.pop(key)
+        for box in self.boxes.values():  # same-group writers, as _connect derives them, for the new graph
+            box.upstream = []
+            box.state.log_sinks = tuple(box.sinks["log"])
+        for edge in plan.graph.edges:
+            same = group_of_leaf[id(edge.src)].key == group_of_leaf[id(edge.dst)].key
+            if same and id(edge.dst) in self.boxes and not type(edge.dst)._lk_ports[edge.dst_port].lagged:
+                self.boxes[id(edge.dst)].upstream.append(self._box(edge.src))
+        self.plan = plan
+        return [] if self.lockstep else started
 
     def stop(self) -> None:
         if self.stopped:

@@ -1,6 +1,6 @@
 # Scenarios: like_keras for common robotics jobs
 
-Eight runnable files, each one common robotics job written the way the API was decided (Nov 28-29):
+Nine runnable files, each one common robotics job written the way the API was decided (Nov 28-29):
 
 - **Inside:** each input has its own `on_<input>` callback, and each output is a `*Out` NamedTuple. Every component nests a frozen `Config`, read as `self.config.x`, and a `State` dataclass, read as `self.state.x`. Anything else on `self` is a resource that `activate()` opens.
 - **Outside:** a typed S1 system, `class PickCell(lk.System)`, with `__call__(self, tick: Header) -> PickCellOut`.
@@ -19,6 +19,7 @@ Run one from anywhere:
 | [twin_vs_real_hwi.py](twin_vs_real_hwi.py) | Twin vs real: the whole interface is swapped with one fingerprint, state is carried over across the swap, and a comparison wires two interfaces side by side | `env -u VIRTUAL_ENV uv run --directory ~/like_keras python -m examples.scenarios.twin_vs_real_hwi` |
 | [calibrate_new_config.py](calibrate_new_config.py) | `calibrate()`: an inline excitation, then a pure fit, then a NEW Config (it recovers the hidden 0.30 Nm). The same graph is then printed as a dora dataflow | `env -u VIRTUAL_ENV uv run --directory ~/like_keras python -m examples.scenarios.calibrate_new_config` |
 | [nested_cell_robot.py](nested_cell_robot.py) | Nested systems: a sorting cell holds a `PickRobot` system and a `Perception` system. It shows the step-in and step-out views, and one snapshot keyed by leaf path | `env -u VIRTUAL_ENV uv run --directory ~/like_keras python -m examples.scenarios.nested_cell_robot` |
+| [live_update_tiers.py](live_update_tiers.py) | Live updates on a servo loop that never stops (real time, 200 Hz): T0 new gains (`set_config`), T1 the twin restarted from a chosen state (`set_state`), T2 the controller swapped for another class with its renamed State field migrated and reported (`live.replace`), T3 a monitor added and connected (`live.add`, `live.connect`) | `env -u VIRTUAL_ENV uv run --directory ~/like_keras python -m examples.scenarios.live_update_tiers` |
 
 All of them in one go: `cd ~/like_keras && unshare -rn .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_scenarios.py`.
 
@@ -28,3 +29,4 @@ All of them in one go: `cd ~/like_keras && unshare -rn .venv/bin/python -m pytes
 - Config/State: `~/like_keras_agent/proposals/config-state/` (C1).
 - The S1 system: `proposals/system/`.
 - Hardware as a whole-interface binding, and a comparison as two interfaces: `feedback/2026-11-29-top-level-wiring.md`.
+- Live updates (get/set Config and State, migration, live topology): CONTRACT §15 A56, from Zach's Daily Note 2026-11-29.

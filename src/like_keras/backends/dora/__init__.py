@@ -26,6 +26,8 @@ VERSION = "0.5.0"  # CONTRACT §2.2: the one place the dora version is written
 # processes: every process is a dora node of its own, so every component is rebuilt there as module:qualname(**params);
 # no mixed_process: a native .so runs in lk-dora-host, a process of its own (CONTRACT §4.3 check 3).
 CAPABILITIES = ("latest", "queue", "lagged", "host", "lockstep", "processes")
+# CONTRACT §15 A56: no "live" capability; Deployment.live quotes this when it refuses a change to a running dataflow
+LIVE_REFUSAL = "dora 0.5 has no dynamic topology; dora 1.x lane pending"
 SKEW_TIMEOUT_S = 2.0  # T11: a refusal within 2 s, never a hang
 DRAIN_S = 10.0  # stop(): how long the signalled nodes get, in all, to deactivate and send their last records
 # WHY hidden: dora 0.5.0 builds its version string each time it parses its arguments (binaries/cli/src/lib.rs:23,

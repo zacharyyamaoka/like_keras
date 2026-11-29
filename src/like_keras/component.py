@@ -26,7 +26,7 @@ STANDARD_METRICS = frozenset({"steps", "step_p50_s", "step_p99_s", "step_max_s",
 PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
 FACILITY_PORTS = ("log", "health", "metrics")
 MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
-                     "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State"})
+                     "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State", "migrate"})
 
 
 def site(depth: int = 2) -> str:
@@ -263,6 +263,7 @@ class ComponentState:
 
     def __init__(self, name: str) -> None:
         self.name, self.parent, self.site = name, None, ""
+        self.live = None  # the running Deployment's `live` while one runs it (CONTRACT §15 A56), else None
         self.block = None  # the open `with lk.System(...)` it joins when that block closes (P1)
         self.reset()
 
@@ -393,6 +394,15 @@ class Component:
             raise ValueError(f"metric {name!r} is a standard metric (CONTRACT §8); give yours another name")
         self._lk.custom[name] = float(value)
 
+    @classmethod
+    def migrate(cls, old_state: Any, renames: dict[str, str] | None = None) -> Any:
+        """The State this class starts from when it replaces a running component (CONTRACT §15 A56): by default the
+        same State type is copied, another one is copied field by field by name (`renames={"old": "new"}` for a
+        field that changed its name), and a field nothing maps to keeps its default. Override it to convert by hand.
+        WHY a classmethod of the NEW component, not a method of the State: the State stays plain data, and the class
+        taking over knows what it needs, as Erlang's code_change lives in the new module, not in the record."""
+        return migrate_state(old_state, cls, renames, own=False).state
+
     def __call__(self, *args: Any, **inputs: Any) -> Any:
         """Eager: forward on plain values, now() = 0.0, no backend, no thread (a component tested alone). Inside
         `with lk.System(...)` the same call with ports is the wiring: `planner(state=arm.state)`, or by name-matched
@@ -490,6 +500,63 @@ class Component:
 
     def _lk_params(self) -> dict[str, Any]:
         return dataclasses.asdict(self.params)
+
+
+@dataclasses.dataclass
+class Migration:
+    """What a replace carried from the old component's State into the new one's (CONTRACT §15 A56). Nothing is
+    dropped silently: `defaulted` lists the new fields nothing mapped to (they kept their defaults), `dropped` the
+    old fields carried nowhere. `copied` is {new field: the old field it came from}."""
+
+    old: str
+    new: str
+    how: str  # "same type", "by name", "<Class>.migrate" (the component's own hook), or "no State"
+    copied: dict[str, str]
+    defaulted: tuple[str, ...]
+    dropped: tuple[str, ...]
+    state: Any = None
+
+    def __str__(self) -> str:
+        moved = ", ".join(new if new == old else f"{old}->{new}" for new, old in self.copied.items()) or "nothing"
+        return (f"{self.old} -> {self.new} ({self.how}): copied {moved}; kept default: "
+                f"{', '.join(self.defaulted) or 'none'}; dropped: {', '.join(self.dropped) or 'none'}")
+
+
+def migrate_state(old_state: Any, new_class: type, renames: dict[str, str] | None = None,
+                  own: bool = True) -> Migration:
+    """`new_class`'s State made from `old_state`, and the report of what moved (CONTRACT §15 A56). Calls the class's
+    own `migrate` when it overrides it (`own=False` is the default hook's call, which never recurses)."""
+    renames = dict(renames or {})
+    old_name = type(old_state).__qualname__ if old_state is not None else "no State"
+    old_fields = [field.name for field in dataclasses.fields(old_state)] if dataclasses.is_dataclass(old_state) else []
+    state_class = new_class._lk_state
+    for old, new in renames.items():
+        if old not in old_fields:
+            raise ValueError(f"renames: {old!r} is not a field of {old_name}; its fields: "
+                             f"{', '.join(old_fields) or 'none'}. Fix: rename a field it has")
+        if state_class is None or new not in [field.name for field in dataclasses.fields(state_class)]:
+            target = getattr(state_class, "__qualname__", f"{new_class.__qualname__} (no State)")
+            raise ValueError(f"renames: {new!r} is not a field of {target}. Fix: name a field of the new State")
+    new_name = getattr(state_class, "__qualname__", "no State")
+    if state_class is None:
+        return Migration(old_name, new_name, "no State", {}, (), tuple(old_fields), None)
+    if own and getattr(new_class.migrate, "__func__", None) is not Component.migrate.__func__:
+        state = new_class.migrate(old_state, renames)
+        if not isinstance(state, state_class):
+            raise TypeError(f"{new_class.__qualname__}.migrate returned {type(state).__name__}, not a {new_name}. "
+                            f"Fix: return {new_name}(...)")
+        return Migration(old_name, new_name, f"{new_class.__name__}.migrate", {}, (), (), state)
+    new_fields = [field.name for field in dataclasses.fields(state_class)]
+    if type(old_state) is state_class and not renames:
+        return Migration(old_name, new_name, "same type", {name: name for name in new_fields}, (), (),
+                         copy.deepcopy(old_state))
+    copied = {renames.get(old, old): old for old in old_fields if renames.get(old, old) in new_fields}
+    state = dataclasses.replace(state_class(), **{new: copy.deepcopy(getattr(old_state, old))
+                                                  for new, old in copied.items()})
+    copied = {new: copied[new] for new in new_fields if new in copied}  # in the new State's field order
+    defaulted = tuple(name for name in new_fields if name not in copied)
+    dropped = tuple(old for old in old_fields if renames.get(old, old) not in copied)
+    return Migration(old_name, new_name, "by name", copied, defaulted, dropped, state)
 
 
 @functools.cache

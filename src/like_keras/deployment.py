@@ -22,21 +22,23 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import Any
+from typing import Any, Self
 
 from like_keras import backends
-from like_keras.backends import inproc
+from like_keras.backends import LiveChangeUnsupported, inproc
 from like_keras.component import (
     ABI,
     FACILITY_PORTS,
     Component,
     ComponentState,
+    Migration,
     PortRef,
     _Health,
     _Log,
     as_ref,
     is_message,
     message_type,
+    migrate_state,
     path,
     site,
     type_name,
@@ -61,6 +63,7 @@ class Group:
     at: str = ""
     order: list[Component] = field(default_factory=list)
     language: str = "python"
+    key: int = 0  # which place() call made it (its index): a live change keeps a running group by this key (A56)
 
 
 @dataclass
@@ -74,6 +77,8 @@ class Plan:
     recordings: list[tuple[str, list[tuple[Component, str, str]]]]  # file -> (leaf, Out port, MCAP topic)
     realtime: bool
     datasheet: dict[str, Any] = field(default_factory=dict)
+    run: Any = None  # set by a backend whose run steps here, as it is made: a live change made during a lockstep
+    # start() (from a callback, or another thread) reaches the run before start() returns it (CONTRACT §15 A56)
 
 
 # WHY declared ports only (Zach, 2026-11-29, revising his "closed" call the same day): "a deployment is yes another
@@ -108,6 +113,8 @@ class Deployment:
         self._places: list[tuple[tuple[Component, ...], dict[str, Any], str]] = []
         self._recordings: list[tuple[str, list[PortRef], str]] = []
         self._run = None
+        self._running_plan: Plan | None = None  # the plan the backend runs, from start() to stop()
+        self.live = Live(self)
         self._stopping = threading.RLock()  # a stop in progress on another thread finishes before a signal ends us
         # WHY resolved here, not in the System (P5): the System wires roles and stays the same in sim, on the robot
         # and in a test; which implementation runs is this deployment's one line. `cell.arm` reads the bound one.
@@ -156,11 +163,18 @@ class Deployment:
             _ending.install()
         _ending.starting += main
         try:
-            self._run = self._backend.start(self._plan(), None if self._realtime else until)
+            plan = self._plan()
+            self._running_plan = plan
+            for leaf in leaves_of(self._system):  # get/set Config and State now go through the run (A56)
+                leaf._lk.live = self.live
+            self._run = self._backend.start(plan, None if self._realtime else until)
             _ending.running.append(self)
         except _Ended as ended:  # a signal unwound the start; the backend stopped what it had started
             self.stop()
             _ending.end(ended.signal)
+        except BaseException:
+            self._unlive()
+            raise
         finally:
             _ending.starting -= main
         if until is not None:
@@ -181,6 +195,7 @@ class Deployment:
                 run, self._run = self._run, None
                 if run is not None:
                     run.stop()
+                self._unlive()
             finally:
                 _ending.stops -= main
                 if self in _ending.running:
@@ -191,6 +206,17 @@ class Deployment:
     def describe(self) -> dict[str, Any]:
         """Run every check (CONTRACT §4.3), then return the plan: the device datasheet."""
         return self._plan().datasheet
+
+    def _unlive(self) -> None:
+        self._running_plan = None
+        for leaf in leaves_of(self._system):
+            leaf._lk.live = None
+
+    def _live_run(self):
+        """The backend's run while this deployment runs (a lockstep start() included), else None."""
+        if self._running_plan is None:
+            return None
+        return self._run if self._run is not None else self._running_plan.run
 
     def _plan(self) -> Plan:
         _apply(self._system, self._swaps)  # this deployment's bindings, whatever another Deployment bound since
@@ -248,8 +274,8 @@ class Deployment:
         if not self._places:
             return [Group(list(found.leaves), at="no place() call: one group, no hz")]
         known, placed, groups = {id(leaf) for leaf in found.leaves}, {}, []
-        for components, options, at in self._places:
-            groups.append(Group([], **options, at=at))
+        for key, (components, options, at) in enumerate(self._places):
+            groups.append(Group([], **options, at=at, key=key))
             bound = [self._bound.get(id(component), component) for component in components]  # a role: what runs
             for leaf in (leaf for component in bound for leaf in leaves_of(component)):
                 if id(leaf) not in known:
@@ -527,6 +553,327 @@ def _check_processes(groups: list[Group], backend: ModuleType, realtime: bool, a
             if "<locals>" in type(leaf).__qualname__ or repr(again) != repr(params):
                 failures.append(problem("rebuild", child=path(leaf), at=leaf._lk.site))
     return failures
+
+
+# ---------------------------------------------------------------- live changes (CONTRACT §15 A56)
+
+
+@dataclass
+class _Batch:
+    """One live change being made: the model as it was (to put back on a refusal) and what to do at the boundary."""
+
+    model: dict[str, Any]
+    boundary: list[Any] = field(default_factory=list)  # fns run at the step boundary, in the order asked
+    replaced: list[tuple[Component, Component]] = field(default_factory=list)
+    topology: bool = False
+
+
+class Live:
+    """`deployment.live`: change a deployment, running or not, without stopping it (CONTRACT §15 A56).
+
+        dep.live.replace(controller, ControllerV2(), renames={"last_error": "error_rad"})   # tier 2: a new node
+        with dep.live as live:                                                             # one atomic change
+            live.add(monitor, hz=50)
+            live.connect(arm.o.joint_feedback, monitor.i.joint_feedback)
+
+    Each call, or each `with` block of them, is checked as start() checks a graph (CONTRACT §4.3) and applied at
+    ONE step boundary: every group between two steps. A refused change leaves the System as it was. Make before
+    break (Zach, 2026-11-29: "make sure the new node starts up before you start running the new wires"): new
+    components are activated while the old graph still runs; at the boundary the replaced ones' State is migrated
+    and the edges are switched; then the components that left are deactivated. Before start() or after stop() the
+    same calls edit what the next start() runs. A backend that cannot change a running graph refuses with
+    LiveChangeUnsupported (naming the backend's LIVE_REFUSAL), and nothing is changed. Tiers 0 and 1 (Config, State) are
+    `like_keras.system.set_config` / `set_state`, which come through here while a deployment runs.
+
+    WHY in like_keras, not in a backend (Zach, 2026-11-29, quoted in CONTRACT §15 A56: "Let's have something in
+    like_keras that allows us to do this, and in the backend what is going on is up to the backend implementation"):
+    the System is edited and checked here, and the backend only moves its running graph to the new plan."""
+
+    def __init__(self, deployment: Deployment) -> None:
+        self._deployment = deployment
+        self._lock = threading.RLock()  # one change at a time
+        self._batch: _Batch | None = None
+        self._depth = 0
+
+    def __enter__(self) -> Self:
+        run = self._deployment._live_run()
+        if run is not None and getattr(run, "stepping_here", lambda: False)():
+            # WHY refused: a graph change waits for every group to finish its step, this one included
+            raise RuntimeError(f"a live change to the graph of {path(self._deployment._system)} from inside a step "
+                               "would wait for that step to end. Fix: make it from another thread (a supervisor "
+                               "thread, the main thread); set_config / set_state from a step are fine")
+        self._lock.acquire()
+        if self._depth == 0:
+            self._batch = _Batch(_model(self._deployment))
+        self._depth += 1
+        return self
+
+    def __exit__(self, kind, error, trace) -> None:
+        self._depth -= 1
+        try:
+            if self._depth == 0:
+                batch, self._batch = self._batch, None
+                if kind is None:
+                    self._commit(batch)
+                else:
+                    _put_back(self._deployment, batch.model)
+        finally:
+            self._lock.release()
+
+    # ------------------------------------------------------------ tier 3: the graph
+
+    def add(self, component: Component, name: str | None = None, *, into: System | None = None,
+            hz: float | None = None, place_with: Component | None = None, **inputs: PortRef) -> Component:
+        """Add a component (or a System) and bind its inputs, as System.add does. It runs in a group of its own at
+        `hz` (rate-less without it), or in `place_with`'s group. `into` is the System it joins (the top one)."""
+        if not isinstance(component, Component):
+            raise TypeError(f"live.add({component!r}): it takes a component (at {site()}). Fix: "
+                            "live.add(Monitor(), hz=50, joint_feedback=arm.o.joint_feedback)")
+        deployment = self._deployment
+        with self:
+            self._batch.topology = True
+            if not deployment._places and hz is not None:  # the implicit group, placed explicitly first
+                made_explicit = "the one group, made explicit by live.add"
+                deployment._places.append((tuple(leaves_of(deployment._system)), _OPTIONS, made_explicit))
+            parent = deployment._system if into is None else into
+            parent.add(component, name, **inputs)
+            if place_with is not None:
+                entry = next((index for index, (members, _, _) in enumerate(deployment._places)
+                              if any(leaf is place_with for member in members for leaf in leaves_of(member))), None)
+                if entry is None and deployment._places:
+                    raise ValueError(f"live.add(..., place_with={path(place_with)}): it is not placed in "
+                                     f"{path(deployment._system)}. Fix: place_with= a component that runs")
+                if entry is not None:
+                    members, options, at = deployment._places[entry]
+                    deployment._places[entry] = ((*members, component), options, at)
+            elif deployment._places:
+                deployment._places.append(((component,), {**_OPTIONS, "hz": hz}, site()))
+        return component
+
+    def remove(self, component: Component) -> None:
+        """Take a component out: its bindings go with it, so whatever read its outputs must be connected to
+        another writer in the same change (or the change is refused, naming each input left unbound)."""
+        deployment = self._deployment
+        parent = _parent_in(deployment, component, "remove")
+        for system in _systems(deployment._system):
+            for name, (ref, _) in system._exposed.items():
+                if ref.owner is component or any(leaf is ref.owner for leaf in leaves_of(component)):
+                    raise ValueError(f"live.remove({path(component)}): {path(system)} exposes its port as {name!r}. "
+                                     "Fix: replace it (live.replace) instead: an exposed port keeps a writer")
+        with self:
+            self._batch.topology = True
+            del parent._children[component._lk.name]
+            parent.__dict__.pop(component._lk.name, None)  # a facility-named child (System._claim)
+            parent._bindings = [binding for binding in parent._bindings
+                                if binding.dst.owner is not component and binding.src.owner is not component]
+            component._lk.parent = None
+            deployment._places = [(tuple(member for member in members if member is not component), options, at)
+                                  for members, options, at in deployment._places]
+
+    def replace(self, old: Component, new: Component, renames: dict[str, str] | None = None) -> Migration:
+        """Tier 2: `new` (another class with the same ports) takes `old`'s place, its name, its group and its
+        wires; old's State is migrated into new's by `type(new).migrate(old_state, renames)` (by name, `renames`
+        for a field that changed its name). Returns the Migration: what was copied, what kept its default, what
+        was dropped. A port that differs is refused, naming it."""
+        if not isinstance(old, Component) or not isinstance(new, Component):
+            raise TypeError(f"live.replace({old!r}, {new!r}): it takes the running component and its replacement "
+                            f"(at {site()}). Fix: live.replace(controller, ControllerV2())")
+        if isinstance(old, System) or isinstance(new, System):
+            raise TypeError("live.replace: a leaf for a leaf; a System is replaced leaf by leaf, or removed and added")
+        if new._lk.parent is not None:
+            raise ValueError(problem("has_parent", child=path(new), parent=path(new._lk.parent), first=new._lk.site,
+                                     at=site()))
+        deployment = self._deployment
+        parent = _parent_in(deployment, old, "replace")
+        want, got = _ports(old), _ports(new)
+        wrong = []
+        for name, port in want.items():
+            have = got.get(name)
+            if have is None:
+                wrong.append(f"no port {name!r} ({_side(port)})")
+            elif have.output != port.output or type_name(have.type) != type_name(port.type):
+                wrong.append(f"{name} is {_side(have)}, {path(old)}'s is {_side(port)}")
+        wrong += [f"{name!r} ({_side(port)}) is not a port of {path(old)}" for name, port in got.items()
+                  if name not in want]
+        if wrong:
+            raise ValueError(f"live.replace({path(old)}, {_impl(new)}): {'; '.join(wrong)}. Fix: a replacement has the "
+                             "same ports (a new set of ports is live.remove + live.add)")
+        old_state = old.state if type(old)._lk_state is not None else None
+        migrate_state(copy.deepcopy(old_state), type(new), renames, own=False)  # refuses a bad rename now
+        report = Migration(type(old).__qualname__, type(new).__qualname__, "pending", {}, (), ())
+        with self:
+            self._batch.topology = True
+            name = old._lk.name
+            _swap(parent, name, old, new)
+            old._lk.parent = None
+            deployment._places = [(tuple(new if member is old else member for member in members), options, at)
+                                  for members, options, at in deployment._places]
+            deployment._swaps = [(system, key, node, new if impl is old else impl)
+                                 for system, key, node, impl in deployment._swaps]
+            deployment._bound = {key: new if impl is old else impl for key, impl in deployment._bound.items()}
+
+            def migrate() -> None:
+                state = old.state if type(old)._lk_state is not None else None
+                done = migrate_state(state, type(new), renames)
+                vars(report).update(vars(done))
+                report.state = copy.deepcopy(done.state)  # the report is a value: the new node's steps never reach it
+                if done.state is not None:
+                    new.__dict__["state"] = done.state
+                    if not new.__dict__.get("_lk_sealed"):  # not running yet: land after its activate()
+                        new.__dict__["_lk_restore"] = copy.deepcopy(done.state)
+                if done.defaulted or done.dropped:
+                    new.log.warning("replaced %s: %s", path(new), done)
+
+            self._batch.boundary.append(migrate)
+            self._batch.replaced.append((old, new))
+        return report
+
+    def connect(self, out_port: PortRef, in_port: PortRef) -> None:
+        """Bind `in_port` to `out_port` (siblings in one System), as System.wire does, with its checks."""
+        src, dst = as_ref(out_port), as_ref(in_port)
+        parent = _parent_in(self._deployment, dst.owner, "connect")
+        with self:
+            self._batch.topology = True
+            parent.wire(dst.owner, **{dst.name: src})
+
+    def disconnect(self, in_port: PortRef) -> None:
+        """Unbind `in_port` from its writer. Unless it is optional, connect it again in the same change."""
+        dst = as_ref(in_port)
+        parent = dst.owner._lk.parent
+        bound = parent is not None and any(binding.dst == dst for binding in parent._bindings)
+        if not bound:
+            raise ValueError(f"live.disconnect({dst!r}): it is not connected in {path(self._deployment._system)}. "
+                             "Fix: disconnect an input that has a writer")
+        with self:
+            self._batch.topology = True
+            parent._bindings = [binding for binding in parent._bindings if binding.dst != dst]
+
+    # ------------------------------------------------------------ tiers 0 and 1: what system.set_config/set_state call
+
+    def _at_boundary(self, apply, what: str, top: Component) -> None:
+        run = self._deployment._live_run()
+        self._refuse_unless_live(run, what)
+        if run is not None and run.stepping_here():
+            # WHY not through the batch lock: a change in progress on another thread holds it while it waits for
+            # this step to end; the run applies this one after the step instead (never mid-callback)
+            run.change(apply)
+            return
+        with self:
+            self._batch.boundary.append(apply)
+
+    def _read(self, read):
+        run = self._deployment._live_run()
+        self._refuse_unless_live(run, "get_state")
+        return read() if run is None else run.change(read, read=True)
+
+    # ------------------------------------------------------------ the change itself
+
+    def _refuse_unless_live(self, run, what: str) -> None:
+        backend = self._deployment._backend
+        if run is not None and "live" not in backend.CAPABILITIES:
+            # WHY the backend's own words: the refusal says why and what is pending, not only "unsupported"
+            why = getattr(backend, "LIVE_REFUSAL", "it declares no 'live' capability")
+            raise LiveChangeUnsupported(
+                f"{what} on running {path(self._deployment._system)}: not supported on this backend "
+                f"({backend.NAME} {backend.VERSION}: {why}). Fix: stop(), change it, start() again; or run on inproc")
+
+    def _commit(self, batch: _Batch) -> None:
+        deployment = self._deployment
+        run = deployment._live_run()
+        try:
+            self._refuse_unless_live(run, "a live change")
+            plan = deployment._plan() if batch.topology else None  # every check of §4.3, on the changed graph
+            if run is None:
+                for apply in batch.boundary:
+                    apply()
+                return
+            before = deployment._running_plan
+            added, removed = [], []
+            if plan is not None:
+                old_leaves = {id(leaf): leaf for leaf in before.graph.leaves}
+                new_leaves = {id(leaf): leaf for leaf in plan.graph.leaves}
+                added = [leaf for key, leaf in new_leaves.items() if key not in old_leaves]
+                removed = [leaf for key, leaf in old_leaves.items() if key not in new_leaves]
+                natives = [path(leaf) for leaf in (*added, *removed) if leaf._lk_language != "python"]
+                natives += [f"{path(edge.dst)}.{edge.dst_port}" for edge in _changed(before, plan)
+                            if "native" in (edge.src._lk_language, edge.dst._lk_language)]
+                if natives:
+                    raise LiveChangeUnsupported(f"a live change touches the native box(es) {', '.join(natives)}: in "
+                                                "v0 a running graph changes around Python components only. Fix: stop() "
+                                                "and start() again")
+
+            def at_boundary() -> None:
+                for apply in batch.boundary:
+                    apply()
+
+            run.change(at_boundary, plan, added, removed, batch.replaced)
+        except BaseException:
+            _put_back(deployment, batch.model)
+            raise
+        if plan is not None:
+            deployment._running_plan = plan
+            for leaf in added:
+                leaf._lk.live = self
+            for leaf in removed:
+                leaf._lk.live = None
+
+
+_OPTIONS = {"process": "main", "host": None, "hz": None, "cpus": None, "fifo": None}
+
+
+def _systems(top: System) -> list[System]:
+    found, stack = [], [top]
+    while stack:
+        found.append(stack.pop())
+        stack += [child for child in found[-1]._children.values() if isinstance(child, System)]
+    return found
+
+
+def _parent_in(deployment: Deployment, component: Component, what: str) -> System:
+    if not isinstance(component, Component):
+        raise TypeError(f"live.{what}({component!r}): it takes a component of {path(deployment._system)}")
+    parent = component._lk.parent
+    if parent is None or parent not in _systems(deployment._system):
+        raise ValueError(f"live.{what}: {path(component)} is not in {path(deployment._system)}. Fix: name a "
+                         "component of the deployed System")
+    return parent
+
+
+def _model(deployment: Deployment) -> dict[str, Any]:
+    """The System tree's structure and the deployment's placement, as they are: what a refused change puts back."""
+    systems = _systems(deployment._system)
+    members = [child for system in systems for child in system._children.values()]
+    return {
+        "systems": [(system, dict(system._children), list(system._bindings), dict(system._exposed),
+                     {name: system.__dict__[name] for name in system._children if name in system.__dict__})
+                    for system in systems],
+        "members": [(member, member._lk.name, member._lk.parent, member._lk.site) for member in members],
+        "places": list(deployment._places), "swaps": list(deployment._swaps), "bound": dict(deployment._bound),
+    }
+
+
+def _put_back(deployment: Deployment, model: dict[str, Any]) -> None:
+    known = {id(member) for member, *_ in model["members"]}
+    for system in _systems(deployment._system):
+        for child in system._children.values():
+            if id(child) not in known:  # joined in the refused change: free again, as it was
+                child._lk.parent = None
+                system.__dict__.pop(child._lk.name, None)
+    for system, children, bindings, exposed, attributes in model["systems"]:
+        system._children, system._bindings, system._exposed = children, bindings, exposed
+        system.__dict__.update(attributes)
+    for member, name, parent, at in model["members"]:
+        member._lk.name, member._lk.parent, member._lk.site = name, parent, at
+    deployment._places, deployment._swaps, deployment._bound = model["places"], model["swaps"], model["bound"]
+
+
+def _edge_key(edge: Edge) -> tuple:
+    return id(edge.src), edge.src_port, id(edge.dst), edge.dst_port
+
+
+def _changed(before: Plan, after: Plan) -> list[Edge]:
+    old, new = {_edge_key(edge): edge for edge in before.graph.edges}, {_edge_key(e): e for e in after.graph.edges}
+    return [edge for key, edge in old.items() if key not in new] + [e for key, e in new.items() if key not in old]
 
 
 # ---------------------------------------------------------------- SIGTERM and SIGHUP (CONTRACT §15 A18)
