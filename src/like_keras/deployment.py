@@ -76,6 +76,9 @@ class Plan:
     datasheet: dict[str, Any] = field(default_factory=dict)
 
 
+# WHY no ports (Zach, 2026-11-29): "You can wire to a deployment BUT that needs to be done from the inside". A
+# Deployment is the closed top-level box, not a Component: outside IO enters through a component inside it (a
+# UserRequest sensor, network IO), and replacing the system means a new Deployment.
 class Deployment:
     def __init__(
         self,
@@ -83,11 +86,20 @@ class Deployment:
         backend: ModuleType = inproc,
         realtime: bool = True,
         bind: Mapping[type[Component] | str, Component] | None = None,
+        *,
+        scene: object | None = None,
+        scenario: object | None = None,
     ) -> None:
         """`bind` (P5) chooses what runs in place of a role or a node: `{Arm: TwinArm(), "arm": lk.native(SO)}`. A
         class key binds every node of that class, a node path (`"arm"`, `"arm.io"`) one node and wins; a value is a
-        template, so each Deployment builds its own instance (a System value is used as given)."""
+        template, so each Deployment builds its own instance (a System value is used as given).
+
+        `scene` (A55) is the world this robot is put in, any value (a SceneDescription comes later): stored as
+        `self.scene` and in the datasheet; nothing pushes it into components (hand it to the mind as Config).
+        `scenario` (start state, item stream, events, scoring) is sim-only: refused when the deployment is
+        definitely real, i.e. a component drives hardware with `simulated=False` (see `_real_leaves`)."""
         self._system, self._backend, self._realtime, self._at = system, backend, realtime, site()
+        self.scene, self.scenario = scene, scenario
         self._places: list[tuple[tuple[Component, ...], dict[str, Any], str]] = []
         self._recordings: list[tuple[str, list[PortRef], str]] = []
         self._run = None
@@ -97,6 +109,13 @@ class Deployment:
         self._bind = None if bind is None else dict(bind)
         self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._bind or {}, self._at)
         _apply(system, self._swaps)
+        if (refused := self._scenario_problem()) is not None:  # at once: a scenario never silently drives a real robot
+            raise ValueError(refused)
+
+    def _scenario_problem(self) -> str | None:
+        if self.scenario is None or not (real := _real_leaves(self._system)):
+            return None
+        return problem("scenario_real", system=path(self._system), children=", ".join(real), at=self._at)
 
     def place(
         self,
@@ -193,6 +212,8 @@ class Deployment:
             )
             failures += _check_edge(edge, crossing[edge])
         failures += _check_processes(groups, backend, self._realtime, self._at)
+        if (refused := self._scenario_problem()) is not None:  # again: hardware may be handed over after __init__
+            failures.append(refused)
         recordings = [
             (file, self._recorded(found, crossing, [self._moved(port) for port in ports], at, failures))
             for file, ports, at in self._recordings
@@ -203,8 +224,13 @@ class Deployment:
                 + "\n".join(f"- {failure}" for failure in failures)
             )
         plan = Plan(self._system, groups, found, crossing, recordings, self._realtime)
-        plan.datasheet = _datasheet(plan, backend, None if self._bind is None else self._bound_by)
+        plan.datasheet = _datasheet(plan, backend, None if self._bind is None else self._bound_by, self._world())
         return plan
+
+    def _world(self) -> dict[str, Any]:
+        """scene / scenario for the datasheet, only those given: without them the sheet (and its hash) is v0's."""
+        given = {"scene": self.scene, "scenario": self.scenario}
+        return {key: json.loads(json.dumps(value, default=repr)) for key, value in given.items() if value is not None}
 
     def _moved(self, ref: PortRef) -> PortRef:
         """A port of a node this deployment bound, as the port of what runs there (P5)."""
@@ -583,7 +609,30 @@ def _port_sheet(port) -> dict[str, Any]:
     }
 
 
-def _datasheet(plan: Plan, backend: ModuleType, bound: dict[int, dict[str, str]] | None = None) -> dict[str, Any]:
+def _real_leaves(system: System) -> list[str]:
+    """Paths of the leaves that are definitely on real hardware: a `simulated` flag that is False, on the leaf, its
+    Config, or an object it holds (a robot_msgs HardwareInterface / backend has `.simulated`).
+
+    WHY only "definitely" (Zach, 2026-11-29: "deployment + Scenario in real life you don't control that though"): a
+    scenario is refused on the real robot, never ignored. But neither real time nor the backend says sim or real (a
+    sim runs in real time on inproc too), so with no flag set to False the deployment is not refused."""
+
+    def marks(leaf: Component) -> Iterator[object]:
+        yield getattr(type(leaf), "simulated", None)
+        yield getattr(getattr(leaf, "params", None), "simulated", None)
+        for value in vars(leaf).values():
+            if not isinstance(value, (Component, type)):
+                yield getattr(value, "simulated", None)
+
+    return [path(leaf) for leaf in leaves_of(system) if any(mark is False for mark in marks(leaf))]
+
+
+def _datasheet(
+    plan: Plan,
+    backend: ModuleType,
+    bound: dict[int, dict[str, str]] | None = None,
+    world: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     group_of = {id(leaf): group for group in plan.groups for leaf in group.leaves}
 
     def transport(edge: Edge) -> str:  # a call inside a group, a slot inside a process, else the backend's transport
@@ -645,5 +694,6 @@ def _datasheet(plan: Plan, backend: ModuleType, bound: dict[int, dict[str, str]]
             for group in ignored
         ],
     }
+    sheet.update(world or {})  # A55: scene / scenario, only when given
     sheet["hash"] = hashlib.sha256(json.dumps(sheet, sort_keys=True, default=str).encode()).hexdigest()
     return sheet
