@@ -24,6 +24,7 @@ its own `log`, `health` and `metrics` carry every component inside it, as a nati
 from __future__ import annotations
 
 import collections
+import copy
 import dataclasses
 import functools
 import inspect
@@ -590,7 +591,7 @@ class System(Component):
             raise ValueError(problem("taken", port=f"{path(self)}.{name}", name=name, first=first, at=at))
         if name in FACILITY_PORTS:  # a child or exposed port of that name replaces the System's own (A21): the
             self.__dict__[name] = value  # instance attribute must win over the Component class's port descriptor
-        elif hasattr(System, name) or name == "params":
+        elif hasattr(System, name) or name in ("params", "config"):
             raise ValueError(problem("member", port=f"{path(self)}.{name}", at=at))
 
     def _bind(
@@ -675,7 +676,8 @@ def _typed_init(cls: type) -> None:
                     default=Parameter.empty if item.default is dataclasses.MISSING else item.default)
           for item in dataclasses.fields(cls.Params)),
     ])
-    __init__.__doc__ = (f"{cls.__name__}(name=None, **Params): the inside is wired now, once, by "
+    __init__.__doc__ = (f"{cls.__name__}(name=None, **{cls._lk_config_name}) or (config=...): the inside is wired "
+                        "now, once, by "
                         f"{cls.__name__}.__call__'s body; the name defaults to {snake(cls.__name__)!r}.")
     __init__.__qualname__ = f"{cls.__qualname__}.__init__"
     cls.__init__ = __init__
@@ -867,3 +869,46 @@ def graph(top: System) -> Graph:
             else:  # WHY refused, not degraded: one exposed name is one leaf's port on the attach socket in v0
                 failures.append(problem("exposed_facility", port=inner, system=path(top), at=at, name=inner.name))
     return Graph(leaves, edges, exposed_out, exposed_in, failures)
+
+
+# ---------------------------------------------------------------- what a tree carries (CONTRACT §15 A54)
+
+
+def _relative(leaf: Component, top: Component) -> str:
+    return path(leaf).removeprefix(path(top)).removeprefix(".") or path(leaf)
+
+
+def snapshot(top: Component) -> Any:
+    """What `top` carries, deep-copied so the next step never reaches it: a component's `State`, or for a System
+    `{leaf path below it: State}` of every leaf that declares one. Resources (what activate() opened) are never in
+    it. WHY a deep copy: State is changed in place by its callbacks; a snapshot is a value."""
+    if not isinstance(top, System):
+        if type(top)._lk_state is None:
+            raise TypeError(f"{path(top)} declares no State, so it carries nothing. Fix: declare "
+                            f"@dataclasses.dataclass class State inside {type(top).__name__}")
+        return copy.deepcopy(top.state)
+    return {_relative(leaf, top): copy.deepcopy(leaf.state) for leaf in leaves_of(top) if type(leaf)._lk_state}
+
+
+def restore(top: Component, saved: Any) -> None:
+    """Put `saved` (from `snapshot`) back: into this component, or by leaf path into a System, which may be another
+    copy of the same System bound to other hardware (twin -> real). A leaf not yet activated gets it after its
+    activate() runs, so a resource opened there never overwrites it. A path the System lacks, or a State of another
+    type, is refused naming it; leaves the snapshot does not name keep their own state."""
+    targets = {"": top} if not isinstance(top, System) else {
+        _relative(leaf, top): leaf for leaf in leaves_of(top) if type(leaf)._lk_state}
+    given = {"": saved} if not isinstance(top, System) else dict(saved)
+    for where, state in given.items():
+        leaf = targets.get(where)
+        if leaf is None:
+            raise KeyError(f"restore({path(top)}, ...): it has no leaf {where!r} with a State; its leaves with one: "
+                           f"{', '.join(sorted(targets)) or 'none'}. Fix: drop that entry from the snapshot")
+        kind = type(leaf)._lk_state
+        if kind is None or not isinstance(state, kind):
+            raise TypeError(f"restore: {path(leaf)} carries {getattr(kind, '__qualname__', 'nothing')}, not "
+                            f"{type(state).__qualname__}. Fix: restore a snapshot of the same component class")
+    for where, state in given.items():
+        leaf = targets[where]
+        leaf.__dict__["state"] = copy.deepcopy(state)
+        if not leaf.__dict__.get("_lk_sealed"):  # not active yet: land it after activate(), whatever that sets
+            leaf.__dict__["_lk_restore"] = copy.deepcopy(state)

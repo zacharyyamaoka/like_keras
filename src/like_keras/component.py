@@ -8,6 +8,7 @@ core): port types may be robot_msgs registry names, resolved when a plan is buil
 from __future__ import annotations
 
 import collections
+import copy
 import dataclasses
 import functools
 import inspect
@@ -25,7 +26,7 @@ STANDARD_METRICS = frozenset({"steps", "step_p50_s", "step_p99_s", "step_max_s",
 PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
 FACILITY_PORTS = ("log", "health", "metrics")
 MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
-                     "batch_wire", "inputs", "outputs", "i", "o"})
+                     "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State"})
 
 
 def site(depth: int = 2) -> str:
@@ -297,9 +298,12 @@ class Component:
     _lk_ins: tuple[str, ...] = ()
     _lk_outs: tuple[str, ...] = ()
     _lk_callbacks: tuple[str, ...] = ()  # the inputs that have an on_<input> callback, in definition order (I1)
+    _lk_config_name = "Params"  # what the author called it: Config (Zach, 2026-11-29) or Params (the old name)
+    _lk_state: type | None = None  # the nested State dataclass, when the component declares one (CONTRACT §15 A54)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        _read_config_state(cls)
         if cls._lk_language == "python":
             _read_callbacks(cls)
         ports: dict[str, _Port] = {}
@@ -312,13 +316,22 @@ class Component:
         ]
         if clashes:
             raise TypeError(f"{cls.__qualname__}: port {clashes[0]!r} collides with a Component member; rename it")
+        if cls._lk_state is not None and "state" in ports:
+            # WHY refused (Zach, 2026-11-29: "the port names for me should carry their semantic meaning"): with a
+            # State, `self.state` is what the component carries, and a port of that name would shadow it
+            raise TypeError(f"{cls.__qualname__}: port 'state' collides with self.state ({cls.__qualname__}.State). "
+                            "Fix: name the port for what it carries, e.g. joint_feedback or item_estimate")
         cls._lk_ports = ports
         cls._lk_ins = tuple(name for name, port in ports.items() if not port.output)
         cls._lk_outs = tuple(name for name, port in ports.items() if port.output and name not in FACILITY_PORTS)
         if "Outputs" not in vars(cls) and (cls._lk_ins or cls._lk_outs):  # what update() returns; a System has none
             cls.Outputs = collections.namedtuple(f"{cls.__name__}Outputs", cls._lk_outs)
         if not (dataclasses.is_dataclass(cls.Params) and cls.Params.__dataclass_params__.frozen):
-            raise TypeError(f"{cls.__qualname__}.Params must be a @dataclasses.dataclass(frozen=True)")
+            named = "Config" if cls._lk_config_name == "Config" else "Params"
+            raise TypeError(f"{cls.__qualname__}.{named} must be a @dataclasses.dataclass(frozen=True)")
+        if any(field.name == "config" for field in dataclasses.fields(cls.Params)):
+            raise TypeError(f"{cls.__qualname__}: a Config field named 'config' would hide {cls.__name__}(config=...). "
+                            "Fix: rename the field")
         forward = cls.forward
         if forward is not Component.forward and cls._lk_language == "python":
             code = forward.__code__
@@ -329,10 +342,25 @@ class Component:
                     f"({', '.join(cls._lk_ins)}): name forward's arguments after the In ports"
                 )
 
-    def __init__(self, **params: Any) -> None:
-        """Final: `self.params = type(self).Params(**params)`. Subclasses create state in `activate`, not here."""
-        self.params = type(self).Params(**params)
-        self._lk = ComponentState(snake(type(self).__name__))
+    def __init__(self, config: Any = None, **params: Any) -> None:
+        """Final: `self.config = type(self).Config(**params)`, or the given `config=` whole (what calibrate returns);
+        `self.params` is the same object (the old name). With a nested State, `self.state = State()`. Subclasses
+        open resources in `activate`, not here."""
+        cls = type(self)
+        if config is not None:
+            if params:
+                raise TypeError(f"{cls.__name__}(config=..., {next(iter(params))}=...): give the whole config or its "
+                                f"fields, not both. Fix: {cls.__name__}(config=dataclasses.replace(config, "
+                                f"{next(iter(params))}=...))")
+            if not isinstance(config, cls.Params):
+                raise TypeError(f"{cls.__name__}(config={type(config).__name__}(...)): it takes a "
+                                f"{cls.__name__}.{cls._lk_config_name}. Fix: {cls.__name__}.{cls._lk_config_name}(...)")
+        else:
+            config = cls.Params(**params)
+        self.__dict__["config"] = self.__dict__["params"] = config
+        if cls._lk_state is not None:
+            self.__dict__["state"] = cls._lk_state()
+        self._lk = ComponentState(snake(cls.__name__))
         self.log = _Log(self)
         self.health = _Health(self, "health")
         block = open_block()
@@ -583,8 +611,11 @@ def _generate_signatures(cls: type, callbacks: dict[str, Any], declared: dict[st
     if "__init__" in vars(cls) or not dataclasses.is_dataclass(cls.Params):
         return
 
-    def __init__(self, **params: Any) -> None:
-        Component.__init__(self, **params)
+    def __init__(self, config: Any = None, **params: Any) -> None:
+        Component.__init__(self, config, **params)
+
+    # WHY config= stays out of the shown signature: the signature lists the Config's fields, as tests pin it;
+    # `config=` (a whole Config, what calibrate returns) is accepted all the same, and named in the docstring
 
     __init__.__signature__ = inspect.Signature([
         self_parameter,
@@ -592,9 +623,90 @@ def _generate_signatures(cls: type, callbacks: dict[str, Any], declared: dict[st
                     default=Parameter.empty if field.default is dataclasses.MISSING else field.default)
           for field in dataclasses.fields(cls.Params)),
     ])
-    __init__.__doc__ = f"{cls.__name__}(**Params): frozen params; state is made in activate()."
+    __init__.__doc__ = (f"{cls.__name__}(**{cls._lk_config_name}) or {cls.__name__}(config=...): a frozen config; "
+                        "resources are opened in activate()" + (", self.state starts at State()'s defaults."
+                                                                  if cls._lk_state is not None else "."))
     __init__.__qualname__ = f"{cls.__qualname__}.__init__"
     cls.__init__ = __init__
+
+
+def _read_config_state(cls: type) -> None:
+    """Config and State, nested in the class (Zach, 2026-11-29: "self.config: WorldModel.Config = ....
+    self.state: WorldModel.State = .... so its super clear exactly what are the things we are carying voer").
+
+    - `Config` is the frozen dataclass of what the component is built with; `Params` is its old name and still
+      works (both on one class is refused). Either way `cls.Params` holds it, so every reader of Params is unchanged.
+    - `State` is a dataclass (frozen or not) of what the component carries from step to step: `self.state`, made
+      from its defaults at construction, snapshotted and restored by `like_keras.system.snapshot` / `restore`.
+      Everything else on `self` is a resource, made in activate() from the config and never carried. So once
+      activate() has run, setting any other public attribute is refused, naming the fix."""
+    own = vars(cls)
+    if "Config" in own and "Params" in own and own["Config"] is not own["Params"]:
+        raise TypeError(f"{cls.__qualname__} declares both Config and Params: they are one thing, Config the new "
+                        "name. Fix: keep class Config")
+    if "Config" in own:
+        cls.Params, cls._lk_config_name = own["Config"], "Config"
+    elif "Params" in own:
+        cls._lk_config_name = "Params"
+    state = own.get("State")
+    if state is not None:
+        _check_state(cls, state)
+    if cls._lk_state is None:
+        return
+    for name, seal in (("activate", True), ("deactivate", False)):  # a subclass's own activate() seals too
+        method = getattr(cls, name)
+        if not getattr(method, "_lk_sealing", False) or name in own:
+            setattr(cls, name, _sealing(method, seal))
+
+
+def _check_state(cls: type, state: type) -> None:
+    if any(klass.__name__ == "System" and klass.__module__ == "like_keras.system" for klass in cls.__mro__):
+        raise TypeError(f"{cls.__qualname__}.State: a System carries no state of its own; its state is its "
+                        "components'. Fix: put the State in the component that changes it")
+    if not dataclasses.is_dataclass(state):
+        raise TypeError(f"{cls.__qualname__}.State must be a @dataclasses.dataclass")
+    needed = [field.name for field in dataclasses.fields(state)
+              if field.default is dataclasses.MISSING and field.default_factory is dataclasses.MISSING]
+    if needed:
+        raise TypeError(f"{cls.__qualname__}.State.{needed[0]} has no default: self.state starts at State(). Fix: "
+                        f"give it one ({needed[0]}: float = 0.0, or field(default_factory=list))")
+    cls._lk_state = state
+    cls.__setattr__ = _sealed_setattr
+
+
+def _sealed_setattr(self, name: str, value: Any) -> None:
+    if name != "state" and not name.startswith("_") and self.__dict__.get("_lk_sealed"):
+        cls = type(self).__name__
+        raise AttributeError(f"{path(self)}: self.{name} = ... after activate(): {cls} declares a State, and "
+                             f"{name!r} is not in it, so it would not be carried. Fix: add {name} to {cls}.State and "
+                             f"write self.state.{name}, or make it in activate() if it is a resource")
+    object.__setattr__(self, name, value)
+
+
+def _sealing(method: Any, seal: bool) -> Any:
+    """activate() (seal=True) or deactivate() (False), wrapped: public attributes may be set while it runs (the
+    resources); when the outermost call returns, a restore given before activate() lands, and the seal is set.
+    WHY a depth: `super().activate()` inside an activate() must not seal before the subclass's lines run."""
+    if getattr(method, "_lk_sealing", False):
+        method = method.__wrapped__
+
+    @functools.wraps(method)
+    def wrapper(self, *args: Any, **kwargs: Any) -> Any:
+        depth = self.__dict__.get("_lk_opening", 0)
+        self.__dict__["_lk_opening"], self.__dict__["_lk_sealed"] = depth + 1, False
+        try:
+            result = method(self, *args, **kwargs)
+        finally:
+            self.__dict__["_lk_opening"] = depth
+        if depth == 0:
+            pending = self.__dict__.pop("_lk_restore", None)
+            if seal and pending is not None:
+                self.__dict__["state"] = copy.deepcopy(pending)
+            self.__dict__["_lk_sealed"] = seal
+        return result
+
+    wrapper._lk_sealing = True
+    return wrapper
 
 
 def _forward_from_callbacks(self, **inputs: Any) -> Any:
