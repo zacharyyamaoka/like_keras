@@ -23,18 +23,24 @@ its own `log`, `health` and `metrics` carry every component inside it, as a nati
 from __future__ import annotations
 
 import collections
+import dataclasses
+import functools
+import inspect
 import itertools
 import sys
+import typing
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from like_keras.component import (
     FACILITY_PORTS,
     Component,
+    In,
     PortRef,
     _blocks,
     as_ref,
     call_wires,
+    is_ref,
     message_type,
     path,
     site,
@@ -121,6 +127,8 @@ class _Block:
     exposes: list[tuple] = field(default_factory=list)  # (ports, renamed, file:line)
     returned: list[tuple] = field(default_factory=list)  # (what a wiring call returned, its component)
     fans: list[tuple] = field(default_factory=list)  # batch_wire: (component, input, [sources], file:line, order)
+    body: Any = None  # S1: the code of the typed __call__ being traced, else None (a live `with` block)
+    frame: Any = None  # S1: that body's frame, found at its first child: its locals name the children
 
 
 def is_role(component: Component) -> bool:
@@ -136,16 +144,110 @@ def is_role(component: Component) -> bool:
 
 class System(Component):
     """A tree of components and the edges between them, wired from outside. It has no forward: its children run
-    in the order the build derives from the edges (CONTRACT §5.3)."""
+    in the order the build derives from the edges (CONTRACT §5.3).
 
-    def __init__(self, name: str) -> None:
-        super().__init__()  # made inside a parent's block (a builder called there), it joins that parent
+    Live, for scratch work: `with lk.System("cell") as s: ...`, the boundary named with `s.expose(...)`. Typed, for a
+    system you reuse (S1): subclass it and write one method, `__call__(self, goal: Goal) -> RobotOut`. Its signature
+    is the boundary (each parameter an input, the returned NamedTuple's fields the outputs) and its body is the
+    inside: it runs ONCE, when the system is made, on placeholder ports, never again when a parent calls it."""
+
+    _lk_body = None  # S1: the author's typed __call__, the body traced once at construction
+    _lk_signature: tuple | None = None  # S1: ({input: type}, the *Out NamedTuple), read from the body's annotations
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        own = [name for name, value in vars(cls).items()
+               if inspect.isfunction(value) and (name == "forward" or name.startswith("on_") and len(name) > 3)]
+        if own:  # WHY: "a system doesn't have any like call back functions of its own" (Zach, 2026-11-28)
+            raise TypeError(f"{cls.__qualname__}.{own[0]}: a System has no callbacks of its own; it only wires. Fix: "
+                            "put it in a Component and wire that component inside")
+        super().__init_subclass__(**kwargs)
+        body = vars(cls).get("__call__")
+        if body is None:
+            return
+        cls._lk_body, cls._lk_signature = body, None
+        _typed_signature(cls, body, lenient=True)  # refuses a malformed boundary now; a forward ref resolves later
+
+        @functools.wraps(body)  # help(Robot.__call__) and inspect show the author's signature and docstring
+        def __call__(self, *args: Any, **inputs: Any) -> Any:
+            return System.__call__(self, *args, **inputs)
+
+        cls.__call__ = __call__
+        if "__init__" not in vars(cls):
+            _typed_init(cls)
+
+    def __init__(self, name: str | None = None, **params: Any) -> None:
+        cls = type(self)
+        if name is None and cls._lk_body is None:
+            raise TypeError(f'lk.System() needs a name (at {site()}). Fix: lk.System("cell"), or subclass it with a '
+                            "typed __call__")
+        super().__init__(**params)  # made inside a parent's block (a builder called there), it joins that parent
+        name = snake(cls.__name__) if name is None else name
         _identifier(name, site())
         self._lk.name = name
         self._children: dict[str, Component] = {}
         self._bindings: list[Binding] = []
         self._exposed: dict[str, tuple[PortRef, str]] = {}  # boundary name -> (the child's port, file:line)
         self._block: _Block | None = None
+        if cls._lk_body is not None:
+            self._lk_trace(user_site())
+
+    def _lk_trace(self, at: str) -> None:
+        """S1: run the typed body once on placeholder ports (Keras functional's Input, torch.fx's proxies), then
+        close it as a `with` block closes. A placeholder wired into a child's input exposes that input under the
+        parameter's name (more children read it through the boundary); the returned fields are the outputs."""
+        cls = type(self)
+        ins, out = _typed_signature(cls, cls._lk_body)
+        owner = cls.__qualname__
+        block = self._block = _Block(body=cls._lk_body.__code__)
+        _blocks.__dict__.setdefault("stack", []).append(self)
+        try:
+            returned = cls._lk_body(self, **{name: PortRef(self, name) for name in ins})
+        finally:
+            self._block = None
+            _blocks.stack.remove(self)
+            for component, _, _ in block.members.values():
+                component._lk.block = None
+        fields = ", ".join(f"{field_name}=<a child's output>" for field_name in out._fields)
+        fix = f"return self.{out.__name__}({fields})"
+        if not isinstance(returned, out):
+            shown = "None" if returned is None else type(returned).__name__
+            raise TypeError(f"{owner}.__call__ returned {shown}, not its {out.__name__} (at {at}). Fix: {fix}")
+        exposes: list[tuple] = []
+        for name, kind in ins.items():  # the inputs first, in signature order: the boundary reads as the def does
+            first = None
+            for component, inputs, wire_at, _ in block.wires:
+                for input_name, source in list(inputs.items()):
+                    src = as_ref(source)
+                    if src.owner is not self or src.name != name:
+                        continue
+                    dst = PortRef(component, input_name)
+                    _check_types(dst, port_of(dst, wire_at), src, _placeholder(kind), wire_at)
+                    if first is None:  # the first child to read it holds the exposed input; the rest read it
+                        first = dst
+                        del inputs[input_name]
+            if first is None:
+                raise TypeError(f"{owner}.__call__ never wires its input {name!r} into a child (at {at}). Fix: pass "
+                                f"{name} to the child that reads it, or drop the parameter")
+            exposes.append(((), {name: first}, at))
+        hints = typing.get_type_hints(out, globalns=cls._lk_body.__globals__, localns=dict(vars(cls)))
+        for name, port in returned._asdict().items():
+            if not is_ref(port):
+                raise TypeError(f"{owner}.__call__ returns {port!r} as output {name!r} (at {at}): an output is a "
+                                f"child's port. Fix: {fix}")
+            ref = as_ref(port)
+            if ref.owner is self:
+                raise TypeError(f"{owner}.__call__ returns its input {ref.name!r} as output {name!r} (at {at}): a "
+                                f"System has no computation of its own. Fix: return a child's output")
+            got = port_of(ref, at)
+            if not got.output:
+                raise TypeError(f"{owner}.__call__ returns {ref!r}, an input, as output {name!r} (at {at}). Fix: "
+                                "return a child's output, e.g. world_model_out.state")
+            if not _same_type(hints[name], got.type):
+                raise TypeError(f"{owner}.__call__ returns output {name!r} as {type_name(got.type)}, but "
+                                f"{out.__name__} declares {type_name(hints[name])} (at {at}). Fix: make them agree")
+            exposes.append(((), {name: port}, at))
+        block.exposes[:0] = exposes
+        self._close(block, block.frame.f_locals if block.frame is not None else {})
 
     def add(self, component: C, name: str | None = None, **inputs: PortRef) -> C:
         """Add a child and bind its inputs: `input name = the Out that feeds it`. Returns the child. Inside this
@@ -187,6 +289,10 @@ class System(Component):
         """Make children's ports this System's boundary: an exposed Out is readable from outside, an exposed In is
         written from outside (a parent's wiring, or an attach client at the top)."""
         at = site()
+        if self._block is not None and self._block.body is not None:
+            out = type(self)._lk_signature[1].__name__
+            raise TypeError(f"{type(self).__qualname__}.__call__ calls expose(...) (at {at}): a typed System's boundary "
+                            f"is its __call__ signature. Fix: take an input as a parameter, return an output in {out}")
         if self._block is not None:
             for port in [*ports, *renamed.values()]:
                 self._lk_join(as_ref(port).owner, at)
@@ -227,6 +333,8 @@ class System(Component):
         names = self._lk_output_names()
         result = self._lk_step(inputs)
         values = (result,) if len(names) == 1 else result if result is not None else (None,) * len(names)
+        if type(self)._lk_signature is not None:  # S1: the *Out the author declared, e.g. Robot.RobotOut
+            return type(self)._lk_signature[1](*values)
         return collections.namedtuple(f"{snake(self._lk.name).title().replace('_', '')}Outputs", names)(*values)
 
     def batch_wire(self, *how: Any) -> None:
@@ -252,6 +360,12 @@ class System(Component):
 
     def _lk_join(self, component: Component, at: str, name: str | None = None) -> None:
         """`component` becomes a child when this block closes, unless it has a parent or an open block already."""
+        block = self._block
+        if block.body is not None and block.frame is None:  # S1: the typed body's frame; its locals name children
+            frame = sys._getframe(1)
+            while frame is not None and frame.f_code is not block.body:
+                frame = frame.f_back
+            block.frame = frame
         if component is self or component._lk.parent is not None or component._lk.block not in (None, self):
             return
         component._lk.block = self
@@ -351,6 +465,7 @@ class System(Component):
         for name, child in self._children.items():
             count = len(child._children) if isinstance(child, System) else 0
             kind = f"System of {count}" if isinstance(child, System) else type(child).__qualname__
+            kind = f"{type(child).__qualname__} ({kind})" if getattr(type(child), "_lk_body", None) else kind
             kind += " (role: the Deployment binds it)" if is_role(child) else ""
             feeds = [
                 f"{b.dst.name} <- {source(b.src)}" + (" (lagged)" if port_of(b.dst).lagged else "")
@@ -433,6 +548,80 @@ class System(Component):
                     raise ValueError(problem("twice", port=dst, src=binding.src, first=binding.at, at=at))
             _check_types(dst, dst_port, src, src_port, at)
             self._bindings.append(Binding(dst, src, at, next(_ORDER) if order is None else order, fan))
+
+
+def _typed_signature(cls: type, body: Any, lenient: bool = False) -> tuple | None:
+    """S1: ({input: type}, the *Out NamedTuple) from a typed System's `__call__`, refusing a malformed boundary with
+    the fix. With `lenient`, an annotation that names a class defined later resolves at the first construction."""
+    if cls._lk_signature is not None:
+        return cls._lk_signature
+    owner = cls.__qualname__
+    parameters = list(inspect.signature(body).parameters.values())[1:]
+    for parameter in parameters:
+        if parameter.kind not in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
+            raise TypeError(f"{owner}.__call__ takes {parameter}: a typed System takes one named parameter per "
+                            f"input. Fix: def __call__(self, <input>: <type>, ...) -> {cls.__name__}Out")
+        if parameter.default is not parameter.empty:
+            raise TypeError(f"{owner}.__call__: input {parameter.name!r} has a default; an input is wired, never "
+                            f"defaulted. Fix: drop the default, or make it a field of Params")
+        if parameter.annotation is parameter.empty:
+            raise TypeError(f"{owner}.__call__: annotate input {parameter.name!r} with its message type. Fix: def "
+                            f"__call__(self, {parameter.name}: <type>, ...) -> {cls.__name__}Out")
+    if inspect.signature(body).return_annotation is inspect.Signature.empty:
+        raise TypeError(f"{owner}.__call__: annotate what it returns. Fix: declare class {cls.__name__}Out(NamedTuple) "
+                        f"in the class body, one typed field per output, and def __call__(...) -> {cls.__name__}Out")
+    try:  # WHY the body's own globals: its module's names, also for a class exec'd from lk.stub's output
+        hints = typing.get_type_hints(body, globalns=body.__globals__, localns=dict(vars(cls)))
+    except NameError:
+        if lenient:
+            return None
+        raise
+    out = hints["return"]
+    namedtuple = isinstance(out, type) and issubclass(out, tuple) and hasattr(out, "_fields")
+    if not namedtuple or tuple(typing.get_type_hints(out, globalns=body.__globals__, localns=dict(vars(cls)))) != (
+            out._fields):
+        shown = getattr(out, "__name__", repr(out))
+        raise TypeError(f"{owner}.__call__ returns {shown}: a typed System returns its outputs. Fix: declare class "
+                        f"{cls.__name__}Out(NamedTuple) in the class body, one typed field per output, and return it")
+    ins = {parameter.name: hints[parameter.name] for parameter in parameters}
+    for name, kind in ins.items():
+        if not isinstance(kind, type):
+            raise TypeError(f"{owner}.__call__: input {name!r} is {kind!r}; annotate it with one message type")
+    cls._lk_signature = (ins, out)
+    return cls._lk_signature
+
+
+def _typed_init(cls: type) -> None:
+    """S1: `Robot(name=None, *, gain=0.3)`, the signature help() and an agent read, generated from Params as a
+    component's is (the behaviour is System's)."""
+
+    def __init__(self, name: str | None = None, **params: Any) -> None:
+        System.__init__(self, name, **params)
+
+    Parameter = inspect.Parameter
+    __init__.__signature__ = inspect.Signature([
+        Parameter("self", Parameter.POSITIONAL_ONLY),
+        Parameter("name", Parameter.POSITIONAL_OR_KEYWORD, default=None, annotation="str | None"),
+        *(Parameter(item.name, Parameter.KEYWORD_ONLY, annotation=item.type,
+                    default=Parameter.empty if item.default is dataclasses.MISSING else item.default)
+          for item in dataclasses.fields(cls.Params)),
+    ])
+    __init__.__doc__ = (f"{cls.__name__}(name=None, **Params): the inside is wired now, once, by "
+                        f"{cls.__name__}.__call__'s body; the name defaults to {snake(cls.__name__)!r}.")
+    __init__.__qualname__ = f"{cls.__qualname__}.__init__"
+    cls.__init__ = __init__
+
+
+@functools.cache
+def _placeholder(kind: type) -> In:
+    """The port a placeholder stands for, to type-check what it is wired into."""
+    return In(kind)
+
+
+def _same_type(want: Any, got: Any) -> bool:
+    if isinstance(want, str) or isinstance(got, str):
+        return type_name(want) == type_name(got)
+    return isinstance(got, type) and issubclass(got, want)
 
 
 def _identifier(name: str, at: str) -> None:

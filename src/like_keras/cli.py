@@ -2,6 +2,8 @@
 
     lk ls [ADDRESS]     the exposed ports: name, direction, type, schema hash, policy; the backend and its version
     lk top ADDRESS      every component's health and metrics, live; STALE when a record is overdue
+    lk stub MODULE:NAME the typed `class ...(lk.System)` for a live System (NAME a System, or a builder taking no
+                        arguments), printed to paste (S1)
 
 ADDRESS is the explicit `unix:<path>` that describe() prints. `lk ls` without one lists the sockets under
 $XDG_RUNTIME_DIR/like_keras as a convenience, never as the source of truth. `lk top` prints plain text, one block a
@@ -149,6 +151,22 @@ def top(address: str, once: bool = False) -> int:
     return 0
 
 
+def stub(target: str) -> int:
+    from like_keras.stub import stub as typed
+    from like_keras.system import System
+
+    module, _, name = target.partition(":")
+    if not name:
+        raise ValueError(f"{target!r}: name the System, MODULE:NAME (e.g. examples.world_model.cell:estimator)")
+    found = getattr(importlib.import_module(module), name)
+    system = found if isinstance(found, System) else found()
+    if not isinstance(system, System):
+        print(f"lk stub: {target} gave {type(system).__name__}, not a System", file=sys.stderr)
+        return 1
+    print(typed(system), end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lk", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -157,12 +175,16 @@ def main(argv: list[str] | None = None) -> int:
     watching = commands.add_parser("top", help="every component's health and metrics, live")
     watching.add_argument("address", help="unix:<path>, as describe() prints it")
     watching.add_argument("--once", action="store_true", help="print one block and exit")
+    stubbing = commands.add_parser("stub", help="print the typed System class for a live System")
+    stubbing.add_argument("target", help="MODULE:NAME, a System or a builder taking no arguments")
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "ls":
             return ls(arguments.address)
+        if arguments.command == "stub":
+            return stub(arguments.target)
         return top(arguments.address, arguments.once)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, TypeError) as error:
         print(f"lk {arguments.command}: {error}", file=sys.stderr)
         return 1
 

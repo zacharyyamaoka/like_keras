@@ -25,6 +25,7 @@ from like_keras.component import Component, In, Out, native
 from like_keras.deployment import VERSION as __version__  # noqa: F401  (the package version)
 from like_keras.deployment import Deployment
 from like_keras.record import replay
+from like_keras.stub import stub
 from like_keras.system import System
 
 try:  # WHY here: importing the attach module rebinds the package attribute `attach`; the function must win
@@ -38,4 +39,4 @@ except ModuleNotFoundError as missing:
         raise NotImplementedError("lk.attach lands with the attach protocol (CONTRACT §9.3, milestone M3)")
 
 
-__all__ = ["Component", "In", "Out", "System", "Deployment", "native", "attach", "replay"]
+__all__ = ["Component", "In", "Out", "System", "Deployment", "native", "attach", "replay", "stub"]
