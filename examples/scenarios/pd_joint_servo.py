@@ -161,10 +161,10 @@ class ShoulderServoLoop(lk.System):
     def __call__(self, joint_setpoint: JointState, tick: Header) -> ShoulderServoLoopOut:
         controller = PdJointController(config=self.config.controller)
         hardware_class = HARDWARE[self.config.hardware]
-        joint_hwi = hardware_class(config=self.config.joint) if hardware_class is TwinJointHwi else hardware_class()
-        joint_hwi_out = joint_hwi(controller.o.servo_command, tick)
-        controller_out = controller(joint_setpoint, joint_hwi_out.joint_feedback)
-        return self.ShoulderServoLoopOut(joint_feedback=joint_hwi_out.joint_feedback,
+        joint_hw = hardware_class(config=self.config.joint) if hardware_class is TwinJointHwi else hardware_class()
+        joint_hw_out = joint_hw(controller.o.servo_command, tick)
+        controller_out = controller(joint_setpoint, joint_hw_out.joint_feedback)
+        return self.ShoulderServoLoopOut(joint_feedback=joint_hw_out.joint_feedback,
                                          servo_command=controller_out.servo_command)
 
 

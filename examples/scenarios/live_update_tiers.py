@@ -144,11 +144,11 @@ def servo_cell() -> tuple[lk.System, dict[str, lk.Component]]:
     cell = lk.System("servo_cell")
     metronome = cell.add(Metronome(), "metronome")
     setpoint = cell.add(SetpointSchedule(), "setpoint")
-    joint_hwi = cell.add(TwinJointHwi(), "joint_hwi", tick=metronome.tick)
+    joint_hw = cell.add(TwinJointHwi(), "joint_hw", tick=metronome.tick)
     controller = cell.add(PdJointController(), "controller", joint_setpoint=setpoint.joint_setpoint,
-                          joint_feedback=joint_hwi.joint_feedback)
-    cell.wire(joint_hwi, servo_command=controller.servo_command)
-    return cell, {"metronome": metronome, "setpoint": setpoint, "joint_hwi": joint_hwi, "controller": controller}
+                          joint_feedback=joint_hw.joint_feedback)
+    cell.wire(joint_hw, servo_command=controller.servo_command)
+    return cell, {"metronome": metronome, "setpoint": setpoint, "joint_hw": joint_hw, "controller": controller}
 
 
 def run_tiers(phase_s: float = 0.6) -> dict:
@@ -162,7 +162,7 @@ def run_tiers(phase_s: float = 0.6) -> dict:
         time.sleep(phase_s)
         carried = get_state(cell)  # one consistent cut, read between two steps
         target = get_config(parts["setpoint"]).target_deg
-        angle = carried["joint_hwi"].position_rad * DEG
+        angle = carried["joint_hw"].position_rad * DEG
         phases.append({"label": label, "note": note, "ticks": carried["metronome"].ticks, "angle_deg": angle,
                        "error_deg": target - angle, "target_deg": target})
 
@@ -172,9 +172,9 @@ def run_tiers(phase_s: float = 0.6) -> dict:
         set_config(parts["controller"], PdJointController.Config(stiffness_nm_rad=8.0, damping_nm_s_rad=0.6,
                                                                  friction_ff_nm=0.12))
         phase_end("T0 set_config", "stiffness 8, damping 0.6, friction feedforward 0.12 Nm")
-        set_state(parts["joint_hwi"], TwinJointHwi.State(position_rad=10.0 / DEG))
+        set_state(parts["joint_hw"], TwinJointHwi.State(position_rad=10.0 / DEG))
         time.sleep(0.02)
-        read_back = get_state(parts["joint_hwi"]).position_rad * DEG
+        read_back = get_state(parts["joint_hw"]).position_rad * DEG
         phase_end("T1 set_state", f"the twin restarted from 10 deg at rest ({read_back:.1f} deg 20 ms later); "
                                   "pulled back")
         controller_v2 = PdffJointControllerV2()
@@ -184,7 +184,7 @@ def run_tiers(phase_s: float = 0.6) -> dict:
         monitor = JointMonitor()
         with deployment.live as live:  # one change, one step boundary
             live.add(monitor, hz=50.0)
-            live.connect(parts["joint_hwi"].joint_feedback, monitor.joint_feedback)
+            live.connect(parts["joint_hw"].joint_feedback, monitor.joint_feedback)
         phase_end("T3 add+connect", "a 50 Hz monitor reads the joint")
         set_config(parts["setpoint"], SetpointSchedule.Config(target_deg=45.0))
         phase_end("then 45 deg", "through the replaced controller")

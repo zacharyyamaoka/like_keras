@@ -733,7 +733,7 @@ class Driver:
                 self.lines.append(f"{stamp:5.2f} s  out  -> {line.about:<22} {line.text}")
         carried = snapshot(self.system)
         record = TickRecord(stamp=stamp, angle_deg=angle, speed_deg_s=abs(speed),
-                            torque_on=carried["pendulum_hwi"].torque_on, skill=carried["skills"].skill,
+                            torque_on=carried["pendulum_hw"].torque_on, skill=carried["skills"].skill,
                             owner=carried["supervisor"].owner)
         self.ticks.append(record)
         if self.tick_index % self.angle_every == 0:

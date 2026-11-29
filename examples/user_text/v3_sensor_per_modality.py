@@ -96,17 +96,17 @@ class ModalityPendulum(lk.System):
                  tick: Header) -> ModalityPendulumOut:
         parser, teleop_reader, button_reader = TextParser(), TeleopReader(), EstopButtonReader()
         supervisor, skills = Supervisor(config=self.config.supervisor), PendulumSkills()
-        pendulum_hwi, reply_writer = HARDWARE[self.config.hardware](), ReplyWriter()
+        pendulum_hw, reply_writer = HARDWARE[self.config.hardware](), ReplyWriter()
         parser_out = parser(user_text=user_text)
         teleop_out = teleop_reader(teleop=teleop)
         button_out = button_reader(estop=estop)
-        pendulum_out = pendulum_hwi(servo_command=skills.o.servo_command, tick=tick)
-        skills_out = skills(skill_command=supervisor.o.skill_command, joint_state=pendulum_out.joint_state, tick=tick)
+        pendulum_hw_out = pendulum_hw(servo_command=skills.o.servo_command, tick=tick)
+        skills_out = skills(skill_command=supervisor.o.skill_command, joint_state=pendulum_hw_out.joint_state, tick=tick)
         supervisor_out = supervisor(
             user_intent=[parser_out.user_intent, teleop_out.user_intent, button_out.user_intent],  # fan-in (A53)
             skill_status=skills_out.skill_status, tick=tick)
         writer_out = reply_writer(robot_replies=supervisor_out.robot_replies)
-        return self.ModalityPendulumOut(user_reply=writer_out.user_reply, joint_state=pendulum_out.joint_state)
+        return self.ModalityPendulumOut(user_reply=writer_out.user_reply, joint_state=pendulum_hw_out.joint_state)
 
 
 class ModalityFrontend(Frontend):

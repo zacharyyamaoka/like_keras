@@ -81,7 +81,7 @@ def test_the_landmark_localizer_beats_odometry_alone():
             observation = base.update(base_velocity=navigator.update(base_pose=observation.base_pose).base_velocity)
             if navigator.state.status == "arrived":
                 break
-        true_x, true_y, _ = snapshot(base)["drive_hwi"].true_pose
+        true_x, true_y, _ = snapshot(base)["drive_hw"].true_pose
         errors[gain] = math.dist((observation.base_pose.x, observation.base_pose.y), (true_x, true_y))
     assert errors[0.3] < 0.02 < errors[0.0]
 
@@ -104,7 +104,7 @@ def test_the_nested_cell_places_both_items_and_snapshots_by_path():
         cell.update(tick=Header(stamp=tick_index * 0.02))
     carried = snapshot(cell)
     assert carried["robot.sequencer"].picks_done == 2
-    assert all(x > 0.25 for x, _ in carried["robot.cell_hwi"].items.values())
+    assert all(x > 0.25 for x, _ in carried["robot.cell_hw"].items.values())
     assert carried["shift_log"].lines == 2
 
 

@@ -183,11 +183,11 @@ class TeleopPlanarArm(lk.System):
 
     def __call__(self, tick: Header) -> TeleopPlanarArmOut:
         gamepad_class, arm_class = HARDWARE[self.config.hardware]
-        gamepad_hwi, teleop, arm_hwi = gamepad_class(), CartesianTeleop(), arm_class()
-        gamepad_out = gamepad_hwi(tick)
-        arm_out = arm_hwi(teleop.o.servo_command, tick)
-        teleop_out = teleop(gamepad_out.tool_velocity, arm_out.joint_feedback)
-        return self.TeleopPlanarArmOut(joint_feedback=arm_out.joint_feedback, servo_command=teleop_out.servo_command)
+        gamepad_hw, teleop, arm_hw = gamepad_class(), CartesianTeleop(), arm_class()
+        gamepad_hw_out = gamepad_hw(tick)
+        arm_hw_out = arm_hw(teleop.o.servo_command, tick)
+        teleop_out = teleop(gamepad_hw_out.tool_velocity, arm_hw_out.joint_feedback)
+        return self.TeleopPlanarArmOut(joint_feedback=arm_hw_out.joint_feedback, servo_command=teleop_out.servo_command)
 
 
 def main() -> None:

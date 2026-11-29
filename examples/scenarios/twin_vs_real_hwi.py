@@ -88,21 +88,21 @@ class ShadowTwinBench(lk.System):
 
     def __call__(self, joint_setpoint: JointState, tick: Header) -> ShadowTwinBenchOut:
         controller, comparator = PdJointController(config=self.config.controller), TrackingComparator()
-        real_hwi, twin_hwi = TwinJointHwi(config=self.config.under_control), TwinJointHwi(config=self.config.twin)
+        real_hw, twin_hw = TwinJointHwi(config=self.config.under_control), TwinJointHwi(config=self.config.twin)
         command = controller.o.servo_command
-        real_out = real_hwi(command, tick)  # the loop closes on this interface only
-        twin_out = twin_hwi(command, tick)  # the shadow: the same command, open loop
-        controller(joint_setpoint, real_out.joint_feedback)
-        comparator_out = comparator(real_feedback=real_out.joint_feedback, twin_feedback=twin_out.joint_feedback)
-        return self.ShadowTwinBenchOut(real_feedback=real_out.joint_feedback, tracking_gap=comparator_out.tracking_gap)
+        real_hw_out = real_hw(command, tick)  # the loop closes on this interface only
+        twin_hw_out = twin_hw(command, tick)  # the shadow: the same command, open loop
+        controller(joint_setpoint, real_hw_out.joint_feedback)
+        comparator_out = comparator(real_feedback=real_hw_out.joint_feedback, twin_feedback=twin_hw_out.joint_feedback)
+        return self.ShadowTwinBenchOut(real_feedback=real_hw_out.joint_feedback, tracking_gap=comparator_out.tracking_gap)
 
 
 def main() -> None:
     print("== 1. one interface, swapped whole: the wiring is the same graph")
     for hardware in ("twin", "real"):
         loop = ShoulderServoLoop(hardware=hardware)
-        slot = next(leaf for leaf in graph(loop).leaves if path(leaf).endswith("joint_hwi"))
-        print(f"  hardware={hardware:<5} joint_hwi={type(slot).__name__:<13} {len(graph(loop).leaves)} leaves, "
+        slot = next(leaf for leaf in graph(loop).leaves if path(leaf).endswith("joint_hw"))
+        print(f"  hardware={hardware:<5} joint_hw={type(slot).__name__:<13} {len(graph(loop).leaves)} leaves, "
               f"{len(graph(loop).edges)} edges, fingerprint {fingerprint(loop)}")
 
     print("== 2. carry-over: the controller's state moves to a loop on another interface")
@@ -114,7 +114,7 @@ def main() -> None:
     carried = snapshot(first)
     print(f"  snapshot at 0.20 s: controller {carried['controller'].status}, "
           f"error {carried['controller'].error_rad * DEG:.2f} deg; joint at "
-          f"{carried['joint_hwi'].position_rad * DEG:.2f} deg")
+          f"{carried['joint_hw'].position_rad * DEG:.2f} deg")
     second = ShoulderServoLoop(controller=PdJointController.Config(friction_ff_nm=0.12),
                                joint=TwinJointHwi.Config(friction_nm=0.12, damping_nm_s=0.06))  # another interface
     restore(second, carried)

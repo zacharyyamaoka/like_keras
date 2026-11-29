@@ -42,10 +42,10 @@ class PickRobot(lk.System):
         tool_pose: PoseStamped
 
     def __call__(self, grasp_target: GraspPose, tick: Header) -> PickRobotOut:
-        cell_hwi, sequencer = HARDWARE[self.config.hardware](), PickSequencer()
-        cell_hwi_out = cell_hwi(sequencer.o.tool_goal, sequencer.o.gripper_command, tick)
-        sequencer(grasp_target, cell_hwi_out.gripper_feedback, cell_hwi_out.tool_pose)
-        return self.PickRobotOut(overhead_image=cell_hwi_out.overhead_image, tool_pose=cell_hwi_out.tool_pose)
+        cell_hw, sequencer = HARDWARE[self.config.hardware](), PickSequencer()
+        cell_hw_out = cell_hw(sequencer.o.tool_goal, sequencer.o.gripper_command, tick)
+        sequencer(grasp_target, cell_hw_out.gripper_feedback, cell_hw_out.tool_pose)
+        return self.PickRobotOut(overhead_image=cell_hw_out.overhead_image, tool_pose=cell_hw_out.tool_pose)
 
 
 class Perception(lk.System):

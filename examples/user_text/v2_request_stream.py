@@ -102,14 +102,14 @@ class RequestStreamPendulum(lk.System):
 
     def __call__(self, user_requests: UserRequest, tick: Header) -> RequestStreamPendulumOut:
         reader, supervisor, skills = RequestReader(), Supervisor(config=self.config.supervisor), PendulumSkills()
-        pendulum_hwi, response_writer = HARDWARE[self.config.hardware](), ResponseWriter()
+        pendulum_hw, response_writer = HARDWARE[self.config.hardware](), ResponseWriter()
         reader_out = reader(user_requests=user_requests)
-        pendulum_out = pendulum_hwi(servo_command=skills.o.servo_command, tick=tick)
-        skills_out = skills(skill_command=supervisor.o.skill_command, joint_state=pendulum_out.joint_state, tick=tick)
+        pendulum_hw_out = pendulum_hw(servo_command=skills.o.servo_command, tick=tick)
+        skills_out = skills(skill_command=supervisor.o.skill_command, joint_state=pendulum_hw_out.joint_state, tick=tick)
         supervisor_out = supervisor(user_intent=reader_out.user_intent, skill_status=skills_out.skill_status, tick=tick)
         writer_out = response_writer(robot_replies=supervisor_out.robot_replies)
         return self.RequestStreamPendulumOut(user_response=writer_out.user_response,
-                                             joint_state=pendulum_out.joint_state)
+                                             joint_state=pendulum_hw_out.joint_state)
 
 
 class RequestFrontend(Frontend):

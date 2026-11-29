@@ -138,11 +138,11 @@ class DeliveryBase(lk.System):
         lidar_scan: PointCloud
 
     def __call__(self, base_velocity: Twist) -> DeliveryBaseOut:
-        drive_hwi, localizer = HARDWARE[self.config.hardware](), LandmarkLocalizer(config=self.config.localizer)
-        drive_out = drive_hwi(base_velocity)
+        drive_hw, localizer = HARDWARE[self.config.hardware](), LandmarkLocalizer(config=self.config.localizer)
+        drive_hw_out = drive_hw(base_velocity)
         # WHY scan before odometry: the correction lands on this step's prediction (callbacks run in definition order)
-        localizer_out = localizer(drive_out.lidar_scan, drive_out.wheel_odometry)
-        return self.DeliveryBaseOut(base_pose=localizer_out.base_pose, lidar_scan=drive_out.lidar_scan)
+        localizer_out = localizer(drive_hw_out.lidar_scan, drive_hw_out.wheel_odometry)
+        return self.DeliveryBaseOut(base_pose=localizer_out.base_pose, lidar_scan=drive_hw_out.lidar_scan)
 
 
 class WaypointNavigator(lk.Component):
@@ -191,7 +191,7 @@ def main() -> None:
             observation = base.update(base_velocity=action)
             if navigator.state.status == "arrived":
                 break
-        true_x, true_y, _ = snapshot(base)["drive_hwi"].true_pose
+        true_x, true_y, _ = snapshot(base)["drive_hw"].true_pose
         believed = observation.base_pose
         label = "odometry only" if gain == 0.0 else f"landmarks, gain {gain}"
         print(f"  {label:<20} arrived after {step + 1} steps ({(step + 1) * DT:.1f} s); believes "

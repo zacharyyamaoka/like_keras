@@ -285,13 +285,13 @@ class PickCell(lk.System):
         tool_pose: PoseStamped
 
     def __call__(self, tick: Header) -> PickCellOut:
-        cell_hwi = HARDWARE[self.config.hardware]()
+        cell_hw = HARDWARE[self.config.hardware]()
         detector, grasp_planner, sequencer = ItemDetector(), GraspPlanner(), PickSequencer()
-        cell_hwi_out = cell_hwi(sequencer.o.tool_goal, sequencer.o.gripper_command, tick)
-        detector_out = detector(cell_hwi_out.overhead_image)
+        cell_hw_out = cell_hw(sequencer.o.tool_goal, sequencer.o.gripper_command, tick)
+        detector_out = detector(cell_hw_out.overhead_image)
         grasp_planner_out = grasp_planner(detector_out.item_detections)
-        sequencer(grasp_planner_out.grasp_target, cell_hwi_out.gripper_feedback, cell_hwi_out.tool_pose)
-        return self.PickCellOut(item_detections=detector_out.item_detections, tool_pose=cell_hwi_out.tool_pose)
+        sequencer(grasp_planner_out.grasp_target, cell_hw_out.gripper_feedback, cell_hw_out.tool_pose)
+        return self.PickCellOut(item_detections=detector_out.item_detections, tool_pose=cell_hw_out.tool_pose)
 
 
 def main() -> None:
@@ -305,7 +305,7 @@ def main() -> None:
         if sequencer_state.picks_done == 2:
             break
     print("  " + " -> ".join(f"{stage}@{seconds:.2f}s" for seconds, stage in stages))
-    world = snapshot(cell)["cell_hwi"]
+    world = snapshot(cell)["cell_hw"]
     print(f"  picks done {snapshot(cell)['sequencer'].picks_done} in {tick_index * DT:.2f} s; items now at "
           + ", ".join(f"{name} ({x:.3f}, {y:.3f})" for name, (x, y) in world.items.items()))
     print(f"  what the cell carries: {', '.join(f'{where}: {type(state).__qualname__}' for where, state in snapshot(cell).items())}")
