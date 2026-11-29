@@ -1,0 +1,27 @@
+# The BAM five-bar arm example (README.md). Its own environment, so like_keras's core keeps its one dependency
+# (CONTRACT §2.1, kpi/deps.py): MuJoCo, robot_controllers, robot_skills and sim2real are this example's, never like_keras's.
+#   env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.arm
+[project]
+name = "lk-bam-fb-arm-example"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "like_keras",
+    "robot-msgs",
+    "robot-controllers",
+    "robot-skills",
+    "sim2real",
+    "numpy",
+    "mujoco==3.11.0",  # WHY pinned: sim2real's sim extra and bam_rack_twin run 3.11.0
+    "pytest>=8",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+like_keras = { path = "../..", editable = true }
+robot-msgs = { path = "../../../robot_msgs", editable = true }
+robot-controllers = { path = "../../../robot_controllers", editable = true }
+robot-skills = { path = "../../../robot_skills", editable = true }
+sim2real = { path = "../../../sim2real", editable = true }
