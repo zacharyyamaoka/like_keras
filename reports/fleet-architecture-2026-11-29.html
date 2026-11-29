@@ -1,0 +1,148 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fleet Architecture</title>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1b;--dim:#6f6b63;--line:#cfcac0;--card:#fff;--a:#2f6fb2;--a2:#2e7d4f;--a3:#b0622a;--soft:#eef3f9;--soft2:#eef6f0;--soft3:#f8efe6}
+@media (prefers-color-scheme:dark){:root{--bg:#161614;--fg:#e9e6df;--dim:#9a958b;--line:#45423c;--card:#1f1e1b;--a:#7fb0e6;--a2:#7cc79a;--a3:#e3a36f;--soft:#1d2733;--soft2:#1c2a21;--soft3:#2e241b}}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif;max-width:1000px;margin:0 auto;padding:24px 16px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 6px}.sub{color:var(--dim)}
+.verdict{font-size:17px;font-weight:600;border-left:4px solid var(--a);padding:6px 12px;background:var(--card)}
+figure{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0}
+figcaption{color:var(--dim);font-size:13px;margin-top:6px}
+svg{width:100%;height:auto;font-family:system-ui,sans-serif}
+svg .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+svg .b1{fill:var(--soft);stroke:var(--a)} svg .b2{fill:var(--soft2);stroke:var(--a2)} svg .b3{fill:var(--soft3);stroke:var(--a3)}
+svg text{fill:var(--fg);font-size:13px} svg .t{font-weight:600;font-size:14px} svg .s{fill:var(--dim);font-size:11.5px}
+svg .dn{stroke:var(--a);stroke-width:2;fill:none;marker-end:url(#ad)} svg .up{stroke:var(--a2);stroke-width:2;fill:none;marker-end:url(#au)}
+svg .rt{stroke:var(--a3);stroke-width:1.6;stroke-dasharray:5 4;fill:none;marker-end:url(#ar)}
+svg .port{fill:var(--fg)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;display:block;overflow-x:auto}td,th{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+li{margin:4px 0} code{font-size:13px} pre{font:12px/1.45 ui-monospace,monospace;overflow-x:auto;background:var(--card);border:1px solid var(--line);padding:8px;border-radius:6px} h3{font-size:15px;margin:16px 0 4px}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--a)"/></marker>
+<marker id="au" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--a2)"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--a3)"/></marker>
+</defs></svg>
+
+<h1>Company → Fleet → Deployment → Robot → actuator</h1>
+<p class="sub">How I understand your Nov 29 "Feedback on Robot API" notes, drawn as diagrams · 2026-11-29</p>
+<p class="verdict">Yes: a Deployment is a type of System, and so is a Fleet. One modelling vocabulary runs from the company down to one PID gain. What changes between levels is the clock and the backend, not the API. Ports are declared and fixed; connections to them can come and go at runtime.</p>
+
+<h2>1 · One hierarchy, two directions</h2>
+<figure><svg viewBox="0 0 960 520" role="img" aria-label="layer stack">
+<g>
+<rect class="box b3" x="300" y="14" width="360" height="56" rx="8"/><text class="t" x="480" y="38" text-anchor="middle">Company — engineers at their desks</text><text class="s" x="480" y="58" text-anchor="middle">CLI · SDK · chat  ·  later: outside developers join here</text>
+<rect class="box b1" x="300" y="112" width="360" height="56" rx="8"/><text class="t" x="480" y="136" text-anchor="middle">Fleet (a System)</text><text class="s" x="480" y="156" text-anchor="middle">registry · rollouts · DataEngineController — runs in the cloud</text>
+<rect class="box b1" x="300" y="210" width="360" height="56" rx="8"/><text class="t" x="480" y="234" text-anchor="middle">Deployment (a System)</text><text class="s" x="480" y="254" text-anchor="middle">one site: system + scene + its declared ports</text>
+<rect class="box b2" x="300" y="308" width="360" height="56" rx="8"/><text class="t" x="480" y="332" text-anchor="middle">Robot (a System) = body + mind</text><text class="s" x="480" y="352" text-anchor="middle">BT + skills + networks · hardware interface</text>
+<rect class="box b2" x="300" y="406" width="360" height="56" rx="8"/><text class="t" x="480" y="430" text-anchor="middle">Component (leaf)</text><text class="s" x="480" y="450" text-anchor="middle">pure: on_&lt;input&gt;(Config, State) → outputs</text>
+<text class="t" x="480" y="500" text-anchor="middle">j2_pd.config.kp = 14.0</text>
+</g>
+<path class="dn" d="M330,70 L330,108"/><path class="dn" d="M330,168 L330,206"/><path class="dn" d="M330,266 L330,304"/><path class="dn" d="M330,364 L330,402"/><path class="dn" d="M330,462 L330,486"/>
+<path class="up" d="M630,486 L630,466"/><path class="up" d="M630,402 L630,368"/><path class="up" d="M630,304 L630,270"/><path class="up" d="M630,206 L630,172"/><path class="up" d="M630,108 L630,74"/>
+<text x="40" y="180" class="t" fill="var(--a)">down: updates</text>
+<text x="40" y="200" class="s">code, Rollouts, alias moves,</text><text x="40" y="216" class="s">Config / State / weights / BT,</text><text x="40" y="232" class="s">UserRequests</text>
+<text x="700" y="180" class="t">up: what happened</text>
+<text x="700" y="200" class="s">RobotDx roll-ups, logs, KPIs,</text><text x="700" y="216" class="s">episodes / replay data,</text><text x="700" y="232" class="s">UserResponses</text>
+<text x="40" y="330" class="s">clock: ms (robot ↔ environment)</text><text x="40" y="136" class="s">clock: hours–days (fleet ↔ company)</text>
+</svg>
+<figcaption>Each box is a System with ports; the same address goes all the way down: <code>fleet/van-03/cell/arm/j2_pd.config.kp</code>. RobotDx rolls up along the same path. That's your "composable layers of hierarchy".</figcaption></figure>
+
+<h2>2 · A Deployment: fixed ports, connections that come and go</h2>
+<figure><svg viewBox="0 0 960 430" role="img" aria-label="deployment ports">
+<rect class="box b1" x="250" y="40" width="460" height="350" rx="10"/><text class="t" x="480" y="64" text-anchor="middle">Deployment · van-03 (a System)</text>
+<rect class="box b2" x="330" y="150" width="300" height="130" rx="8"/><text class="t" x="480" y="176" text-anchor="middle">Robot System (body + mind)</text><text class="s" x="480" y="198" text-anchor="middle">UserRequest sensor ▸ BT ▸ skills ▸ hardware</text><text class="s" x="480" y="216" text-anchor="middle">UserResponse actuator ◂</text><text class="s" x="480" y="234" text-anchor="middle">Dx / logs / episodes ◂</text><text class="s" x="480" y="252" text-anchor="middle">Update sensor ▸ config/state, BT, node swap</text>
+<circle class="port" cx="250" cy="120" r="6"/><text x="262" y="116" class="s">operator: user_request / user_response</text>
+<circle class="port" cx="710" cy="120" r="6"/><text x="698" y="104" class="s" text-anchor="end">uplink: dx · logs · episodes</text>
+<circle class="port" cx="710" cy="320" r="6"/><text x="698" y="340" class="s" text-anchor="end">downlink: updates (tiers)</text>
+<path class="dn" d="M256,120 C300,120 300,190 330,190"/><path class="up" d="M630,215 C680,215 680,120 704,120"/><path class="dn" d="M704,320 C670,320 660,255 630,255"/>
+<rect class="box" x="20" y="60" width="160" height="34" rx="6"/><text x="100" y="82" text-anchor="middle">Zach · chat</text>
+<rect class="box" x="20" y="110" width="160" height="34" rx="6"/><text x="100" y="132" text-anchor="middle">customer · browser</text>
+<rect class="box" x="20" y="160" width="160" height="34" rx="6"/><text x="100" y="182" text-anchor="middle">goal-owner agent</text>
+<path class="rt" d="M180,77 L244,116"/><path class="rt" d="M180,127 L244,121"/><path class="rt" d="M180,177 L244,126"/>
+<rect class="box b3" x="780" y="80" width="160" height="44" rx="6"/><text x="860" y="100" text-anchor="middle">Fleet</text><text class="s" x="860" y="116" text-anchor="middle">collects, decides</text>
+<rect class="box b3" x="780" y="296" width="160" height="44" rx="6"/><text x="860" y="316" text-anchor="middle">Fleet</text><text class="s" x="860" y="332" text-anchor="middle">rollout actions</text>
+<path class="up" d="M716,120 L776,104"/><path class="dn" d="M776,318 L716,320"/>
+<rect class="box" x="20" y="300" width="190" height="44" rx="6"/><text x="115" y="320" text-anchor="middle">policy server</text><text class="s" x="115" y="336" text-anchor="middle">your laptop or on-robot GPU</text>
+<path class="rt" d="M210,322 C280,322 290,270 330,268"/>
+<text class="s" x="20" y="410">dashed = a connection made at runtime (a session on a fixed port); solid = the declared wiring inside</text>
+</svg>
+<figcaption>This settles "explicit or implicit, predefined or runtime". The ports are explicit and declared, so each one has a health check and RobotDx can tell you "uplink down since 14:02". The connections onto a port are made at runtime: any browser, CLI or agent opens a session on the one operator port without rewiring anything. A remote policy server is a node that happens to be off-box; only latency changes, not the wiring.</figcaption></figure>
+
+<h2>3 · Two loops, one vocabulary</h2>
+<figure><svg viewBox="0 0 960 330" role="img" aria-label="two loops">
+<rect class="box b3" x="20" y="20" width="920" height="290" rx="12"/><text class="t" x="40" y="46">Data-engine loop (hours–days) · runs in the cloud, never on the robot's real-time host</text>
+<rect class="box" x="40" y="80" width="170" height="60" rx="8"/><text x="125" y="105" text-anchor="middle">engineer</text><text class="s" x="125" y="123" text-anchor="middle">registers v17 + Rollout</text>
+<rect class="box b1" x="250" y="80" width="190" height="60" rx="8"/><text x="345" y="105" text-anchor="middle">registry</text><text class="s" x="345" y="123" text-anchor="middle">W&amp;B / MLflow / local, one API</text>
+<rect class="box b1" x="480" y="80" width="210" height="60" rx="8"/><text x="585" y="105" text-anchor="middle">DataEngineController</text><text class="s" x="585" y="123" text-anchor="middle">replay → shadow → canary → fleet</text>
+<rect class="box b2" x="480" y="190" width="420" height="100" rx="10"/><text class="t" x="690" y="212" text-anchor="middle">Robot loop (ms) · per deployment</text>
+<rect class="box" x="500" y="228" width="120" height="44" rx="6"/><text x="560" y="255" text-anchor="middle">sense</text>
+<rect class="box" x="630" y="228" width="120" height="44" rx="6"/><text x="690" y="255" text-anchor="middle">mind</text>
+<rect class="box" x="760" y="228" width="120" height="44" rx="6"/><text x="820" y="255" text-anchor="middle">act</text>
+<path class="dn" d="M210,110 L246,110"/><path class="dn" d="M440,110 L476,110"/><path class="dn" d="M600,140 L600,186"/>
+<path class="up" d="M860,190 C900,150 820,110 694,110"/>
+<text class="s" x="610" y="168">apply at the swap boundary</text><text class="s" x="720" y="96">KPIs · health · episodes</text>
+<path class="up" d="M480,240 C300,240 250,200 250,146"/><text class="s" x="300" y="262">episodes → replay data</text>
+</svg>
+<figcaption>The thing that iterates on the robot is the same kind of block, a System with ports. It runs on a different backend at a different clock, so a slow, network-dependent loop never shares a process with the arm. That's why it matters that like_keras is backend-independent.</figcaption></figure>
+
+<h2>4 · The update tiers: how much is data, how much is code</h2>
+<table>
+<tr><th>Tier</th><th>What you send</th><th>Data or code?</th><th>Does the robot keep working?</th><th>Mechanism (built today)</th></tr>
+<tr><td>In place: Config / State / weights</td><td><code>set_config</code>, <code>set_state</code>, a new checkpoint via a registry alias</td><td>data</td><td>yes, it takes effect on the next step</td><td>like_keras get/set Config + State (lane landing now)</td></tr>
+<tr><td>Behaviour tree</td><td>new BT XML</td><td>data</td><td>yes: swap at a tick boundary, either now (halt running actions) or once the tree is idle; the blackboard is kept</td><td>robot_bt live tree swap (lane landing now)</td></tr>
+<tr><td>Node implementation</td><td>a new class with the same ports</td><td>code</td><td>yes: the new node starts, its State is migrated, then the wires switch</td><td>like_keras <code>replace(old, new, renames=…)</code> (lane landing now)</td></tr>
+<tr><td>Graph rewire</td><td>nodes and wires added or removed</td><td>code + data</td><td>yes on inproc; dora 0.5 restarts; dora 1.x would be live</td><td>like_keras live topology; dora 1.x backend later</td></tr>
+<tr><td>Whole release</td><td>containers, drivers, OS</td><td>code</td><td>no: waits for the update lock (arm at READY), then minutes of downtime</td><td>balena (lowest level only)</td></tr>
+</table>
+<p class="sub">Every tier is described by one static <code>Rollout</code> (data) that you hand to the fleet. The fleet's DataEngineController runs it: stages, health gates, the swap boundary, rollback.</p>
+
+<h2>Sharpening</h2>
+<ul>
+<li><b>"Closed" and "has ports" are both true.</b> Closed means nobody wires into a deployment's insides; what's open is a small, declared set of boundary ports, each routed to a sensor or actuator inside, as you said: "from the inside". A new browser user adds a session on an existing port, not a new port. That keeps the ports explicit, so they can be diagnosed, without prewiring every possible user.</li>
+<li><b>Addressable doesn't mean writable directly.</b> Being able to name <code>…/j2_pd.config.kp</code> from the top is great for reading (RobotDx). A write from the top should still travel as a <code>Rollout</code> through the gates and the swap boundary, never as a raw <code>set_config</code> across the internet onto a live PID. Scripting at your desk on the twin is the same call with a one-stage rollout ("now").</li>
+<li><b>The internet is a partition, not a wire.</b> Fleet ↔ deployment wires must survive being cut: a deployment keeps running on its last known good version, and the uplink queues data and sends it later. A diagnostic on that port ("uplink down") is exactly why it must be explicit.</li>
+<li><b>Scripting vs the fully instrumented async workflow is one API on two backends:</b> inproc when you're iterating fast, and the same calls wrapped in a rollout when they go to the fleet. Doing it top-down for a little longer is fine, because the tiers don't change the API.</li>
+<li><b>Fleet API = Robot API.</b> The fleet takes the same <code>UserRequest</code> stream (CLI, SDK, chat): <code>fleet&gt; promote pick_policy v17 --to canary</code>. Fleets of fleets need nothing new.</li>
+<li><b>Lifecycle manager (ros2_control-style) stays future scope.</b> The replace call does the one step that matters now: start the new node, migrate its State, switch the wires, then stop the old node, all at a step boundary.</li>
+</ul>
+
+<h2>Built today (all on main, run for this page)</h2>
+<p class="sub">Real output from the running code, not mock-ups.</p>
+<h3>In place + node swap + rewire, on a running servo loop · like_keras @ 8ac2bed</h3>
+<pre>== live updates on a running servo loop (twin, 200 Hz, real time)
+  start           ticks   121   joint  28.60 deg (target 30, error +1.40)   PdJointController, stiffness 4, no feedforward: friction holds it short
+  T0 set_config   ticks   241   joint  29.95 deg (target 30, error +0.05)   stiffness 8, damping 0.6, friction feedforward 0.12 Nm
+  T1 set_state    ticks   365   joint  30.01 deg (target 30, error -0.01)   the twin restarted from 10 deg at rest (11.3 deg 20 ms later); pulled back
+  T2 replace      ticks   485   joint  30.01 deg (target 30, error -0.01)   PdffJointControllerV2 holds the migrated setpoint
+  T3 add+connect  ticks   605   joint  30.01 deg (target 30, error -0.01)   a 50 Hz monitor reads the joint
+  then 45 deg     ticks   725   joint  44.80 deg (target 45, error +0.20)   through the replaced controller
+  migration: PdJointController.State -&gt; PdffJointControllerV2.State (by name): copied setpoint_rad, error_rad-&gt;position_error_rad, status, moving_ticks; kept default: filtered_velocity_rad_s; dropped: none
+  the V2 controller took over holding setpoint 30.0 deg (migrated, never resent: without it V2 would have driven the joint to 0)
+  monitor: 60 samples, last 44.80 deg
+  longest gap between two ticks: 5.1 ms (the period is 5 ms): the loop never stopped</pre>
+<h3>Behaviour tree swapped live, as data · robot_bt @ d8c9486</h3>
+<pre>{&quot;type&quot;:&quot;swap&quot;,&quot;tick&quot;:3,&quot;tree&quot;:&quot;BringupThenSweepTest&quot;,&quot;policy&quot;:&quot;now&quot;,&quot;status&quot;:&quot;RECEIVED&quot;}
+{&quot;type&quot;:&quot;tick&quot;,&quot;tick&quot;:3,&quot;node&quot;:&quot;ExecuteJointTrajectory&quot;,&quot;path&quot;:&quot;Bringup/.../WarmUpCoverage/...&quot;,&quot;status&quot;:&quot;IDLE&quot;}   halted
+{&quot;type&quot;:&quot;swap&quot;,&quot;tick&quot;:3,&quot;tree&quot;:&quot;BringupThenSweepTest&quot;,&quot;status&quot;:&quot;SWAPPED&quot;,&quot;from&quot;:&quot;Bringup&quot;}
+{&quot;type&quot;:&quot;swap&quot;,&quot;tick&quot;:13,&quot;tree&quot;:&quot;FastSweep&quot;,&quot;status&quot;:&quot;REFUSED&quot;,&quot;reason&quot;:&quot;unknown_port: ExecuteJointTrajectory has no port &#x27;time_facter&#x27;&quot;}
+{&quot;type&quot;:&quot;swap&quot;,&quot;tick&quot;:18,&quot;tree&quot;:&quot;Bringup&quot;,&quot;policy&quot;:&quot;when_idle&quot;,&quot;status&quot;:&quot;SWAPPED&quot;,&quot;from&quot;:&quot;BringupThenSweepTest&quot;}</pre>
+<h3>A staged release that fails at canary and rolls back · robot_fleet @ 9b1f9b9</h3>
+<pre>t= 1:03    cell-a at READY: load pick_policy v18 into /cell/pick_policy as shadow (was v17)
+t= 1:14  pick_policy-v18: canary entered — pick_success &gt;= 0.9
+t= 1:14    alias pick_policy:canary -&gt; v18 (was v17)
+t= 1:15    cell-a at READY: load pick_policy v18 into /cell/pick_policy as live (was v17)
+t= 1:30  pick_policy-v18: canary failed — cell-a: pick_success 0.620 over 5 episodes, needs pick_success &gt;= 0.9
+t= 1:30    alias pick_policy:canary -&gt; v17 (was v18)
+t= 1:33    cell-a at READY: roll shadow pick_policy back v18 -&gt; v17
+t= 1:33    cell-a at READY: roll live pick_policy back v18 -&gt; v17
+t= 1:34  pick_policy-v18: canary rolled back — pick_policy back on its previous versions; aliases restored
+  #6 canary: v17 -&gt; v18
+  #7 canary: v18 -&gt; v17</pre>
+<h2>Track and research</h2>
+<ul>
+<li>Track: <b>Software Updates Agent</b> at <code>/home/bam/software_updates_agent</code> (under Robot SDK)</li>
+<li>Vault: Updating the Robot for Lifelong Learning — Tiers and Prior Art (2026-11-29); Computers as Robot Parts — Modelling Compute, Prior Art (2026-11-29)</li>
+<li>Robot DevOps + IaC comparison: <code>/home/bam/software_updates_agent/sources/prior-art-2026-11-29.md</code></li>
+</ul>
+</body></html>
