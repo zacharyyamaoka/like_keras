@@ -83,13 +83,39 @@ class Plan:
 
 # WHY declared ports only (Zach, 2026-11-29, revising his "closed" call the same day): "a deployment is yes another
 # system. its a type of system ... A fleet is also a system", with "explicit wires to the deployment" back to the
-# company "so that like now you can run daignistics on thoose". Target: a Deployment is a System whose ONLY outside
-# ports are declared ones (operator user_request/user_response, uplink of Dx/logs/episodes, downlink of updates).
-# Connections onto a declared port can be made at runtime (many users on the one operator port); adding a port at
-# runtime is not allowed, and ad-hoc sessions (a browser user) enter through a sensor inside. Replacing the system
-# still means a new Deployment. NOT BUILT YET: today this class is not a Component and has no ports; the fleet
-# design is like_keras reports/fleet-architecture-2026-11-29.html.
+# company "so that like now you can run daignistics on thoose"; and later that day: "a deployment actually is just as
+# much a system as everything else. it also has ad hoc connections but we 100% need the ports as well". Target: a
+# Deployment is a System whose ONLY outside ports are declared ones (operator user_request/user_response, uplink of
+# Dx/logs/episodes, downlink of updates). Connections onto a declared port can be made at runtime (many users on the
+# one operator port); adding a port at runtime is not allowed, and ad-hoc sessions (a browser user) enter through a
+# sensor inside (`dep.live.connect`, A56). Replacing the system still means a new Deployment. DECLARED, NOT WIRED
+# (A57): `Deployment.ports` lists them so a fleet can read the shape; no backend carries them yet, and this class is
+# still not a Component. The fleet design is like_keras reports/fleet-architecture-2026-11-29.html.
+@dataclass(frozen=True)
+class DeclaredPort:
+    """One declared outside port of a Deployment (A57): its name, "in" or "out" (seen from the deployment), the link it
+    belongs to (operator / uplink / downlink), what it carries, and its robot_msgs type name (None: no message type yet)."""
+
+    name: str
+    direction: str
+    link: str
+    carries: str
+    type: str | None = None
+
+
+DEPLOYMENT_PORTS = (
+    DeclaredPort("user_request", "in", "operator", "what an operator asks the deployment", "interaction/UserRequest"),
+    DeclaredPort("user_response", "out", "operator", "what the deployment answers", "interaction/UserResponse"),
+    DeclaredPort("diagnostics", "out", "uplink", "health and diagnostics, to the company", "std/DiagnosticRecord"),
+    DeclaredPort("logs", "out", "uplink", "log records, to the company", "std/LogRecord"),
+    DeclaredPort("episodes", "out", "uplink", "recorded episodes (runs) for training and review"),
+    DeclaredPort("updates", "in", "downlink", "software / config updates from the company (A56's tiers)"),
+)
+
+
 class Deployment:
+    ports: tuple[DeclaredPort, ...] = DEPLOYMENT_PORTS  # A57: declared, not wired (the WHY above)
+
     def __init__(
         self,
         system: System,
@@ -98,7 +124,6 @@ class Deployment:
         bind: Mapping[type[Component] | str, Component] | None = None,
         *,
         scene: object | None = None,
-        scenario: object | None = None,
     ) -> None:
         """`bind` (P5) chooses what runs in place of a role or a node: `{Arm: TwinArm(), "arm": lk.native(SO)}`. A
         class key binds every node of that class, a node path (`"arm"`, `"arm.io"`) one node and wins; a value is a
@@ -106,10 +131,10 @@ class Deployment:
 
         `scene` (A55) is the world this robot is put in, any value (a SceneDescription comes later): stored as
         `self.scene` and in the datasheet; nothing pushes it into components (hand it to the mind as Config).
-        `scenario` (start state, item stream, events, scoring) is sim-only: refused when the deployment is
-        definitely real, i.e. a component drives hardware with `simulated=False` (see `_real_leaves`)."""
+        A scenario is not given here: it changes while the deployment stays the same, so it goes in through
+        `reset(scenario)` (A55, revised)."""
         self._system, self._backend, self._realtime, self._at = system, backend, realtime, site()
-        self.scene, self.scenario = scene, scenario
+        self.scene, self.scenario = scene, None
         self._places: list[tuple[tuple[Component, ...], dict[str, Any], str]] = []
         self._recordings: list[tuple[str, list[PortRef], str]] = []
         self._run = None
@@ -121,8 +146,20 @@ class Deployment:
         self._bind = None if bind is None else dict(bind)
         self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._bind or {}, self._at)
         _apply(system, self._swaps)
+
+    # WHY reset, not a constructor argument (Zach, 2026-11-29): "Scenario shouldn't be apart of deployment, its something
+    # that you change even as the deployment stays the same." Gym's env.reset(): the same deployment, a new episode.
+    def reset(self, scenario: object) -> Deployment:
+        """Put this simulated deployment into `scenario` (start state, item stream, events, scoring), any value; the
+        deployment itself (system, scene, placement, bindings, datasheet) is unchanged. Sim-only: refused (`ValueError`,
+        `scenario_real`) when any leaf is definitely real (`_real_leaves`), here and again at describe/start, since
+        hardware may be handed over later. `reset(None)` clears it. No backend consumes a scenario yet. Returns self:
+        `dep.reset(PILE_OF_12).start(until=120)`."""
+        previous, self.scenario = self.scenario, scenario
         if (refused := self._scenario_problem()) is not None:  # at once: a scenario never silently drives a real robot
+            self.scenario = previous
             raise ValueError(refused)
+        return self
 
     def _scenario_problem(self) -> str | None:
         if self.scenario is None or not (real := _real_leaves(self._system)):
@@ -259,8 +296,9 @@ class Deployment:
         return plan
 
     def _world(self) -> dict[str, Any]:
-        """scene / scenario for the datasheet, only those given: without them the sheet (and its hash) is v0's."""
-        given = {"scene": self.scene, "scenario": self.scenario}
+        """The scene for the datasheet, only when given: without it the sheet (and its hash) is v0's. Never the
+        scenario: it is the episode's, not the deployment's (`reset`), so resetting one changes no hash."""
+        given = {"scene": self.scene}
         return {key: json.loads(json.dumps(value, default=repr)) for key, value in given.items() if value is not None}
 
     def _moved(self, ref: PortRef) -> PortRef:
@@ -1046,6 +1084,6 @@ def _datasheet(
             for group in ignored
         ],
     }
-    sheet.update(world or {})  # A55: scene / scenario, only when given
+    sheet.update(world or {})  # A55: the scene, only when given (never the scenario: reset)
     sheet["hash"] = hashlib.sha256(json.dumps(sheet, sort_keys=True, default=str).encode()).hexdigest()
     return sheet

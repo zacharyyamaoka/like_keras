@@ -102,7 +102,7 @@ PROBLEMS = {
     "mixed_process": "{child} shares process {process!r} with Python components (placed at {at}). Fix: under {backend} a native .so runs in a process of its own: give it process=...",
     "rebuild": "{child} (added at {at}) cannot be rebuilt in another process. Fix: define its class at module level and give it JSON-able Params",
     "lockstep": "the {backend} backend cannot run lockstep (realtime=False) (at {at}). Fix: realtime=True or another backend",
-    "scenario_real": "{system}: a scenario is sim-only, but {children} drive real hardware (simulated=False) (deployed at {at}). Fix: drop scenario= on the real robot (the scene still goes in: scene=...), or bind a simulated implementation, Deployment(..., bind={{...}})",
+    "scenario_real": "{system}: a scenario is sim-only, but {children} drive real hardware (simulated=False) (deployed at {at}). Fix: do not reset(scenario) a real robot (the scene still goes in: scene=...), or bind a simulated implementation, Deployment(..., bind={{...}})",
     "record_input": "{port} is an input (recorded at {at}). Fix: record the Out that feeds it",
     "record_type": "{port} carries {got} (recorded at {at}). Fix: record ports of robot_msgs types; only they have a wire layout",
     "exposed_facility": "{port} is exposed by {system} (at {at}), but a System's {name} carries every component inside it and v0 exposes one leaf's port. Fix: expose each child's {name} under its own name, or wire {port} into a component",

@@ -1,6 +1,9 @@
-"""`Deployment(system, scene=..., scenario=...)` (CONTRACT A55; Zach's whole-stack design, 2026-11-29): the scene is
-stored and described, any value; a scenario is sim-only and is refused, naming the fix, on a deployment that is
-definitely real. Additive: a deployment without either is v0's, datasheet and hash byte for byte.
+"""`Deployment(system, scene=...)` and `dep.reset(scenario)` (CONTRACT A55, revised; Zach's whole-stack design and his
+2026-11-29 feedback "Scenario shouldn't be apart of deployment, its something that you change even as the deployment
+stays the same"): the scene is stored and described, any value; a scenario goes in through reset(), Gym-style, is
+sim-only and is refused, naming the fix, on a deployment that is definitely real. Additive: a deployment without a
+scene is v0's, datasheet and hash byte for byte, and a reset never changes the datasheet. The deployment's declared
+ports (A57) are listed at the end.
 
     env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras pytest tests/test_scene_scenario.py -q
 """
@@ -100,49 +103,67 @@ def test_a_scene_is_stored_readable_and_described_whatever_its_type():
     assert deployed(cell(), scene=Opaque()).describe()["scene"] == "Opaque(cell_v1)"
 
 
-def test_a_scenario_is_accepted_in_a_lockstep_deployment_and_runs():
-    dep = deployed(cell(), scene=SCENE, scenario=SCENARIO, realtime=False)
+def test_the_constructor_takes_no_scenario():
+    # WHY (Zach, 2026-11-29): a scenario is not part of a deployment; it goes in through reset()
+    with pytest.raises(TypeError, match="scenario"):
+        lk.Deployment(cell(), scenario=SCENARIO)
+
+
+def test_reset_puts_a_lockstep_deployment_into_a_scenario_and_it_runs():
+    dep = deployed(cell(), scene=SCENE, realtime=False)
+    assert dep.reset(SCENARIO) is dep  # chains: dep.reset(PILE_OF_12).start(until=120)
     assert dep.scenario is SCENARIO and dep.scene is SCENE
-    assert dep.describe()["scenario"] == SCENARIO
     dep.start(until=0.3)
     dep.stop()
 
 
-def test_a_scenario_is_accepted_beside_simulated_hardware_in_real_time():
-    dep = deployed(cell(driver(simulated=True)), scenario=SCENARIO)
-    assert dep.describe()["scenario"] == SCENARIO
-    dep = deployed(cell(Arm(simulated=True)), scenario=SCENARIO)
-    assert dep.describe()["scenario"] == SCENARIO
+def test_the_same_deployment_takes_a_different_scenario_and_its_datasheet_does_not_move():
+    dep = deployed(cell(), scene=SCENE, realtime=False)
+    sheet = dep.describe()
+    assert "scenario" not in sheet
+    dep.reset(SCENARIO).start(until=0.2)
+    dep.reset({"items": 0}).start(until=0.2)
+    assert dep.scenario == {"items": 0}
+    assert dep.describe()["hash"] == sheet["hash"]  # the scenario is the episode's, not the deployment's
+    dep.reset(None)
+    assert dep.scenario is None
 
 
-def test_a_scenario_with_nothing_marked_real_is_accepted():
+def test_reset_is_accepted_beside_simulated_hardware_in_real_time():
+    assert deployed(cell(driver(simulated=True))).reset(SCENARIO).scenario is SCENARIO
+    assert deployed(cell(Arm(simulated=True))).reset(SCENARIO).scenario is SCENARIO
+
+
+def test_reset_with_nothing_marked_real_is_accepted():
     # WHY: real time alone does not make a deployment real (a sim runs in real time too); refuse only what is surely real
-    assert deployed(cell(), scenario=SCENARIO).scenario is SCENARIO
+    assert deployed(cell()).reset(SCENARIO).scenario is SCENARIO
 
 
 @pytest.mark.parametrize("leaf", [lambda: driver(simulated=False), lambda: Arm(simulated=False)])
-def test_a_scenario_on_a_real_deployment_is_refused_naming_the_fix(leaf):
+def test_reset_on_a_real_deployment_is_refused_naming_the_fix(leaf):
+    dep = lk.Deployment(cell(leaf()))
     with pytest.raises(ValueError) as refused:
-        lk.Deployment(cell(leaf()), scenario=SCENARIO)
+        dep.reset(SCENARIO)
     text = str(refused.value)
     assert "a scenario is sim-only" in text and "cell.source" in text and "simulated=False" in text
-    assert "Fix: drop scenario=" in text
+    assert "Fix: do not reset(scenario) a real robot" in text
+    assert dep.scenario is None  # a refused reset leaves the deployment as it was
 
 
-def test_a_scenario_is_refused_on_real_hardware_even_under_lockstep():
+def test_reset_is_refused_on_real_hardware_even_under_lockstep():
     with pytest.raises(ValueError, match="a scenario is sim-only"):
-        deployed(cell(driver(simulated=False)), scenario=SCENARIO, realtime=False)
+        deployed(cell(driver(simulated=False)), realtime=False).reset(SCENARIO)
 
 
 def test_a_bound_real_implementation_refuses_the_scenario():
-    s = cell(Arm())
+    dep = lk.Deployment(cell(Arm()), bind={"source": driver(simulated=False)})
     with pytest.raises(ValueError, match=r"a scenario is sim-only.*cell.source"):
-        lk.Deployment(s, bind={"source": driver(simulated=False)}, scenario=SCENARIO)
+        dep.reset(SCENARIO)
 
 
-def test_hardware_attached_after_construction_is_refused_at_describe():
+def test_hardware_attached_after_reset_is_refused_at_describe():
     leaf = Driver()
-    dep = deployed(cell(leaf), scenario=SCENARIO)
+    dep = deployed(cell(leaf)).reset(SCENARIO)
     leaf._hw = _Hardware(simulated=False)
     with pytest.raises(ValueError, match="a scenario is sim-only"):
         dep.describe()
@@ -153,7 +174,23 @@ def test_a_scene_alone_is_fine_on_a_real_deployment():
     assert dep.describe()["scene"] == SCENE
 
 
-def test_a_deployment_stays_closed_it_has_no_ports():
+def test_a_deployment_declares_its_outside_ports_and_wires_none_yet():
+    # A57 (Zach, 2026-11-29): "a deployment actually is just as much a system as everything else. it also has ad hoc
+    # connections but we 100% need the ports as well". Declared, listed, not wired: still not a Component.
     dep = deployed(cell(), scene=SCENE)
-    assert not isinstance(dep, lk.Component)
-    assert not hasattr(type(dep), "_lk_ports")
+    listed = {(port.name, port.direction, port.link) for port in dep.ports}
+    assert listed == {
+        ("user_request", "in", "operator"),
+        ("user_response", "out", "operator"),
+        ("diagnostics", "out", "uplink"),
+        ("logs", "out", "uplink"),
+        ("episodes", "out", "uplink"),
+        ("updates", "in", "downlink"),
+    }
+    assert lk.Deployment.ports is dep.ports  # the same on every deployment: a port is never added at runtime
+    import robot_msgs
+
+    known = robot_msgs.message_types()
+    assert all(port.type in known for port in dep.ports if port.type is not None)
+    assert not isinstance(dep, lk.Component) and not hasattr(type(dep), "_lk_ports")
+    assert "ports" not in dep.describe()  # declared, not wired: the datasheet (and its hash) is unchanged
