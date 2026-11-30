@@ -162,6 +162,7 @@ def test_deployment_robot_hw_is_attribute_access_down_one_tree():
 
 def test_the_six_ports_keep_their_mapping_onto_the_robot():
     dep = lk.Deployment(robot=robot())
+    dep.place(dep.robot, hz=20)  # describe() checks the plan: a source needs a rate
     for declared in lk.Deployment.ports:
         ref = getattr(dep, declared.name)
         assert isinstance(ref, PortRef) and ref.owner is dep
@@ -194,6 +195,7 @@ def test_the_old_constructor_builds_the_slotted_form_and_keeps_its_paths():
     cell.wire(cell.desk, position=cell.j1.position)
     cell.expose(cell.desk.updates, cell.desk.user_response)
     dep = lk.Deployment(cell, scene="pilot")
+    dep.place(cell, hz=20)  # describe() checks the plan: a source needs a rate
     assert dep.robot is cell and cell._lk.parent is dep and dep.scene == "pilot"
     assert path(cell.desk) == "cell.desk"  # a top-level deployment's paths and hash did not move
     assert dep.describe()["system"] == "cell"
@@ -204,6 +206,7 @@ def test_the_old_constructor_builds_the_slotted_form_and_keeps_its_paths():
 
 def test_a_deployment_nests_inside_a_plain_system_and_the_whole_tree_plans_and_runs():
     dep = lk.Deployment(robot=robot())
+    dep.place(dep.robot, hz=20)  # a live change is checked as start() checks: a source needs a rate
     with dep.live as live:  # outside the robot, inside the deployment: as before
         live.add(Uplink(), "uplink", diagnostics=dep.diagnostics)
     site = lk.System("site")
@@ -215,12 +218,12 @@ def test_a_deployment_nests_inside_a_plain_system_and_the_whole_tree_plans_and_r
     assert path(dep.robot.hw.j1) == "site.cell_a.robot.hw.j1"  # nested, the deployment is named like any child
 
     top = lk.Deployment(site, realtime=False)
+    top.place(site, hz=20)
     sheet = top.describe()
     assert "site.cell_a.robot.mind" in sheet["components"] and "site.company" in sheet["components"]
     edges = {(edge["src"], edge["dst"]) for edge in sheet["edges"]}
     assert ("site.company.software", "site.cell_a.robot.mind.updates") in edges, edges
     assert ("site.cell_a.robot.mind.user_response", "site.responses.user_response") in edges, edges
-    top.place(site, hz=20)
     top.start(until=2.0)
     assert dep.robot.mind.state.got[:3] == [1, 2, 3], dep.robot.mind.state.got
     assert responses.state.got[:3] == ["1", "2", "3"], responses.state.got
