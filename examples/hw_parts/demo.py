@@ -37,9 +37,10 @@ def _png(rgb: np.ndarray) -> str:
 
 
 def _trace(seen: dict) -> list[list[float]]:
-    t0 = float(seen["states"][0].header.stamp)
-    return [[round(float(s.header.stamp) - t0, 4), round(float(np.degrees(float(s.position[0]) - seen["start"])), 4)]
-            for s in seen["states"]]
+    """(s since the driver's first reading, deg from where it started), on the driver's step clock."""
+    t0 = seen["times"][0]
+    return [[round(t - t0, 4), round(float(np.degrees(float(s.position[0]) - seen["start"])), 4)]
+            for t, s in zip(seen["times"], seen["states"], strict=True)]
 
 
 def main() -> None:

@@ -39,8 +39,9 @@ def esc(text: object) -> str:
     return html.escape(str(text))
 
 
-def code(text: str, lang: str = "python") -> str:
-    return f'<pre class="code"><code class="{lang}">{esc(text.strip())}</code></pre>'
+def code(text: str, lang: str = "python", wrap: bool = False) -> str:
+    style = ' style="white-space:pre-wrap"' if wrap else ""
+    return f'<pre class="code"{style}><code class="{lang}">{esc(text.strip())}</code></pre>'
 
 
 def snippet(path: str, start: str, end: str | None = None) -> str:
@@ -48,7 +49,9 @@ def snippet(path: str, start: str, end: str | None = None) -> str:
     lines = (REPO / path).read_text().splitlines()
     first = next(i for i, line in enumerate(lines) if line.startswith(start))
     last = next((i for i in range(first + 1, len(lines)) if end and lines[i].startswith(end)), len(lines))
-    return "\n".join(lines[first:last]).rstrip()
+    import textwrap
+
+    return textwrap.dedent("\n".join(lines[first:last])).rstrip()
 
 
 def plot(runs: dict) -> str:
@@ -79,41 +82,42 @@ def plot(runs: dict) -> str:
     for (name, trace), color in zip(series, colors, strict=False):
         points = " ".join(xy(t, v) for t, v in trace)
         parts.append(f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="1.6"/>')
+        parts += [f'<circle cx="{xy(t, v).split(",")[0]}" cy="{xy(t, v).split(",")[1]}" r="1.3" fill="{color}"/>' for t, v in trace]
     parts.append("</svg>")
     legend = "".join(f'<span class="key"><i style="background:{c}"></i>{esc(n)}</span>'
                      for (n, _), c in zip(series, colors, strict=False))
     return "".join(parts) + f'<div class="legend">{legend}</div>'
 
 
-DIAGRAM = """<svg viewBox="0 0 760 300" class="diagram" role="img" aria-label="the part tree, in-process and attached">
+DIAGRAM = """<svg viewBox="0 0 900 330" class="diagram" role="img" aria-label="the part tree, in-process and attached">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="ink"/></marker></defs>
-<text x="20" y="22" class="h">in-process</text>
-<rect x="20" y="34" width="340" height="230" rx="8" class="box"/>
+<text x="20" y="22" class="h">in-process: one process</text>
+<rect x="20" y="34" width="430" height="286" rx="8" class="box"/>
 <text x="34" y="56" class="t">cell (the script's System)</text>
-<rect x="34" y="68" width="110" height="38" rx="6" class="leaf"/><text x="89" y="92" class="t" text-anchor="middle">Driver</text>
-<rect x="170" y="68" width="176" height="180" rx="6" class="tree"/><text x="184" y="88" class="t">hw: PartTree</text>
-<rect x="184" y="98" width="150" height="70" rx="6" class="tree2"/><text x="196" y="116" class="t">pendulum: PartTree</text>
-<rect x="196" y="126" width="126" height="32" rx="5" class="part"/><text x="259" y="146" class="t" text-anchor="middle">can11_hinge: ServoPart</text>
-<rect x="184" y="180" width="150" height="56" rx="5" class="part"/><text x="259" y="204" class="t" text-anchor="middle">link_camera:</text><text x="259" y="222" class="t" text-anchor="middle">CameraRgbdPart</text>
-<path d="M144 82 C160 82 170 130 196 138" class="edge" marker-end="url(#a)"/><text x="148" y="122" class="s">command</text>
-<path d="M196 150 C170 160 150 110 144 98" class="edge" marker-end="url(#a)"/><text x="98" y="140" class="s">read</text>
-<text x="34" y="200" class="s">each part wraps a robot_models part:</text>
-<text x="34" y="216" class="s">HardwareInterfaceServo(MuJoCo twin)</text>
-<text x="34" y="232" class="s">D435 twin (PartBase)</text>
-<text x="400" y="22" class="h">attached</text>
-<rect x="400" y="34" width="160" height="230" rx="8" class="box"/>
-<text x="412" y="56" class="t">core process</text>
-<rect x="412" y="68" width="136" height="120" rx="6" class="tree"/><text x="424" y="88" class="t">the same hw tree</text>
-<text x="424" y="110" class="s">serve_hardware(hw)</text><text x="424" y="128" class="s">one group per part</text>
-<text x="424" y="146" class="s">ports with a wire layout</text><text x="424" y="162" class="s">on the attach socket</text>
-<rect x="590" y="34" width="160" height="230" rx="8" class="box"/>
-<text x="602" y="56" class="t">script process</text>
-<rect x="602" y="68" width="136" height="64" rx="6" class="tree"/><text x="614" y="88" class="t">attach_hardware</text>
-<text x="614" y="106" class="s">AttachedServoPart,</text><text x="614" y="122" class="s">AttachedCameraRgbdPart</text>
-<rect x="602" y="150" width="136" height="38" rx="6" class="leaf"/><text x="670" y="174" class="t" text-anchor="middle">the same script</text>
-<path d="M602 100 L548 100" class="edge" marker-end="url(#a)"/><path d="M548 120 L602 120" class="edge" marker-end="url(#a)"/>
-<text x="575" y="216" class="s" text-anchor="middle">unix socket: attach.py</text>
-<text x="575" y="232" class="s" text-anchor="middle">lease per input, fingerprint</text>
+<rect x="34" y="120" width="110" height="40" rx="6" class="leaf"/><text x="89" y="145" class="t" text-anchor="middle">Driver</text>
+<rect x="196" y="68" width="240" height="196" rx="6" class="tree"/><text x="210" y="88" class="t">hw: PartTree</text>
+<rect x="210" y="98" width="212" height="74" rx="6" class="tree2"/><text x="222" y="116" class="t">pendulum: PartTree</text>
+<rect x="222" y="126" width="188" height="34" rx="5" class="part"/><text x="316" y="148" class="t" text-anchor="middle">can11_hinge: ServoPart</text>
+<rect x="210" y="190" width="212" height="34" rx="5" class="part"/><text x="316" y="212" class="t" text-anchor="middle">link_camera: CameraRgbdPart</text>
+<path d="M144 132 L222 138" class="edge" marker-end="url(#a)"/><text x="160" y="124" class="s">command</text>
+<path d="M222 152 L144 152" class="edge" marker-end="url(#a)"/><text x="166" y="170" class="s">read</text>
+<text x="34" y="288" class="s">each part component wraps one robot_models part:</text>
+<text x="34" y="306" class="s">HardwareInterfaceServo(MuJoCo twin) · the D435 twin</text>
+<text x="480" y="22" class="h">attached: two processes</text>
+<rect x="480" y="34" width="190" height="286" rx="8" class="box"/>
+<text x="494" y="56" class="t">core process</text>
+<rect x="494" y="68" width="162" height="140" rx="6" class="tree"/><text x="506" y="88" class="t">the same hw tree</text>
+<text x="506" y="110" class="s">serve_hardware(hw)</text><text x="506" y="128" class="s">one group per part</text>
+<text x="506" y="146" class="s">ports with a wire layout</text><text x="506" y="164" class="s">go on the attach socket</text>
+<rect x="700" y="34" width="190" height="286" rx="8" class="box"/>
+<text x="714" y="56" class="t">script process</text>
+<rect x="714" y="68" width="162" height="84" rx="6" class="tree"/><text x="726" y="88" class="t">attach_hardware(addr, rd)</text>
+<text x="726" y="110" class="s">AttachedServoPart</text><text x="726" y="128" class="s">AttachedCameraRgbdPart</text>
+<rect x="714" y="170" width="162" height="38" rx="6" class="leaf"/><text x="795" y="194" class="t" text-anchor="middle">the same script</text>
+<path d="M714 100 L656 100" class="edge" marker-end="url(#a)"/><path d="M656 130 L714 130" class="edge" marker-end="url(#a)"/>
+<text x="685" y="250" class="s" text-anchor="middle">unix socket (attach.py):</text>
+<text x="685" y="268" class="s" text-anchor="middle">a write lease per input,</text>
+<text x="685" y="286" class="s" text-anchor="middle">a description fingerprint</text>
 </svg>"""
 
 
@@ -133,7 +137,11 @@ def main() -> None:
     if args.full:
         rows = "".join(f"<li><code>{esc(name)}</code>: {esc(last_line(pathlib.Path(path).read_text()))}</li>"
                        for name, path in zip(("pytest -q tests", "pytest -q kpi"), args.full, strict=True))
-        full = f"<p>The full like_keras suite on this commit:</p><ul>{rows}</ul>"
+        full = (f"<p>The full like_keras suite on this commit:</p><ul>{rows}</ul><p>Every one of those failures also "
+                "fails on the baseline <code>c8b1b36</code>, run the same way. The baseline fails 6 more, so this change "
+                "adds none. They are robot_msgs moving under the frozen goldens: ServoState and ServoCommand schema "
+                "tables and hashes, the generated C++ views, and the JointCommandSequence step round-trips. The rest "
+                "are dora cases refused in the shared network namespace (skipped). They predate this lane.</p>")
 
     runs = demo["runs"]
     run_rows = "".join(
@@ -201,7 +209,8 @@ ul {{ padding-left:20px; }} li {{ margin:3px 0; }}
 <p>Each row is one run of the same script. The driver holds the hinge +5° from where it found it, asks for <code>identify</code> (the wiggle) after 1 s, and sets the depth camera's exposure to 4 ms. It gravity-sags short of +5° on the twin of record; the check needs at least 30 % of the step.</p>
 <table><tr><th>run</th><th>moved</th><th>identify p-p</th><th>identify end error</th><th>exposure read back</th><th>RgbdFrames seen</th><th>states</th><th>wall</th></tr>{run_rows}</table>
 {plot(runs)}
-<p>The attached run's identify values equal the in-process MuJoCo run's to the digit. It is the same deterministic twin, run in the core by the same part component. The flat stretch around 1–3 s is the identify: it holds its part's group (the part is synchronous), and only that group, while the driver and camera keep stepping.</p>
+<p>Time is the driver's step clock (one dot per driver step). The long flat stretch after ~1 s is the identify. It holds its part's group (the part is synchronous), so no new reading arrives, and the driver keeps stepping on the last one (a latest input holds its value). The kink at the end is the wiggle finishing where it started, then the hold resuming. In-process the MuJoCo identify took ~3 s on this loaded host. Attached it took 4–6 s across runs, inside a core process that also renders the D435 twin.</p>
+<p><b>Not explained yet:</b> before its identify, the attached run's readings arrive coarser than every 10 ms (up to ~0.1 s steps in some runs). The suspect is the D435 render (~40 ms per frame) sharing the core process's GIL with the servo group; it is not measured. The fix to try is the camera in a process of its own. Everything the script checks still passed attached.</p>
 <div class="frame"><img src="{demo['frame']['png']}" alt="a D435 twin colour frame, quarter size" width="{demo['frame']['shape'][1] // 4}">
 <p>One <code>hw.link_camera</code> read in-process: the D435 twin's colour image ({demo['frame']['shape'][1]}×{demo['frame']['shape'][0]}, shown at quarter size). The depth on the same frame spans {demo['frame']['depth_m'][0]}–{demo['frame']['depth_m'][1]} m.</p></div>
 
@@ -218,9 +227,9 @@ ul {{ padding-left:20px; }} li {{ margin:3px 0; }}
 {code(chr(10).join(demo['core_lines']), 'text')}
 <p>Off the socket, each with why (every other port of the tree travels):</p><ul>{off_rows}</ul>
 <p>The script's tree is rebuilt from the datasheet, with the same paths and ports: <code>{esc(demo['attached_tree']['pendulum.can11_hinge'])}</code>. A script holding another description is refused before anything is written:</p>
-{code(demo.get('mismatch', 'no refusal recorded'), 'text')}
+{code(demo.get('mismatch', 'no refusal recorded'), 'text', wrap=True)}
 <p>One leaf's datasheet entry, which is what the attached side rebuilds from (<code>{esc(leaf['path'])}</code>):</p>
-{code(json.dumps({'impl': leaf['impl'], 'params': leaf['params']}, indent=1), 'json')}
+{code(json.dumps({'impl': leaf['impl'], 'params': {**leaf['params'], 'utilities': [u[0] + ': ' + u[1] for u in leaf['params']['utilities']]}}, indent=1), 'json')}
 
 <h2>Tests</h2>
 <ul><li><code>tests/test_part_components.py</code> (like_keras venv, ideal parts, a core in this process): {esc(last_line(core_tests))}</li>
@@ -259,6 +268,7 @@ ul {{ padding-left:20px; }} li {{ margin:3px 0; }}
 <li><b>Multi-joint arms on one plant</b> (UR5e, the five-bar): one <code>HardwareInterfaceServo</code> per joint steps a shared simulated plant once per joint command. This is P1's per-joint view of a shared plant. Not blocked, next.</li>
 <li><b>Two utility requests in one tick:</b> the request input is latest, so the second one wins. A queue input would gate the part's step (CONTRACT §5.2).</li>
 <li><b>Hold on a retracted command:</b> when the writer's lease lapses, the part stops being commanded. Holding position is the board watchdog's job (<code>ServoSettings.watchdog_timeout</code>). <code>ServedHardwareInterface</code>'s explicit hold was not copied, because it is logic.</li>
+<li><b>The attached servo stream's ~10 Hz steps</b> (see Runs): measure the core with and without the camera part, then give the camera its own process if that is it.</li>
 <li><b>Not run on a real device</b>, by design (<code>BAM_LANE_NO_DEVICES=1</code>). Not run on the dora backend: the parts are in-process objects, and a core is an inproc deployment.</li>
 </ul>
 </main></body></html>

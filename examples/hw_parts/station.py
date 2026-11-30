@@ -168,7 +168,7 @@ class Driver(lk.Component):
 
     def activate(self) -> None:
         self.states, self.responses, self.start, self.asked, self.t0 = [], [], None, False, None
-        self.answered = threading.Event()
+        self.answered, self.times = threading.Event(), []
 
     def forward(self, joint_state, response):
         if response is not None:
@@ -178,6 +178,7 @@ class Driver(lk.Component):
         if joint_state is None:
             return None, None
         self.states.append(joint_state)
+        self.times.append(self.now())  # the driver's step time: one clock for every run (a twin stamps its own)
         if self.start is None:
             self.start, self.t0 = float(joint_state.position[0]), self.now()
         ask = None
@@ -238,7 +239,7 @@ def script(hw: lkp.PartTree, seconds: float = SECONDS) -> dict:
     threading.Event().wait(seconds)
     driver.answered.wait(60.0)
     dep.stop()
-    return {"start": driver.start, "states": driver.states, "responses": driver.responses, "settings": tuner.seen,
+    return {"start": driver.start, "states": driver.states, "times": driver.times, "responses": driver.responses, "settings": tuner.seen,
             "frames": frames.frames}
 
 
