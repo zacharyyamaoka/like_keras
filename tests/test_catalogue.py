@@ -46,7 +46,7 @@ def catalogue():
     yield catalogue
     catalogue._catalogues.clear()
     catalogue._catalogues.update(before)
-    catalogue._changed()
+    catalogue._changed(discovered=False)  # look again: a test may have discovered under a patched entry-point list
 
 
 def test_catalogue_module_is_standard_library_only():
@@ -129,7 +129,7 @@ def test_robot_msgs_is_a_catalogue_and_robot_code_is_unchanged(catalogue):
     assert message_type("control/ServoState") is ServoState and is_message(ServoState)
     for name in FACILITIES:  # robot_msgs supplies std/*: its classes win over like_keras's own
         assert catalogue.lookup(name) is robot_msgs.message_types()[name]
-    state = ServoState(joint_names=("j1",), position=[0.5], velocity=[0.0], torque=[0.0])
+    state = ServoState(name=("j1",), position=[0.5], fault=[3])  # fault: the catalogue's int64 table
     assert codec.decode(codec.lkf(state), ServoState) == state
 
 

@@ -188,7 +188,7 @@ def main(seconds: float = 6.0) -> dict:
         bale = Bale(stamp=1.5, material="pet", mass_kg=100.0, number=7)
         stream = Stream(stamp=0.1, mass_kg=120.0, share={"pet": 0.25, "paper": 0.75})
         summary = {
-            "ports": sorted(f"{row['path']}.{name}: {port['type']}" for row in sheet["components"]
+            "ports": sorted(f"{path}.{name}: {port['type']}" for path, row in sheet["components"].items()
                             for name, port in row["ports"].items() if port["type"].startswith("flow/")),
             "bales": rows(directory / "bales.jsonl"),
             "log": rows(directory / "log.jsonl"),
