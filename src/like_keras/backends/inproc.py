@@ -410,7 +410,7 @@ class NativeGroup:
             while self.hot.lk_take(self.box, port, taken) == 1:
                 try:
                     value = _import(taken, self.types[port], keep=bool(self.sinks[name]) or name == "log")
-                except ValueError as refused:  # robot_msgs refused what the box sent: drop it, say so once
+                except ValueError as refused:  # the message type refused what the box sent: drop it, say so once
                     if not self.refusals:
                         self.component.log.error(
                             "%s sent an invalid %s on %s: %s",
@@ -731,9 +731,7 @@ class Run:
     """A started deployment in this process."""
 
     def __init__(self, plan) -> None:
-        from robot_msgs.std import DiagnosticRecord, Header, Metrics
-
-        self.records = (Header, DiagnosticRecord, Metrics)
+        self.records = tuple(message_type(name) for name in ("std/Header", "std/DiagnosticRecord", "std/Metrics"))
         self.plan, self.lockstep, self.stopped = plan, not plan.realtime, False
         self.stopping, self.threads, self.server = threading.Event(), [], None
         self.heap: list = []

@@ -60,10 +60,14 @@ import os
 import time
 from collections.abc import Mapping, Sequence
 
-import numpy as np
-from robot_msgs.control import HardwareInterface, JointTable, Servo, ServoCommand, ServoState
-from robot_msgs.sensor import JointState
-from robot_msgs.std import Header
+try:
+    import numpy as np
+    from robot_msgs.control import HardwareInterface, JointTable, Servo, ServoCommand, ServoState
+    from robot_msgs.sensor import JointState
+    from robot_msgs.std import Header
+except ImportError as missing:  # CONTRACT §15 A61: robot_msgs is the `robot` extra, not a dependency
+    raise ImportError(f"like_keras.hardware_interface is the robot adapter and needs robot_msgs ({missing}). "
+                      "Fix: pip install like_keras[robot]") from missing
 
 from like_keras.attach import _Link
 from like_keras.component import Component, In, Out

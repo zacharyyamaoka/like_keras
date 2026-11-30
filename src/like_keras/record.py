@@ -85,7 +85,13 @@ class Recorder:
         records = []
         while self._pending:
             channel_id, log_time, value = self._pending.popleft()
-            stamp = getattr(getattr(value, "header", value), "stamp_ns", log_time)
+            # publish_time: the header's stamp (robot_msgs' Header.stamp_ns); for a type of another catalogue
+            # (A61) its `header.stamp` or its own `stamp`, in seconds; a message with neither is stamped on arrival
+            stamped = getattr(value, "header", value)
+            stamp = getattr(stamped, "stamp_ns", None)
+            if stamp is None:
+                seconds = getattr(stamped, "stamp", None)
+                stamp = round(seconds * 1e9) if isinstance(seconds, (int, float)) else log_time
             self._sequence += 1
             records.append(
                 self._record(
@@ -130,10 +136,10 @@ def replay(path: str | os.PathLike) -> Component:
     """A source whose Outs are a recording's channels: the exposed name when the channel was an exposed port, else
     `<child>__<port>`. Placed in an hz group, it sends each message at the first tick at or after its publish time;
     under lockstep that is its recorded time."""
-    import robot_msgs
+    from like_keras import catalogue
 
     channels, _ = read(path)
-    registry = robot_msgs.message_types()
+    registry = catalogue.message_types()
     ports, topics = {}, {}
     for topic, type_name in channels.values():
         name = "__".join(topic.split(".")[1:])  # drop the System's own name

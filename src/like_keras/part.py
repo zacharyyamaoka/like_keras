@@ -40,7 +40,8 @@ So, and nothing more:
   (`off_the_socket` names the rest and why); the attached tree keeps every port, so a script wires it unchanged.
 
 Importing this module loads the standard library only; robot_msgs (and robot_models.interfaces, to find a part's
-contract) load when a part is wrapped.
+contract) load when a part is wrapped. This module and `like_keras.hardware_interface` are the robot adapter: the
+rest of like_keras names no domain (CONTRACT §15 A61), and these two need the `robot` extra (like_keras[robot]).
 """
 
 from __future__ import annotations

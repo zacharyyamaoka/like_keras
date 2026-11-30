@@ -1,8 +1,8 @@
 """Component, In, Out: a black box with typed ports (CONTRACT §4.1); `native`, a C++ box read from its .so (§4.5).
 
 A component names its inputs and outputs and nothing else: never a peer, a transport, a thread or a host. Who
-feeds it is a System's business, where it runs a Deployment's. Importing this module imports no robot_msgs (lean
-core): port types may be robot_msgs registry names, resolved when a plan is built.
+feeds it is a System's business, where it runs a Deployment's. Importing this module imports no message package (lean
+core): port types may be registry names of a message catalogue (robot_msgs is the first), resolved when a plan is built.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ import sys
 import threading
 import typing
 from typing import Any, Generic, TypeVar
+
+from like_keras import catalogue
 
 T = TypeVar("T")
 ABI = 1
@@ -125,23 +127,22 @@ def snake(name: str) -> str:
 
 
 def message_type(kind):
-    """The class behind a port type: robot_msgs registry names ("control/ServoState") resolve here, lazily."""
+    """The class behind a port type: a catalogue's registry name ("control/ServoState", "flow/Bale") resolves here,
+    lazily (like_keras.catalogue, CONTRACT §15 A61)."""
     if isinstance(kind, str):
-        import robot_msgs
-
-        return robot_msgs.message_types()[kind]
+        return catalogue.lookup(kind)
     return kind
 
 
 def type_name(kind) -> str:
-    """`control/ServoState` for a robot_msgs type, `python:module.Name` for any other Python object."""
+    """`control/ServoState` for a catalogue's message type, `python:module.Name` for any other Python object."""
     if isinstance(kind, str):
         return kind
     return getattr(kind, "type_name", None) or f"python:{kind.__module__}.{kind.__qualname__}"
 
 
 def is_message(kind) -> bool:
-    return isinstance(kind, str) or hasattr(kind, "type_name") and kind.__module__.startswith("robot_msgs")
+    return isinstance(kind, str) or hasattr(kind, "type_name") and catalogue.is_message(kind)
 
 
 class _Port(Generic[T]):
@@ -835,8 +836,7 @@ class _LogPort(logging.Handler):
         if record.levelno >= logging.WARNING:
             logging.getLogger("like_keras").handle(record)
         if state.log_sinks:
-            from robot_msgs.std import Header, LogRecord
-
+            Header, LogRecord = catalogue.lookup("std/Header"), catalogue.lookup("std/LogRecord")
             value = LogRecord(
                 header=Header(stamp=record.created),
                 path=record.name,

@@ -14,7 +14,7 @@ it refuses in LIVE_REFUSAL, a string the refusal quotes.
 
 WHY backends load on first use: a deployment file names its backend at the top (`from like_keras.backends import
 <name>`), and the all-Python fallback one line away in the same file must run where that backend's transport is
-not installed (the lean core: robot_msgs is the one runtime dependency).
+not installed (the lean core: no runtime dependency; a message catalogue such as robot_msgs is an extra, CONTRACT §15 A61).
 """
 
 from __future__ import annotations

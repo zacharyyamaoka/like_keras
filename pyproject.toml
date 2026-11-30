@@ -1,22 +1,22 @@
-# like_keras: the communication API (docs/CONTRACT.md).
+# like_keras: a systems-modelling package and communication API (docs/CONTRACT.md).
 #
 # Ownership (CONTRACT §1): this file was started by lane RULER at M0 with only what kpi/ needs to RUN.
 # - RULER owns: the `test` extra, [tool.pytest.ini_options], and nothing else here. Builders may ADD to this
 #   file (the core lane turns the project into a package: [build-system], the `lk` script), but must keep the
 #   ruler's sections as they are, because kpi/ runs through them.
-# - CORE owns: [project] metadata, `dependencies` (the lean-core gate allows `robot-msgs` and nothing else),
-#   the `dora` extra (CONTRACT §2.2), [build-system] and [project.scripts] once src/like_keras exists.
+# - CORE owns: [project] metadata, `dependencies` (the lean-core gate allows `robot-msgs` and nothing else; since
+#   CONTRACT §15 A61 there is none), the `robot` and `wire` extras, the `dora` extra (CONTRACT §2.2), [build-system] and [project.scripts] once src/like_keras exists.
 
 [project]
 name = "like_keras"
 version = "0.1.0"
-description = "A communication API for robots: black-box components with ports, wired from outside, placed by a deployment."
+description = "Systems modelling for any domain: black-box components with ports, wired from outside, placed by a deployment."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "Zach Yamaoka"}]
-keywords = ["robotics", "dataflow", "dora-rs", "components", "middleware"]
+keywords = ["systems-modelling", "dataflow", "components", "black-box", "robotics", "dora-rs", "middleware"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
@@ -27,15 +27,21 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering",
 ]
-# WHY one dependency: the lean-core gate (CONTRACT §2.1, kpi/deps.py) allows robot_msgs and nothing else.
-# numpy (like_keras.codec, imported lazily) arrives through robot-msgs, which requires numpy>=1.26.
-dependencies = ["robot-msgs>=0.3.0"]
+# WHY none (CONTRACT §15 A61; Zach, 2026-11-30: "Like keras should be a separate systems modelling package"): like_keras
+# names no domain. Message types come from catalogues (like_keras.catalogue): robot_msgs is the first, behind the
+# `robot` extra. The lean-core gate (CONTRACT §2.1, kpi/deps.py) allows robot_msgs and nothing else, so numpy
+# (like_keras.codec, imported lazily when a plan is built) is the `wire` extra, not a dependency; `robot` brings it too.
+dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/zacharyyamaoka/like_keras"
 Repository = "https://github.com/zacharyyamaoka/like_keras"
 
 [project.optional-dependencies]
+# A61: the first message catalogue, and what like_keras.part and like_keras.hardware_interface (the robot adapter) need.
+robot = ["robot-msgs>=0.3.0"]
+# A61: numpy alone, for a deployment of another domain's catalogue (describing and wiring a System needs nothing).
+wire = ["numpy>=1.26"]
 # CONTRACT §2.2: backends/dora only. dora-rs-cli is the `dora` CLI the backend drives (backends/dora check_version
 # refuses any other version), so the extra installs it too.
 dora = ["dora-rs==0.5.0", "dora-rs-cli==0.5.0", "pyarrow"]
@@ -58,6 +64,11 @@ packages = ["src/like_keras"]
 
 [tool.uv]
 package = true
+
+# A61: `uv sync` / `uv run` install the robot catalogue by default, so kpi/ and tests/ (robot types throughout) run as
+# before with robot-msgs no longer a dependency. uv installs the `dev` group unless told `--no-dev`.
+[dependency-groups]
+dev = ["robot-msgs>=0.3.0"]
 
 [tool.uv.sources]
 # WHY a path source, as /home/bam/robot_controllers does: robot_msgs changes land on its main (the facility types

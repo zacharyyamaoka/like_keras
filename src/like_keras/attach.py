@@ -380,8 +380,9 @@ class Server:
     def _log(self, message: str) -> None:
         """The socket's own LogRecord (path = the System's), on lk.facilities beside every component's log: a lease
         granted, a lease released. WHY: a client attached to a core can then read what happened to its writes there."""
-        from robot_msgs.std import Header, LogRecord
+        from like_keras.component import message_type
 
+        Header, LogRecord = message_type("std/Header"), message_type("std/LogRecord")
         self.news.append((None, LogRecord(header=Header(stamp=time.time()), path=self.sheet["system"], tick=self.granted,
                                           level=20, message=message)))
         self._wake()
@@ -389,8 +390,9 @@ class Server:
     def _records(self) -> None:
         """The socket's own health and metrics, path = the System's (it has no facility ports of its own): lease
         refusals, and InputStale for an exposed Out that stopped arriving (a transport stall, T4)."""
-        from robot_msgs.std import DiagnosticRecord, Header, Metrics
+        from like_keras.component import message_type
 
+        Header, DiagnosticRecord, Metrics = (message_type(f"std/{name}") for name in ("Header", "DiagnosticRecord", "Metrics"))
         now, stamp = time.monotonic(), time.time()
         stale = []
         for name, heard in self.heard.items():

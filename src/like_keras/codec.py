@@ -1,11 +1,12 @@
-"""The wire (CONTRACT §7): the Arrow C Data layout of robot_msgs types, the schema hash, LKF frames, C++ views.
+"""The wire (CONTRACT §7): the Arrow C Data layout of message types, the schema hash, LKF frames, C++ views.
 
-like_keras owns this layout. It is derived from the robot_msgs dataclass fields, never from a transport or an Arrow
+like_keras owns this layout. It is derived from the dataclass fields of a message catalogue's types (robot_msgs is
+the first; like_keras.catalogue, CONTRACT §15 A61), never from a transport or an Arrow
 library, so a transport can change underneath without one byte of a recording changing.
 
     python -m like_keras.codec --cpp [--check]      writes cpp/include/like_keras/msgs/<domain>.hpp
 
-Imported only when a plan is built or a message crosses a process: it brings numpy and robot_msgs (lean core).
+Imported only when a plan is built or a message crosses a process: it brings numpy and the catalogues' packages (lean core).
 """
 
 from __future__ import annotations
@@ -23,7 +24,8 @@ import typing
 from collections.abc import Mapping
 
 import numpy as np
-import robot_msgs
+
+from like_keras import catalogue
 
 MAGIC = b"LKF1"
 V0_TYPES = (
@@ -36,9 +38,6 @@ V0_TYPES = (
     "control/ServoCommand",
     "trajectory/JointTrajectory",
 )
-# WHY a table: robot_msgs annotates ServoState.fault as a plain Array and coerces it to int64 in __post_init__, so
-# the annotation alone would put it on the wire as float64 (docs/friction/contract-002.md, item 5).
-INT64_ARRAYS = {("control/ServoState", "fault")}
 NUMBER = {"g": "<f8", "l": "<i8"}
 
 
@@ -54,13 +53,13 @@ class Node:
     sample: bool = False  # an (N, J) array of a trajectory, flattened C-order on the wire
     # WHY a JSON child (CONTRACT §15 A51): a field typed Any or a union of messages (JointCommandSequence.steps: a
     # step, a Command, a Delay or a Condition, each nesting unions and a trajectory) has no one Arrow layout; it goes
-    # as the utf8 JSON robot_msgs' own to_dict / from_dict round-trip writes, telling the kinds apart by "_type".
+    # as the utf8 JSON its catalogue's own to_dict / from_dict round-trip writes (robot_msgs'), telling the kinds apart by "_type".
     json: bool = False
 
 
 @functools.cache
 def schema(cls: type) -> tuple[Node, ...]:
-    """The wire children of a robot_msgs type, in dataclass field order."""
+    """The wire children of a message type, in dataclass field order."""
     hints = typing.get_type_hints(cls)
     return tuple(
         _node(cls, field.name, hints[field.name], "sample" in field.metadata) for field in dataclasses.fields(cls)
@@ -79,17 +78,17 @@ def _node(cls: type, name: str, annotation, sample: bool = False) -> Node:
     if scalar or origin is typing.Literal:
         return Node(name, scalar or "u", nullable)
     if annotation is np.ndarray:
-        item = "l" if (cls.type_name, name) in INT64_ARRAYS else "g"
+        item = "l" if catalogue.int64_array(cls, name) else "g"  # the catalogue's table (ServoState.fault)
         return Node(name, "+l", nullable, (Node("item", item),), sample=sample)
     if origin is tuple and len(args) == 2 and args[1] is Ellipsis:
         return Node(name, "+l", nullable, (_node(cls, "item", args[0]),))
     if origin is Mapping and args[0] is str:
         entries = Node("entries", "+s", False, (Node("key", "u"), _node(cls, "value", args[1])))
         return Node(name, "+m", nullable, (entries,))
-    if isinstance(annotation, type) and issubclass(annotation, robot_msgs.Msg):
+    if isinstance(annotation, type) and catalogue.is_message(annotation):
         return Node(name, "+s", nullable, schema(annotation), message=annotation)
     if annotation is typing.Any or origin in (typing.Union, types.UnionType) and all(
-        isinstance(arg, type) and issubclass(arg, robot_msgs.Msg) for arg in args
+        isinstance(arg, type) and catalogue.is_message(arg) for arg in args
     ):
         return Node(name, "u", nullable, json=True)
     raise TypeError(
@@ -203,21 +202,21 @@ def text(node: Node, value) -> str:
     written as Python's json writes them (NaN, Infinity), which it reads back bit for bit but the payload."""
     if not node.json:
         return value
-    if isinstance(value, robot_msgs.Msg):
-        return json.dumps(value.to_dict(), separators=(",", ":"))
+    if catalogue.is_message(value):
+        return json.dumps(catalogue.to_dict(value), separators=(",", ":"))
     raise TypeError(f"{node.name}: a {type(value).__name__} on a JSON child; it carries robot_msgs messages")
 
 
 def untext(value: str):
-    return robot_msgs.from_dict(json.loads(value)) if value else None  # "": a null struct slot's zero (_zero)
+    return catalogue.from_dict(json.loads(value)) if value else None  # "": a null struct slot's zero (_zero)
 
 
 # ---------------------------------------------------------------- decode
 
 
 def decode(frame: bytes, cls: type):
-    """The robot_msgs message an LKF frame carries (None for length 0). Arrays are read-only numpy views into
-    `frame`, handed to robot_msgs with `adopt` (no copy); a schema hash of another type is refused."""
+    """The message an LKF frame carries (None for length 0). Arrays are read-only numpy views into `frame`, handed
+    to the type's catalogue with its `adopt` (robot_msgs: no copy); a schema hash of another type is refused."""
     if frame[:4] != MAGIC:
         raise ValueError(f"not an LKF frame (magic {bytes(frame[:4])!r})")
     count, hash_value, length = struct.unpack_from("<IQq", frame, 4)
@@ -241,7 +240,8 @@ def _valid(bitmap, index: int) -> bool:
     return not len(bitmap) or bool(bitmap[index // 8] >> (index % 8) & 1)
 
 
-def _decode(node: Node, length: int, parts) -> list:
+def _decode(node: Node, length: int, parts, adopt=None) -> list:
+    """`adopt`: how the enclosing message's catalogue takes a received array (set at each struct on the way down)."""
     validity = next(parts)
     kind = node.format
     if kind in NUMBER:
@@ -257,22 +257,24 @@ def _decode(node: Node, length: int, parts) -> list:
         offsets, item = np.frombuffer(next(parts), "<i4").tolist(), node.children[0]
         if item.format in NUMBER:
             next(parts)  # the items are never null
-            data = robot_msgs.adopt(np.frombuffer(next(parts), NUMBER[item.format], offsets[-1]))
+            data = np.frombuffer(next(parts), NUMBER[item.format], offsets[-1])
+            data = adopt(data) if adopt is not None else data
             column = [data[offsets[i] : offsets[i + 1]] for i in range(length)]
         else:
-            items = _decode(item, offsets[-1], parts)
+            items = _decode(item, offsets[-1], parts, adopt)
             column = [tuple(items[offsets[i] : offsets[i + 1]]) for i in range(length)]
     elif kind == "+m":
         offsets = np.frombuffer(next(parts), "<i4").tolist()
         next(parts)
         key, item = node.children[0].children
-        keys, items = _decode(key, offsets[-1], parts), _decode(item, offsets[-1], parts)
+        keys, items = _decode(key, offsets[-1], parts), _decode(item, offsets[-1], parts, adopt)
         column = [
             dict(zip(keys[offsets[i] : offsets[i + 1]], items[offsets[i] : offsets[i + 1]], strict=True))
             for i in range(length)
         ]
     else:
-        fields = {child.name: _decode(child, length, parts) for child in node.children}
+        adopt = catalogue.adopter(node.message) if node.message is not None else adopt
+        fields = {child.name: _decode(child, length, parts, adopt) for child in node.children}
         column = [
             _message(node.message, {name: values[i] for name, values in fields.items()}, node.children)
             if _valid(validity, i)
@@ -380,7 +382,7 @@ def _cpp_struct(cls: type) -> list[str]:
 
 def _cpp_types() -> list[type]:
     """The v0 types and every message nested in one, each after the types it nests (a struct before its use)."""
-    registry, ordered = robot_msgs.message_types(), []
+    registry, ordered = catalogue.message_types(), []
 
     def add(cls: type) -> None:
         def nested(nodes: tuple[Node, ...]) -> None:
@@ -405,6 +407,7 @@ def cpp_headers() -> dict[str, str]:
     domains: dict[str, list[str]] = {}
     for cls in _cpp_types():
         domains.setdefault(cls.type_name.split("/")[0], []).extend(_cpp_struct(cls))
+    source = catalogue.owner(catalogue.lookup(V0_TYPES[0]))  # the catalogue the v0 types come from
     out = {}
     for domain, body in domains.items():
         constants = [
@@ -437,7 +440,7 @@ def cpp_headers() -> dict[str, str]:
         out[f"{domain}.hpp"] = "\n".join(
             [
                 f"// GENERATED by `python -m like_keras.codec --cpp` (generator {generator}); do not edit.",
-                f"// The {domain}/ types of robot_msgs {robot_msgs.__version__} as fixed-capacity C++ views (CONTRACT §7.4).",
+                f"// The {domain}/ types of {source.name} {source.version} as fixed-capacity C++ views (CONTRACT §7.4).",
                 "#pragma once",
                 "",
                 *includes,

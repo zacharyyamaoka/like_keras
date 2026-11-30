@@ -1,4 +1,4 @@
-"""like_keras: the communication API for BAM robots (docs/CONTRACT.md).
+"""like_keras: systems modelling for any domain, and the communication API under it (docs/CONTRACT.md).
 
 Components are black boxes with typed ports; a System wires them from outside; a Deployment places them on threads,
 processes and hosts; the backend underneath (inproc today, others beside it) can churn without a component changing.
@@ -18,7 +18,9 @@ processes and hosts; the backend underneath (inproc today, others beside it) can
     dep.place(s.pick_planner)
     dep.start()
 
-Importing it loads the standard library only; robot_msgs (with numpy) loads when a plan is built.
+Importing it loads the standard library only. Port types come from message catalogues (like_keras.catalogue:
+robot_msgs is the first, a material-flow or CRM catalogue is the same thing); a catalogue's package and numpy load
+when a plan is built.
 """
 
 from like_keras.component import Component, In, Out, native
