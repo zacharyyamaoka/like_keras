@@ -1,7 +1,8 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>User Text Stream</title><style>
 :root{--bg:#fbfaf7;--fg:#1d1d1b;--dim:#77736b;--line:#d9d5cc;--card:#fff;--accent:#2f6fb2;--ok:#2e7d4f;--bad:#b23a2f;--off:#f3dcd8}
-@media (prefers-color-scheme:dark){:root{--bg:#161614;--fg:#e9e6df;--dim:#9a958b;--line:#3a3833;--card:#1f1e1b;--accent:#7fb0e6;--ok:#7cc79a;--bad:#ec8a80;--off:#4a2a26}}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161614;--fg:#e9e6df;--dim:#9a958b;--line:#3a3833;--card:#1f1e1b;--accent:#7fb0e6;--ok:#7cc79a;--bad:#ec8a80;--off:#4a2a26}}
+:root[data-theme="dark"]{--bg:#161614;--fg:#e9e6df;--dim:#9a958b;--line:#3a3833;--card:#1f1e1b;--accent:#7fb0e6;--ok:#7cc79a;--bad:#ec8a80;--off:#4a2a26}
 body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;max-width:980px;margin:0 auto;padding:24px 16px}
 h1{font-size:24px;margin:0 0 4px} h2{font-size:18px;margin:28px 0 8px} h3{margin:0 0 4px;font-size:16px}
 .verdict{font-size:17px;font-weight:600;border-left:4px solid var(--accent);padding:6px 12px;background:var(--card)}

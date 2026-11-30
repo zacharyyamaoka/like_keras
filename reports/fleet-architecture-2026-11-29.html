@@ -2,7 +2,8 @@
 <title>Fleet Architecture</title>
 <style>
 :root{--bg:#fbfaf7;--fg:#1d1d1b;--dim:#6f6b63;--line:#cfcac0;--card:#fff;--a:#2f6fb2;--a2:#2e7d4f;--a3:#b0622a;--soft:#eef3f9;--soft2:#eef6f0;--soft3:#f8efe6}
-@media (prefers-color-scheme:dark){:root{--bg:#161614;--fg:#e9e6df;--dim:#9a958b;--line:#45423c;--card:#1f1e1b;--a:#7fb0e6;--a2:#7cc79a;--a3:#e3a36f;--soft:#1d2733;--soft2:#1c2a21;--soft3:#2e241b}}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161614;--fg:#e9e6df;--dim:#9a958b;--line:#45423c;--card:#1f1e1b;--a:#7fb0e6;--a2:#7cc79a;--a3:#e3a36f;--soft:#1d2733;--soft2:#1c2a21;--soft3:#2e241b}}
+:root[data-theme="dark"]{--bg:#161614;--fg:#e9e6df;--dim:#9a958b;--line:#45423c;--card:#1f1e1b;--a:#7fb0e6;--a2:#7cc79a;--a3:#e3a36f;--soft:#1d2733;--soft2:#1c2a21;--soft3:#2e241b}
 body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif;max-width:1000px;margin:0 auto;padding:24px 16px}
 h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 6px}.sub{color:var(--dim)}
 .verdict{font-size:17px;font-weight:600;border-left:4px solid var(--a);padding:6px 12px;background:var(--card)}

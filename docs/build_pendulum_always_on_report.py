@@ -176,8 +176,11 @@ def page(n: dict, evidence: pathlib.Path) -> str:
                    for a, b, c in files)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Always-on pendulum</title><style>
-:root{{--bg:#fbfbfa;--fg:#1d1d1f;--mute:#62656b;--card:#fff;--line:#e3e3e0;--ok:#1d7a46;--warn:#9a6200;--accent:#3c8cff}}
-@media (prefers-color-scheme:dark){{:root{{--bg:#141517;--fg:#ececec;--mute:#a3a6ad;--card:#1c1d20;--line:#2e3035;--ok:#55c38a;--warn:#e0a640}}}}
+:root{{color-scheme:light dark;--bg:#fbfbfa;--fg:#1d1d1f;--mute:#62656b;--card:#fff;--line:#e3e3e0;--ok:#1d7a46;--warn:#9a6200;--accent:#3c8cff;--link:#0000ee}}
+@media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{--bg:#141517;--fg:#ececec;--mute:#a3a6ad;--card:#1c1d20;--line:#2e3035;--ok:#55c38a;--warn:#e0a640;--link:#7fb0ff}}}}
+:root[data-theme="dark"]{{color-scheme:dark;--bg:#141517;--fg:#ececec;--mute:#a3a6ad;--card:#1c1d20;--line:#2e3035;--ok:#55c38a;--warn:#e0a640;--link:#7fb0ff}}
+:root[data-theme="light"]{{color-scheme:light}}
+a{{color:var(--link)}}  /* WHY: the browser-default link blue is 1.8:1 on the dark card */
 body{{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}}
 main{{max-width:1180px;margin:0 auto;padding:28px 16px 60px}}h1{{font-size:28px;margin:0 0 6px}}h2{{margin-top:38px;font-size:20px}}
 .lede{{color:var(--mute);margin:0 0 18px}}.card{{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:14px 0}}
