@@ -184,6 +184,9 @@ class System(Component):
         if name is None and cls._lk_body is None:
             raise TypeError(f'lk.System() needs a name (at {site()}). Fix: lk.System("cell"), or subclass it with a '
                             "typed __call__")
+        from like_keras import slot  # A60: typed slots; slot.py imports this module
+
+        slots = slot.take(cls, params)  # the slot values; the rest are Params
         super().__init__(**params)  # made inside a parent's block (a builder called there), it joins that parent
         name = snake(cls.__name__) if name is None else name
         _identifier(name, site())
@@ -192,8 +195,16 @@ class System(Component):
         self._bindings: list[Binding] = []
         self._exposed: dict[str, tuple[PortRef, str]] = {}  # boundary name -> (the child's port, file:line)
         self._block: _Block | None = None
+        if slot.slots_of(cls):
+            self._lk_fill(slots, user_site())
         if cls._lk_body is not None:
             self._lk_trace(user_site())
+
+    def _lk_fill(self, given: dict[str, Any], at: str) -> None:
+        """A60: fill this System's slots from its constructor's keywords (each kind checked, a component a child)."""
+        from like_keras import slot
+
+        slot.fill_all(self, given, at)
 
     def _lk_trace(self, at: str) -> None:
         """S1: run the typed body once on placeholder ports (Keras functional's Input, torch.fx's proxies), then
@@ -550,9 +561,18 @@ class System(Component):
         print(text)
         return text
 
-    def _adopt(self, component: Component, name: str | None, at: str) -> None:
+    def _adopt(self, component: Component, name: str | None, at: str, slot: bool = False) -> None:
         name = name or (component._lk.name if isinstance(component, System) else snake(type(component).__name__))
-        self._claim(name, at, component)
+        if component._lk.parent is not None and slot:
+            parent = path(component._lk.parent)
+            raise ValueError(problem("has_parent", child=path(component), parent=parent, first=component._lk.site,
+                                     at=at))
+        if slot:  # A60: the slot (a class attribute) is the child's name; unique, never a port's
+            _identifier(name, at)
+            if name in self._children or name in self._exposed:
+                raise ValueError(problem("taken", port=f"{path(self)}.{name}", name=name, first="a slot", at=at))
+        else:
+            self._claim(name, at, component)
         component._lk.name, component._lk.parent, component._lk.site = name, self, at
         self._children[name] = component
 

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from types import ModuleType
 from typing import Any, Self
 
-from like_keras import backends
+from like_keras import backends, slot
 from like_keras.backends import LiveChangeUnsupported, inproc
 from like_keras.component import (
     ABI,
@@ -45,6 +45,7 @@ from like_keras.component import (
     site,
     type_name,
 )
+from like_keras.slot import Robot, Slot
 from like_keras.system import (
     _ORDER,
     Binding,
@@ -138,11 +139,22 @@ _FACILITY_BACKING = {"diagnostics": "health", "logs": "log"}
 # declared port is the System inside's exposed port of that name (diagnostics and logs default to its health and log),
 # and a declared port it does not back is still a port, with nothing inside behind it. Components outside the robot
 # (the company's uplink, an operator) are children of the Deployment, not of the System it deploys, and are wired to
-# these ports with `dep.live` (`live.add(..., into=dep)`, `live.connect(out, dep.updates)`), running or not. The
-# System inside is not re-parented: its paths, its datasheet and its hash are what they were. NOT a port and not in
+# these ports with `dep.live` (`live.add(..., into=dep)`, `live.connect(out, dep.updates)`), running or not. Until
+# A60 the System inside was not re-parented (now it is the robot slot's child, below). NOT a port and not in
 # the constructor: the scenario ("Scenario shouldn't be apart of deployment"): `dep.reset(scenario)`, sim-only (A55).
+#
+# WHY slots (A60; Zach, 2026-11-30): "yes a deployment should 100% be a like_keras system... Basically everything now in
+# this stack is almost like a system... so you can continue to nest", and "Nested fleets are just like nested hardware
+# interfaces... parent_fleet.child_fleet". So the robot is no longer held beside the Deployment (A58) but is its child
+# in the `robot` slot, with the `scene` and an optional `recorder` beside it: `dep.robot.hw.j1` is attribute access
+# down one tree, and a Deployment nests in a fleet like any System. A58's "not re-parented" is superseded; a Deployment
+# at the top names nothing in paths (component.path), so the old `Deployment(system)` form keeps its paths and hash.
 class Deployment(System):
     ports: tuple[DeclaredPort, ...] = DEPLOYMENT_PORTS  # A57: what a fleet reads; the ports themselves follow
+    robot = Slot(Robot)  # A60: a Robot (hw + mind); the old positional form holds any System here, under its own name
+    scene = Slot(object, default=None)  # A55: the world this robot is put in, any value
+    recorder = Slot(Component, default=None)  # what records it: a component outside the robot, wired to the ports
+    _lk_unnamed_at_top = True  # A60: at the top it is the machine, and names nothing below it (component.path)
     # A58: the declared ports as ports (In/Out), so each is a port of every deployment. No message type yet: object.
     user_request = In("interaction/UserRequest", optional=True)
     user_response = Out("interaction/UserResponse")
@@ -153,14 +165,19 @@ class Deployment(System):
 
     def __init__(
         self,
-        system: System,
+        system: Component | None = None,
         backend: ModuleType = inproc,
         realtime: bool = True,
         bind: Mapping[type[Component] | str, Component] | None = None,
         *,
+        robot: Robot | None = None,
         scene: object | None = None,
+        recorder: Component | None = None,
     ) -> None:
-        """`bind` (P5) chooses what runs in place of a role or a node: `{Arm: TwinArm(), "arm": lk.native(SO)}`. A
+        """`Deployment(robot=Robot(hw=..., mind=...), scene=..., recorder=...)` (A60), or the old form
+        `Deployment(system)`: any System (or one component) in the robot slot under its own name.
+
+        `bind` (P5) chooses what runs in place of a role or a node: `{Arm: TwinArm(), "arm": lk.native(SO)}`. A
         class key binds every node of that class, a node path (`"arm"`, `"arm.io"`) one node and wins; a value is a
         template, so each Deployment builds its own instance (a System value is used as given).
 
@@ -169,9 +186,15 @@ class Deployment(System):
         A scenario is not given here: it changes while the deployment stays the same, so it goes in through
         `reset(scenario)` (A55, revised)."""
         at = site()
-        super().__init__("deployment")  # A58: a System; its children are the components outside the robot
+        if (system is None) == (robot is None):
+            raise TypeError(f"Deployment(...) takes one robot (at {at}): Deployment(robot=Robot(hw=..., mind=...)), or "
+                            "the old form Deployment(system); not both, not neither")
+        self.__dict__["_lk_legacy"] = system
+        given = {"scene": scene, "recorder": recorder, **({} if robot is None else {"robot": robot})}
+        super().__init__("deployment", **given)  # A58: a System; A60: the robot is its child, in a slot
+        system = self.robot
         self._system, self._backend, self._realtime, self._at = system, backend, realtime, at
-        self.scene, self.scenario = scene, None
+        self.scenario = None
         self._places: list[tuple[tuple[Component, ...], dict[str, Any], str]] = []
         self._recordings: list[tuple[str, list[PortRef], str]] = []
         self._run = None
@@ -184,6 +207,23 @@ class Deployment(System):
         self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._binds or {}, self._at)
         _apply(system, self._swaps)
         self._declare()
+
+    def _lk_fill(self, given: dict[str, Any], at: str) -> None:
+        """A60: the old form first: its System goes in the robot slot unchecked, keeping its name (so its paths and
+        hash stay A58's). Already in another top-level Deployment (one System, a sim and a real deployment of it, P5),
+        this one takes it over; a System inside some other tree is held, not adopted, as A58 held every one."""
+        legacy = self.__dict__.pop("_lk_legacy")
+        if legacy is not None:
+            parent = legacy._lk.parent
+            if parent is None:
+                slot.fill(self, Deployment.robot, legacy, at, legacy=True)
+            elif isinstance(parent, Deployment) and parent._lk.parent is None:
+                parent._children.pop(legacy._lk.name, None)  # moved here; that deployment still runs it (its _system)
+                legacy._lk.parent = None
+                slot.fill(self, Deployment.robot, legacy, at, legacy=True)
+            else:
+                slot.system_slots(self)["robot"] = legacy
+        super()._lk_fill(given, at)
 
     def _declare(self) -> None:
         """A58: back each declared port with the deployed System's exposed port of its name (diagnostics and logs:
@@ -250,9 +290,11 @@ class Deployment(System):
         def sources(ref: PortRef) -> list[PortRef]:  # a declared Out: the leaf Outs of what backs it, if anything
             if ref.owner is self:
                 return out_leaves(self._exposed[ref.name][0]) if ref.name in self._exposed else []
-            return [ref]
+            return out_leaves(ref) if ref.owner is self._system else [ref]  # A60: the robot is a child, read as one
 
         for child in self._children.values():
+            if child is self._system:  # A60: the robot, planned above (graph of the System inside)
+                continue
             if isinstance(child, System):
                 failures.append(f"{path(child)}: a System outside the robot (added at {child._lk.site}). Fix: in v0 "
                                 "a component outside a Deployment is a leaf; add its components one by one")
@@ -262,17 +304,20 @@ class Deployment(System):
                 failures.append(problem("no_forward", child=path(child), at=child._lk.site))
         bound, into = {binding.dst for binding in self._bindings}, {}
         for binding in self._bindings:
-            if binding.dst.owner is self:  # into a declared In: the leaf inputs the System inside exposes under it
-                name = binding.dst.name
+            if binding.dst.owner is self or binding.dst.owner is self._system:  # a declared In (or, A60, the robot's
+                # own exposed In): the leaf inputs the System inside exposes under it
+                inner = (self._exposed.get(binding.dst.name, (None,))[0] if binding.dst.owner is self
+                         else binding.dst)
+                name = None if inner is None else inner.name
                 if name not in into:  # wired from outside now, so no longer an attach client's to write
-                    inner = self._exposed.get(name)
-                    into[name] = exposed_in.pop(inner[0].name, []) if inner is not None else []
+                    into[name] = exposed_in.pop(name, []) if name is not None else []
                 targets = into[name]
             else:
                 targets = [binding.dst]
             edges += [Edge(src.owner, src.name, dst.owner, dst.name, binding.at, binding.order)
                       for src in sources(binding.src) for dst in targets]
-        for leaf in (child for child in self._children.values() if not isinstance(child, System)):
+        for leaf in (child for child in self._children.values() if not isinstance(child, System)
+                     and child is not self._system):
             for name in type(leaf)._lk_ins:
                 ref = PortRef(leaf, name)
                 if ref not in bound and not type(leaf)._lk_ports[name].optional:
@@ -391,7 +436,7 @@ class Deployment(System):
         _apply(self._system, self._swaps)  # this deployment's bindings, whatever another Deployment bound since
         self._declare()  # the System inside may expose otherwise since (live edits)
         found, backend = graph(self._system), self._backend
-        if self._children or self._bindings:  # A58: components outside the robot, wired to the declared ports
+        if self._bindings or any(child is not self._system for child in self._children.values()):  # A58: outside
             found = self._outside(found)
         failures = [*self._bind_failures, *found.failures]
         groups = self._groups(found, failures)
@@ -1021,7 +1066,8 @@ def _parent_in(deployment: Deployment, component: Component, what: str) -> Syste
 
 def _all_systems(deployment: Deployment) -> list[System]:
     """The deployed System tree, and the Deployment with what is outside the robot (A58)."""
-    return [*_systems(deployment._system), *_systems(deployment)]
+    found = {id(system): system for system in [*_systems(deployment._system), *_systems(deployment)]}
+    return list(found.values())  # A60: the robot is usually a child of the deployment too: once each
 
 
 def _model(deployment: Deployment) -> dict[str, Any]:

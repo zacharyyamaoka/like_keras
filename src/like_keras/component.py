@@ -250,10 +250,15 @@ def as_ref(port) -> PortRef:
 
 
 def path(component: Component) -> str:
-    names = []
+    names, top = [], component
     while component is not None:
         names.append(component._lk.name)
-        component = component._lk.parent
+        top, component = component, component._lk.parent
+    # WHY (A60): a Deployment at the top is the machine itself, so it names nothing below it: `cell.desk`, as before the
+    # robot became its child (A58's paths, datasheets and hashes stay), and `robot.hw.j1` for a slotted one. Nested in
+    # a fleet it is a child like any other and is named: `bam.pilot.site_a.robot.hw.j1`.
+    if len(names) > 1 and getattr(type(top), "_lk_unnamed_at_top", False):
+        names.pop()
     return ".".join(reversed(names))
 
 
