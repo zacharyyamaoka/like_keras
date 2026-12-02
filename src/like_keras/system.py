@@ -599,6 +599,11 @@ class System(Component):
                 for ports, renamed, _ in block.exposes:
                     if name in renamed or any(as_ref(port).name == name for port in ports):
                         return PortRef(self, name)
+            children = self.__dict__.get("_children")
+            if children:  # WHY: children are named by their variable, so the guess is often the class's name
+                ports = ", ".join(type(self)._lk_ports) or "none"
+                raise AttributeError(f"{path(self)} has no child, port or member {name!r}; its children: "
+                                     f"{', '.join(children)}; its ports: {ports}")
         return super().__getattr__(name)
 
     def __dir__(self):

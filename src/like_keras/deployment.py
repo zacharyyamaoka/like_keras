@@ -421,6 +421,67 @@ class Deployment(System):
         """Run every check (CONTRACT §4.3), then return the plan: the device datasheet."""
         return self._plan().datasheet
 
+    def summary(self) -> str:
+        """Print and return the placement: each process, its threads and their rates with the boxes each steps in
+        order, then every edge between threads with its delivery policy and both ends' rates.
+        WHY its own (Zach, 2026-12-02: the diagram must "make it clear like what loop hz different parts of the
+        system are running at"): a System has no rates, and System.summary(), inherited here, described ONE group
+        stepping everything and reported that group's problems for a deployment placed in many."""
+        try:
+            sheet = self.describe()
+        except ValueError as refused:
+            text = "\n".join([f"{path(self._system)}: cannot run as placed", *(f"  problem: {line}" for line in
+                                                                              str(refused).splitlines() if line)])
+            print(text)
+            return text
+        top = sheet["system"]
+
+        def short(name: str) -> str:
+            return name[len(top) + 1 :] if name.startswith(top + ".") else name
+
+        def rate(hz: float | None) -> str:
+            return f"{hz:g} Hz" if hz else "on message"
+
+        group_of = {leaf: group for group in sheet["groups"] for leaf in group["order"]}
+        processes = list(dict.fromkeys(group["process"] for group in sheet["groups"]))
+        wide = max(len(name) for name in processes)
+        clock = "real time" if self._realtime else "lockstep"
+        lines = [f"{top} on {sheet['backend']['name']} ({clock}): {len(group_of)} boxes, {len(processes)} processes, "
+                 f"{len(sheet['groups'])} threads"]
+        for process in processes:
+            for index, group in enumerate(g for g in sheet["groups"] if g["process"] == process):
+                where = (process if index == 0 else "") + (f" @{group['host']}" if group["host"] and index == 0 else "")
+                extra = "".join(f"  {key} {group[key]}" for key in ("cpus", "fifo") if group[key])
+                steps = " -> ".join(short(leaf) for leaf in group["order"])
+                lines.append(f"  {where:<{wide}}  {rate(group['hz']):>10}  {steps}{extra}")
+        crossing = [edge for edge in sheet["edges"] if edge["crosses"] != "none"]
+        # log, health and metrics fanned into a reader are one line per reader, not one per box
+        fans: dict[tuple[str, str], int] = {}
+        for edge in crossing:
+            if edge["src"].rpartition(".")[2] in FACILITY_PORTS:
+                key = (edge["src"].rpartition(".")[2], edge["dst"])
+                fans[key] = fans.get(key, 0) + 1
+        crossing = [edge for edge in crossing if edge["src"].rpartition(".")[2] not in FACILITY_PORTS]
+        if crossing:
+            lines.append(f"  between threads ({len(crossing)} edges):")
+        names = max((len(short(edge["src"])) + len(short(edge["dst"])) for edge in crossing), default=0) + 4
+        for edge in crossing:
+            leaf, _, port = edge["dst"].rpartition(".")
+            spec = sheet["components"][leaf]["ports"][port]
+            policy = f"queue {spec['queue']}" if spec["queue"] else "latest"
+            policy += f", stale {spec['stale']:g} s" if spec["stale"] else ""
+            writer, reader = group_of[edge["src"].rpartition(".")[0]], group_of[leaf]
+            between = (f"{writer['process']} -> {reader['process']}" if edge["crosses"] == "process"
+                       else f"inside {reader['process']}")
+            lines.append(f"    {short(edge['src']) + ' -> ' + short(edge['dst']):<{names}}  {policy:<22}  {between}  "
+                         f"({rate(writer['hz'])} -> {rate(reader['hz'])})")
+        for (port, reader), count in fans.items():
+            lines.append(f"  {port} of {count} box{'es' if count > 1 else ''} -> {short(reader)}  "
+                         f"({group_of[reader.rpartition('.')[0]]['process']})")
+        text = "\n".join(lines)
+        print(text)
+        return text
+
     def _unlive(self) -> None:
         self._running_plan = None
         for leaf in [*leaves_of(self._system), *leaves_of(self)]:
