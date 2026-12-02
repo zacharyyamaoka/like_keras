@@ -57,6 +57,16 @@ class Node:
     json: bool = False
 
 
+def _json_member(annotation) -> bool:
+    """True for what a union field may hold and still travel as a JSON child (A51): a message, or a tuple of
+    messages (A62: robot_msgs 0.9 Condition.record is one Record or several)."""
+    if isinstance(annotation, type) and catalogue.is_message(annotation):
+        return True
+    args = typing.get_args(annotation)
+    return (typing.get_origin(annotation) is tuple and len(args) == 2 and args[1] is Ellipsis
+            and isinstance(args[0], type) and catalogue.is_message(args[0]))
+
+
 @functools.cache
 def schema(cls: type) -> tuple[Node, ...]:
     """The wire children of a message type, in dataclass field order."""
@@ -82,14 +92,17 @@ def _node(cls: type, name: str, annotation, sample: bool = False) -> Node:
         return Node(name, "+l", nullable, (Node("item", item),), sample=sample)
     if origin is tuple and len(args) == 2 and args[1] is Ellipsis:
         return Node(name, "+l", nullable, (_node(cls, "item", args[0]),))
+    if origin is tuple and args and Ellipsis not in args and len(set(args)) == 1:
+        # WHY (CONTRACT §15 A62): a fixed-length tuple of one type (robot_msgs 0.9 Excitation.band: tuple[float,
+        # float]) travels as the same list a tuple[float, ...] does; its length is the message's own rule, checked
+        # where the message is built. Before, every type holding one had no wire layout at all.
+        return Node(name, "+l", nullable, (_node(cls, "item", args[0]),))
     if origin is Mapping and args[0] is str:
         entries = Node("entries", "+s", False, (Node("key", "u"), _node(cls, "value", args[1])))
         return Node(name, "+m", nullable, (entries,))
     if isinstance(annotation, type) and catalogue.is_message(annotation):
         return Node(name, "+s", nullable, schema(annotation), message=annotation)
-    if annotation is typing.Any or origin in (typing.Union, types.UnionType) and all(
-        isinstance(arg, type) and catalogue.is_message(arg) for arg in args
-    ):
+    if annotation is typing.Any or origin in (typing.Union, types.UnionType) and all(_json_member(arg) for arg in args):
         return Node(name, "u", nullable, json=True)
     raise TypeError(
         f"{cls.type_name}.{name}: {annotation} has no v0 wire layout (CONTRACT §7.1); "
@@ -202,13 +215,19 @@ def text(node: Node, value) -> str:
     written as Python's json writes them (NaN, Infinity), which it reads back bit for bit but the payload."""
     if not node.json:
         return value
+    if isinstance(value, (tuple, list)) and all(catalogue.is_message(item) for item in value):
+        # several messages in a union field (A62): a JSON list of them
+        return json.dumps([catalogue.to_dict(item) for item in value], separators=(",", ":"))
     if catalogue.is_message(value):
         return json.dumps(catalogue.to_dict(value), separators=(",", ":"))
     raise TypeError(f"{node.name}: a {type(value).__name__} on a JSON child; it carries robot_msgs messages")
 
 
 def untext(value: str):
-    return catalogue.from_dict(json.loads(value)) if value else None  # "": a null struct slot's zero (_zero)
+    if not value:
+        return None  # "": a null struct slot's zero (_zero)
+    data = json.loads(value)
+    return tuple(catalogue.from_dict(item) for item in data) if isinstance(data, list) else catalogue.from_dict(data)
 
 
 # ---------------------------------------------------------------- decode
