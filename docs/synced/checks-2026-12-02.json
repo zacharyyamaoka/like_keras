@@ -1,0 +1,16 @@
+{
+ "where": "2026-12-02. On the workstation (load average 70 to 120), the dora cases in a Docker container with no network (its own loopback, as kpi/run.py's bwrap gives), and on a clean GitHub runner. Lane box/synced, rebased on main 417c93b.",
+ "rows": [
+  {"what": "tests/test_synced.py: the three rules, a rule of your own, the stamp, no match, bounds, one call per step, the decorator, callbacks, no lead, refusals, nothing missed at 100 Hz / 10 Hz / rate-less, the same pairs on every run", "result": "33 passed", "green": true, "note": "written before the code (commit 1baef04); also passed on Python 3.11 with nothing but numpy installed"},
+  {"what": "tests/test_synced_backends.py: a known truth on inproc and dora, each rule inside its error bound, the same pairs on both, rate-less and real time", "result": "7 passed", "green": true, "note": "none skipped: the dora cases ran in the no-network container"},
+  {"what": "tests/test_synced_examples.py: every example runs, the README is generated, the old ways are worse than every synced rule", "result": "6 passed", "green": true, "note": ""},
+  {"what": "GitHub runner, job live-io-synced: live_io and synced tests on both backends, Python 3.11 and 3.12", "result": "192 passed, 0 skipped, both versions", "green": true, "note": "run 46949347855; the job fails on any skip"},
+  {"what": "Every lane test (tests/), in the no-network container", "result": "616 passed; the 16 others pass once the container has the C++ compiler and CI's memlock limit (30 of 30 in those six files)", "green": true, "note": "the 16 were C++ builds that could not find the compiler, and one mlockall refused by the container's default limit"},
+  {"what": "Every in-process lane test, on the host", "result": "575 passed, 11 failed", "green": false, "note": "the 11 are rate checks (a 100 Hz loop held 59 to 76 Hz) at load average 90 to 120; main failed 2 and 11 of the same 13 in alternating runs under the same load"},
+  {"what": "kpi suites, in-process (conformance, contract, twin, miswire, validgraphs, blackbox)", "result": "85 passed, 4 skipped", "green": true, "note": "the skips are the timing tier"},
+  {"what": "Scoreboard, default tier, every suite (kpi/score.py --skip-fallback-suite), in the container", "result": "the twelve numbers and the gates equal main's", "green": true, "note": "[0.4, 0, 1, 0.2243, 1, 1, 0, 1, 1, 1, 1, 1]; equivalence, real-time hot path and lean core green"},
+  {"what": "The fallback-untouched gate's suite", "result": "NOT RUN", "green": false, "note": "two 8-shard cloud dispatches, about 3 h; the scoreboard total reads 0 until it runs, as for main"},
+  {"what": "Python per-edge cost (criterion 2's per-edge part)", "result": "unchanged within noise", "green": true, "note": "lane and main alternated, 12 runs each twice: medians 3.33 / 3.13 us and 3.23 / 3.44 us"},
+  {"what": "kpi/", "result": "untouched", "green": true, "note": "git diff main -- kpi is empty"}
+ ]
+}
