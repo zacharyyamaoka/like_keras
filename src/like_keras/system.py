@@ -99,6 +99,8 @@ PROBLEMS = {
     "rateless_cycle": "{port} closes a cycle in a rate-less group (bound at {at}; placed at {first}). Fix: a cycle needs a rate: give the group hz=...",
     "source": "{child} is a source (no inputs) in a group without hz (placed at {at}). Fix: give its group hz=...",
     "live_io_rateless": "{child} is a @live_io step in a rate-less group (placed at {at}): its sleep, wait_for and publish give the thread back until the component's next step, and a rate-less group steps only when a message arrives, so a sleep or a timeout could never be counted. Fix: give the group hz=...",
+    "synced_no_stamp": "{port} is a synced input, matched on when its message happened, and {type} carries no stamp: no header.stamp and no stamp field (added at {at}). Fix: give the type a header or a stamp field, or take the input out of the rule and read it as a plain latest input",
+    "synced_no_interpolate": "{port} is matched with match=\"interpolate\", and {type} does not say how: it has no interpolate(self, other, alpha) method (added at {at}). Fix: give the type one, or match it with \"latest\" or \"nearest\"",
     "never_steps": "{child} can never step in its rate-less group (added at {first}; placed at {at}). Fix: give the group hz=..., or make an input a queue (In(..., queue=n))",
     "lagged": "{port} is lagged=True but its writer {src} runs in another group (bound at {at}). Fix: an edge between groups is already delayed: drop lagged=True or place both in one group",
     "not_message": "{port} carries {got} across a {crosses} (bound at {at}). Fix: only robot_msgs types cross a process or a language: send a robot_msgs message",
@@ -507,9 +509,19 @@ class System(Component):
                     value, read[key] = (value if count != read.get(key, 0) else None), count
                 return value
 
-            while not queued or all(queues.get((id(leaf), name)) for name in queued):
+            # WHY (CONTRACT §15 A64): a leaf with synced inputs reads each of its queues whole and steps when any of
+            # them holds a message or a matched lead is waiting, as a placed one does (inproc.Box.ready)
+            sync = getattr(type(leaf), "_lk_sync", None)
+            while (not queued or all(queues.get((id(leaf), name)) for name in queued) if sync is None
+                   else any(queues.get((id(leaf), name)) for name in queued) or sync.ready(leaf)):
                 values = {name: latest(name) for name in type(leaf)._lk_ins}
-                values.update((name, queues[(id(leaf), name)].popleft()) for name in queued)
+                if sync is None:
+                    values.update((name, queues[(id(leaf), name)].popleft()) for name in queued)
+                else:
+                    for name in queued:
+                        waiting = queues.setdefault((id(leaf), name), collections.deque())
+                        values[name] = list(waiting)
+                        waiting.clear()
                 logs = routes.get((id(leaf), "log"))
                 if logs:  # WHY (A52): inline == placed log records; the sink is the placed run's (component._LogPort)
                     held = leaf._lk.log_sinks
