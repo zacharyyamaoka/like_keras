@@ -1,5 +1,5 @@
 {
- "verdict": "<b>A like_keras step can now be a pure function of inputs that belong together in time: the rule on the ports, <code>@synced</code> on the function, or no lead at all, over one mechanism.</b> It is on like_keras <code>main</code> as <code>like_keras.synced</code> and three <code>In</code> options, with four runnable examples. On a mock cell with a known truth it pairs a frame with the tool's position to 0.005 mm (interpolated), against 17 mm for the latest input like_keras had; the pairs are the same on inproc and dora. It only helps when a frame's stamp is its shutter time.",
+ "verdict": "<b>A like_keras step can now be a pure function of inputs that belong together in time: the rule on the ports, <code>@synced</code> on the function, or no lead at all, over one mechanism.</b> It is on like_keras <code>main</code> (commits <code>1baef04</code> to <code>ae61159</code>, and the one that carries this page) as <code>like_keras.synced</code> and three <code>In</code> options, with four runnable examples. On a mock cell with a known truth it pairs a frame with the tool's position to 0.005 mm (interpolated), against 17 mm for the latest input like_keras had; the pairs are the same on inproc and dora. It only helps when a frame's stamp is its shutter time.",
  "decision_surface": {
   "Done and proved": [
    "<b>The mechanism.</b> <code>lk.In(T, at=, match=, within=)</code>, <code>@synced</code> on <code>forward</code> or on an <code>on_&lt;input&gt;</code> callback, and <code>@synced(within=)</code> with no lead. Rules: <code>latest</code>, <code>nearest</code>, <code>interpolate</code>, or a function of your own (an exact match on a trigger's tag is example code in the tests).",
@@ -16,7 +16,7 @@
    "<b><code>In.__init__</code> now takes 9 parameters</b> (the widest public signature was 7). Criterion 4's signature part already scored 0, so the scoreboard does not move.",
    "<b>A CI job, <code>live-io-synced</code></b>, runs both features on both backends on a clean runner and fails on any skip. Undo: delete <code>.github/workflows/live-io-synced.yml</code>.",
    "<b>Amendment number A65</b>: A64 was taken on main by the address and transport words while this was built.",
-   "<b>Landed on <code>main</code> and pushed.</b> Undo: the <code>git revert</code> range in A65."
+   "<b>Landed on <code>main</code> and pushed.</b> Undo: <code>git revert 1baef04^..ae61159</code> on main."
   ],
   "Left": [
    "<b>C++:</b> <code>lk::InOpts</code> has no <code>at</code> / <code>match</code> / <code>within</code>. The port spelling is the one C++ can share; the matching would be written again in the C++ runtime, without allocating on the real-time thread.",
