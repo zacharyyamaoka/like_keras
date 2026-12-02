@@ -489,7 +489,7 @@ def test_a_mapping_names_nodes_and_the_nearest_dotted_ancestor_wins(language, cp
 class Choice:
     """What a line's choose() hands back: the fields of robot_msgs.language.Choice."""
 
-    slot: str
+    part: str
     asked: str
     language: str  # what runs: "python" or "cpp"
     target: str
@@ -509,11 +509,11 @@ class Line:
     def __init__(self, **cpp: str) -> None:
         self.cpp, self.offered = cpp, []
 
-    def choose(self, slot: str, python: str, **_) -> Choice:
-        self.offered.append((slot, python))
-        if slot in self.cpp:
-            return Choice(slot, "cpp", "cpp", self.cpp[slot], COUNTS.format(self.cpp[slot]), ("tests/test_cpp_parity.py",))
-        return Choice(slot, "cpp", "python", python, "no C++ implementation declared in /repo/robot-sdk.toml")
+    def choose(self, part: str, python: str, **_) -> Choice:
+        self.offered.append((part, python))
+        if part in self.cpp:
+            return Choice(part, "cpp", "cpp", self.cpp[part], COUNTS.format(self.cpp[part]), ("tests/test_cpp_parity.py",))
+        return Choice(part, "cpp", "python", python, "no C++ implementation declared in /repo/robot-sdk.toml")
 
 
 def test_an_object_with_choose_is_a_line_and_needs_no_finder(tmp_path):
@@ -750,5 +750,5 @@ def test_the_real_language_object_is_a_line_and_keeps_the_record_of_every_node(p
     assert sheet["cell.scale"]["bound_by"] == "language=cpp" and sheet["cell.scale"]["params"] == {"k": K}
     assert sheet["cell.clock"]["impl"] == "lk_language_rows.parts:Clock" and sheet["cell.clock"]["asked"] == "cpp"
     assert (tmp_path / "robot-sdk.toml").as_posix() in sheet["cell.clock"]["why"]
-    record = {row["slot"]: (row["asked"], row["ran"]) for row in chosen.rows()}
+    record = {row["part"]: (row["asked"], row["ran"]) for row in chosen.rows()}
     assert record["scale"] == ("cpp", "cpp") and record["clock"] == ("cpp", "python"), record
