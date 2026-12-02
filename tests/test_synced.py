@@ -344,7 +344,7 @@ def test_a_rule_that_names_no_input_is_refused_when_the_class_is_made():
                                       "belt": lk.In(Reading, at="scan"),
                                       "forward": lambda self, frame, scan, joints, belt: None},
     }
-    for what, body in cases.items():
+    for body in cases.values():
         with pytest.raises(TypeError, match="at="):
             type("Bad", (lk.Component,), body)
 
@@ -465,7 +465,7 @@ class MetricsTap(lk.Component):
 
 def test_skipped_leads_are_counted_on_the_metrics_port():
     tap = MetricsTap()
-    pairs, grasp = run_cell(100, tap=tap)
+    run_cell(100, tap=tap)
     assert tap.seen and tap.seen[-1]["skipped.frame"] == 1.0
     assert "drops.joints" in tap.seen[-1] and tap.seen[-1]["drops.joints"] == 0.0
 

@@ -67,3 +67,35 @@ def test_the_pairs_are_the_same_on_both_backends(tmp_path_factory, request):
     inproc, dora = (run(name, tmp_path_factory, request) for name in BACKENDS)
     for who in ("latest", "nearest", "interpolate"):
         assert inproc[who] == dora[who] and inproc[who], who
+
+
+def variant(backend_name: str, tmp_path, request, **how) -> list:
+    """The interpolating consumer alone, placed or clocked another way: what it paired."""
+    if backend_name == "dora":
+        request.getfixturevalue("private_dora")
+    realtime, seconds = how.pop("realtime", False), how.pop("seconds", 3.0)
+    system = cell.build(name=f"cell_{backend_name}_{'rt' if realtime else 'rl'}", transcript=str(tmp_path),
+                        consumers=("interpolate",))
+    dep = lk.Deployment(system, backend=load_backend(backend_name), realtime=realtime)
+    cell.place(dep, system, separate_processes=backend_name == "dora", **how)
+    dep.start(until=seconds)
+    dep.stop()
+    return cell.pairings(str(tmp_path))["interpolate"]
+
+
+@pytest.mark.parametrize("backend_name", BACKENDS)
+def test_a_rate_less_consumer_gets_the_same_pairs(backend_name, tmp_path, tmp_path_factory, request):
+    """Placed with no rate, a synced component steps when a message arrives; with hz it steps on its clock. The
+    pairs do not depend on which: they are the frames' own stamps against the joints' own stamps."""
+    stepped = run(backend_name, tmp_path_factory, request)["interpolate"]
+    rate_less = variant(backend_name, tmp_path, request, rate_less=True)
+    assert len(rate_less) >= 40 and rate_less == stepped[:len(rate_less)]
+
+
+@pytest.mark.parametrize("backend_name", BACKENDS)
+def test_real_time_keeps_the_interpolated_pair_inside_its_bound(backend_name, tmp_path, request):
+    """Real threads and processes: when a frame is matched belongs to the wall clock; what it is matched with does
+    not. Every pair is still the joints for the shutter time."""
+    pairs = variant(backend_name, tmp_path, request, realtime=True)
+    assert len(pairs) >= 20, "at 15 frames a second for 3 s"
+    assert max(mm for _, _, mm in pairs) <= 0.05
