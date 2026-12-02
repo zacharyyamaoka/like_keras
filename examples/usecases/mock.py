@@ -27,7 +27,6 @@ import json
 import os
 import pathlib
 import random
-import tempfile
 import time
 import typing
 from collections.abc import Mapping
@@ -43,7 +42,8 @@ def report_dir(system: str) -> pathlib.Path:
     """Where the mocks of the deployment whose top-level System is `system` write their counts. WHY derived from the
     name and not a param: a mock rebuilt in another process (dora) must find it with no argument threaded through
     every use case's wiring."""
-    return pathlib.Path(tempfile.gettempdir()) / "lk-mock" / system
+    # WHY /tmp spelled out, not tempfile.gettempdir(): a node inherits its daemon's TMPDIR, not the launcher's
+    return pathlib.Path("/tmp/lk-mock") / system
 
 
 def random_value(annotation: Any, name: str, stamp: float, rng: random.Random) -> Any:

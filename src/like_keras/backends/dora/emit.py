@@ -208,8 +208,20 @@ def plan_document(plan, until: float | None, directory: pathlib.Path) -> dict:
         "exposed": exposed,
         "recordings": recordings,
         "schemas": {kind: schema_line(message_type(kind), codec) for kind in sorted(types)},
+        "types": {kind: declared_in(kind) for kind in sorted(types)},
         "datasheet": sheet,
     }
+
+
+def declared_in(kind: str) -> str:
+    """`module:qualname` of the class behind a registry name: what a node imports before it looks the name up.
+    WHY (CONTRACT §15 A61): a catalogue registered at import (`flow = register(Catalogue(...))` beside its types)
+    exists in a process only once that module is imported there; a node asks for its port types first."""
+    cls = message_type(kind)
+    if cls.__module__ == "__main__":
+        raise ValueError(f"{kind} is declared in __main__ ({cls.__qualname__}), which names nothing in another "
+                         "process. Fix: move the message types into a module and import them from there")
+    return f"{cls.__module__}:{cls.__qualname__}"
 
 
 def schema_line(cls, codec) -> str:
@@ -357,6 +369,21 @@ def wait_markers(
             break
         time.sleep(0.05)
     if missing and not quiet:
+        said = "".join(f"\n--- {node}\n{node_output(directory, node)}" for node in missing)
         raise TimeoutError(
-            f"dora nodes {missing} did not reach {kind} within {timeout_s:.0f} s (their output: {directory / 'out'})"
+            f"dora nodes {missing} did not reach {kind} within {timeout_s:.0f} s. Their output is under {directory} "
+            f"(logs/<node>.log, out/<dataflow>/log_<node>.txt):{said}"
         )
+
+
+def node_output(directory: pathlib.Path, node: str, lines: int = 12) -> str:
+    """The last lines a node wrote: its own log (host.log_to), else what dora captured of it, else why there is none."""
+    captured = sorted(directory.glob(f"out/*/log_{node}.txt"), key=lambda file: file.stat().st_mtime)
+    for file in (directory / "logs" / f"{node}.log", *reversed(captured)):
+        try:
+            tail = file.read_text(errors="replace").splitlines()[-lines:]
+        except OSError:
+            continue
+        if tail:
+            return "\n".join(f"    {line}" for line in tail)
+    return "    (it wrote nothing: the process never ran, or it died before its first line)"

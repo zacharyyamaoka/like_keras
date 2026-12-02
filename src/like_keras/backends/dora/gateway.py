@@ -17,7 +17,7 @@ import traceback
 import types
 
 from like_keras.backends.dora.emit import GATEWAY
-from like_keras.backends.dora.host import FOREVER, Link, decoder, fail, log_to, mark
+from like_keras.backends.dora.host import FOREVER, Link, decoder, fail, load_types, log_to, mark
 
 
 class Gateway:
@@ -101,7 +101,12 @@ def main(argv: list[str]) -> int:
     document = json.loads(pathlib.Path(argv[1]).read_text())
     log_to(document, GATEWAY)
     try:
-        link = Link(document, GATEWAY)
+        try:
+            load_types(document)
+            link = Link(document, GATEWAY)
+        except Exception as error:  # noqa: BLE001 - as host.main: a start-up failure is final and marked
+            traceback.print_exc()
+            fail(document, GATEWAY, f"cannot start: {type(error).__name__}: {error}", 1)
         try:
             gateway = Gateway(document, link)
         except Exception as error:  # noqa: BLE001 - it cannot serve or record here: say so once, never loop silently

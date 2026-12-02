@@ -99,8 +99,8 @@ def two_processes(name: str, source: lk.Component, sink: lk.Component) -> lk.Dep
 def running(name: str) -> bool:
     from like_keras.backends import dora
 
-    code, listing = dora.call("list", timeout=30)
-    return code == 0 and any(line.split()[1:2] == [name] for line in listing.splitlines()[1:])
+    code, listing = dora.call("list", timeout=30)  # a stopped dataflow stays listed, as Finished or Failed
+    return code == 0 and any(line.split()[1:3] == [name, "Running"] for line in listing.splitlines()[1:])
 
 
 def test_own_catalogue_crosses_dora_processes(tmp_path, request):

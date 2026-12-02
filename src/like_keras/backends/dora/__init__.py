@@ -11,6 +11,7 @@ This package is the one place like_keras names dora (criterion 6): the core and 
 from __future__ import annotations
 
 import os
+import pathlib
 import re
 import shutil
 import signal
@@ -29,6 +30,7 @@ CAPABILITIES = ("latest", "queue", "lagged", "host", "lockstep", "processes")
 # CONTRACT §15 A56: no "live" capability; Deployment.live quotes this when it refuses a change to a running dataflow
 LIVE_REFUSAL = "dora 0.5 has no dynamic topology; dora 1.x lane pending"
 SKEW_TIMEOUT_S = 2.0  # T11: a refusal within 2 s, never a hang
+START_S = 30.0  # start(): how long every node gets to be stepping (interpreter start-up on loaded cores included)
 DRAIN_S = 10.0  # stop(): how long the signalled nodes get, in all, to deactivate and send their last records
 # WHY hidden: dora 0.5.0 builds its version string each time it parses its arguments (binaries/cli/src/lib.rs:23,
 # 62-88), so every call (--version, list, start, stop) first runs `uv pip show dora-rs`, then `pip show dora-rs`,
@@ -116,13 +118,14 @@ class Run:
         self.uuid = found.group(0)
         try:
             if self.plan.realtime:  # WHY wait: start() returns with every group stepping, as inproc's does
+                # WHY loud for this machine's nodes: a node that never starts (a missing interpreter or package, a
+                # crash before its first line) used to leave start() returning after 30 s as if it stepped. A node
+                # placed with host= may mark on another machine's disk, so it is still waited for quietly.
+                here = [name for name, node in document["nodes"].items() if not node["host"]]
+                away = [name for name in document["nodes"] if name not in here]
+                emit.wait_markers(document["markers"], "started|refused", here, START_S, failures_raise=True)
                 emit.wait_markers(
-                    document["markers"],
-                    "started|refused",
-                    list(document["nodes"]),
-                    30.0,
-                    quiet=True,
-                    failures_raise=True,
+                    document["markers"], "started|refused", away, START_S, quiet=True, failures_raise=True
                 )
             if until is None:
                 return
@@ -146,4 +149,7 @@ class Run:
             emit.stop_in_order(self.document, DRAIN_S)
         call("stop", uuid, "--grace-duration", "10s", timeout=60)
         document = self.document
-        emit.wait_markers(document["markers"], "exit", list(document["nodes"]), 15.0, quiet=True, failures_raise=False)
+        # WHY only the nodes that started: one that never did (start() raised on it) has no exit to wait 15 s for
+        markers = pathlib.Path(document["markers"])
+        began = [name for name in document["nodes"] if (markers / f"started.{name}").exists()]
+        emit.wait_markers(document["markers"], "exit", began, 15.0, quiet=True, failures_raise=False)

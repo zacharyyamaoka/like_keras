@@ -654,12 +654,46 @@ def log_to(document: dict, node: str) -> None:
     print(f"--- {node} pid {os.getpid()} at {time.strftime('%H:%M:%S')}", file=sys.stderr)
 
 
+def load_types(document: dict) -> None:
+    """Import the modules that declare the plan's message types, then require every type by its registry name.
+    WHY first (CONTRACT §15 A61): a catalogue registered at import beside its types (the README's
+    `flow = register(Catalogue(...))`) exists here only once that module is imported, and a node hashes its port
+    types before it builds a component. Before this, every node of such a System died with `KeyError: '<type>'`."""
+    import importlib
+
+    from like_keras import catalogue
+
+    missing = []
+    for kind, where in document.get("types", {}).items():
+        try:
+            catalogue.lookup(kind)
+            continue
+        except KeyError:
+            importlib.import_module(where.split(":")[0])
+        try:
+            catalogue.lookup(kind)
+        except KeyError:
+            missing.append(f"{kind} ({where})")
+    if missing:
+        raise LookupError(
+            f"{', '.join(missing)}: on no catalogue in this process. Fix: call register(...) at import, in the "
+            "module that declares the type, or announce the catalogue with an entry point (like_keras.catalogues)"
+        )
+
+
 def main(argv: list[str]) -> int:
     document = json.loads(pathlib.Path(argv[1]).read_text())
     process = argv[2]
     log_to(document, process)
     try:
-        link = Link(document, process)
+        try:
+            load_types(document)
+            link = Link(document, process)
+        except Exception as error:  # noqa: BLE001 - it will fail the same way at every restart: say so once
+            # WHY final: an exception here used to end the process unmarked, dora restarted it forever
+            # (restart_policy: always) and the launcher's start() returned after 30 s as if every node stepped
+            traceback.print_exc()
+            fail(document, process, f"cannot start: {type(error).__name__}: {error}", 1)
         stop_on_signals(link)
         try:
             host = Host(document, process, link)
