@@ -1,0 +1,39 @@
+# Runs the live_io (CONTRACT §15 A63) and synced-input (A65) tests on BOTH backends, inproc and dora, on a clean runner.
+# WHY its own job: these components are Python only, so it needs no C++ build, and it stays meaningful while the
+# full `test` job cannot collect (PyPI's robot_msgs is older than the pin). A skipped case fails the job: a dora case
+# that skips has proved nothing.
+name: live-io-synced
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/live-io-synced.yml"
+      - "src/like_keras/*.py"
+      - "src/like_keras/backends/**"
+      - "examples/live_io/**"
+      - "examples/synced/**"
+      - "tests/test_live_io*.py"
+      - "tests/test_synced*.py"
+jobs:
+  both-backends:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # WHY --no-sources: the robot-msgs path source (../robot_msgs) exists only on the dev box; CI uses PyPI.
+      - run: uv sync --no-sources --python ${{ matrix.python }} --extra test --extra dora
+      # WHY .venv/bin first on PATH: the dora CLI the backend drives is installed there (as test.yml).
+      - run: >-
+          PATH=$PWD/.venv/bin:$PATH .venv/bin/python -m pytest -q -rs --junitxml=live-io-synced.xml
+          tests/test_live_io.py tests/test_live_io_backends.py tests/test_live_io_examples.py
+          tests/test_synced.py tests/test_synced_backends.py tests/test_synced_examples.py
+      - run: >-
+          python3 -c "import sys, xml.etree.ElementTree as E;
+          s = E.parse('live-io-synced.xml').getroot().find('testsuite').attrib;
+          print(s);
+          sys.exit(int(s['skipped']) + int(s['failures']) + int(s['errors']))"
