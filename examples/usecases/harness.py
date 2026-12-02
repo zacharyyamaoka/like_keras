@@ -119,6 +119,7 @@ def run(name: str, backend_name: str = "inproc", seconds: float | None = None) -
         "stop_s": stopped - stopping,
         "groups": sheet["groups"],
         "edges": [{"src": edge["src"], "dst": edge["dst"], "crosses": edge.get("crosses")} for edge in sheet["edges"]],
+        "policies": {edge["dst"]: policy(sheet, edge["dst"]) for edge in sheet["edges"]},
         "boxes": boxes(sheet, folder),
         "health_errors": [row for row in rows(folder / "health.jsonl") if row["level"] == "error"],
         "leftover": leftover(sheet["system"]),
@@ -126,6 +127,13 @@ def run(name: str, backend_name: str = "inproc", seconds: float | None = None) -
     check = getattr(module, "check", None)
     report["problems"] = problems(report) + (list(check(report)) if check else [])
     return report
+
+
+def policy(sheet: dict, port: str) -> str:
+    """How an input takes its values, as text: `queue 2`, `latest`, `latest, stale 0.1 s`."""
+    leaf, _, name = port.rpartition(".")
+    spec = sheet["components"][leaf]["ports"][name]
+    return (f"queue {spec['queue']}" if spec["queue"] else "latest") + (f", stale {spec['stale']:g} s" if spec["stale"] else "")
 
 
 def rows(path: pathlib.Path) -> list[dict]:
