@@ -7,11 +7,134 @@ place them in one process or across the network. One stable Python (and C++) API
 Zach, 2026-11-15: *"Like keras used to be a very big project but now its just one thing, its like the Communication API ...
 like keras kinda gives us that flexibility to do the nice stable API we want and then underneath can churn more."*
 
-Status: design in progress. `docs/design/2026-11-15/` holds the prior-art sweep, the five proposals and their scoring;
-`docs/CONTRACT.md` (once written) is the frozen v0 contract the build works from.
+Status: the v0 contract is frozen in [`docs/CONTRACT.md`](docs/CONTRACT.md) (amendments in its §15). Two backends
+run the same Systems: `inproc` (threads in one process) and `dora` (dora-rs 0.5.0, one OS process per `process=`).
+[`examples/usecases`](examples/usecases) holds every consumer's wiring as a mock system, run on both backends by
+`tests/test_usecases.py`.
 
-History: the old like_keras (GUI, workbench, substrate) is donor code at `~/bam_ws/src/core/like_keras/` and became Clank on
-2026-09-19; the dora tracer bullet this grows from is `~/bam_ws/src/core/lk_dora_rs/`.
+History: the old like_keras (GUI, workbench, substrate) became Clank on 2026-09-19.
+
+## A system in three steps
+
+**1. Boxes** declare ports and nothing about their peers. A box that does not exist yet is a `Mock`: it sleeps
+`work_s` per step and sends random messages, because like_keras is in charge of the communication between
+components, never of the work inside one.
+
+```python
+import like_keras as lk
+from examples.usecases.mock import Mock
+
+class Detector(Mock):
+    frame = lk.In(Frame, queue=2)             # one step per frame; a frame behind two newer ones is dropped
+    detections = lk.Out(Detections)
+
+class JointTrajectoryController(Mock):
+    plan = lk.In(JointTrajectory)             # latest: sampled, never waited on
+    joint_feedback = lk.In(ServoState, stale=0.1)     # None when older than 0.1 s
+    command = lk.Out(ServoCommand)
+```
+
+**2. Wiring** reads like calling functions; the result of a call is the box's outputs, named `<box>_out`. A child
+is named by the variable it is assigned to.
+
+```python
+def system() -> lk.System:
+    with lk.System("pick_loop") as s:
+        camera, detector = Camera(), Detector(work_s=0.040)
+        supervisor, grasp, planner = Supervisor(), GetGrasp(), PlanGraspMotion(work_s=0.020)
+        jtc, collision = JointTrajectoryController(), CollisionDetection()
+        servo, motor = ServoLoop(), Motor()
+
+        detector_out = detector(camera.o.frame)
+        grasp_out = grasp(detector_out.detections, supervisor.o.mode)
+        planner_out = planner(grasp_out.grasp, motor.o.joint_feedback)
+        collision_out = collision(motor.o.joint_feedback)
+        jtc_out = jtc(planner_out.plan, motor.o.joint_feedback, collision_out.verdict)
+        servo_out = servo(jtc_out.command, motor.o.joint_feedback)
+        motor(servo_out.torque)
+    return s
+```
+
+**3. Placement** says which process each part runs in and how fast. This is where cascading controllers get their
+rates; a part with no `hz` steps once per message on its queue input.
+
+```python
+from like_keras.backends import dora
+
+cell = system()
+dep = lk.Deployment(cell, backend=dora)       # delete ", backend=dora": the same loops as threads of one process
+dep.place(cell.supervisor, process="supervisor", hz=1)
+dep.place(cell.camera, process="camera", hz=30)
+dep.place(cell.detector, process="perception")
+dep.place(cell.grasp, process="task", hz=10)
+dep.place(cell.planner, process="task")               # its own thread in the task process
+dep.place(cell.jtc, process="control", hz=100)
+dep.place(cell.collision, process="control", hz=200)
+dep.place(cell.servo, cell.motor, process="servo", hz=1000)
+dep.summary()                                 # the placement as text, before anything runs
+dep.start()
+```
+
+`dep.summary()` prints every loop's rate and every edge between threads:
+
+```text
+pick_loop on dora (real time): 9 boxes, 6 processes, 8 threads
+  supervisor        1 Hz  supervisor
+  camera           30 Hz  camera
+  perception  on message  detector
+  task             10 Hz  grasp
+              on message  planner
+  control         100 Hz  jtc
+                  200 Hz  collision
+  servo          1000 Hz  servo -> motor
+  between threads (10 edges):
+    camera.frame -> detector.frame                queue 2               camera -> perception  (30 Hz -> on message)
+    motor.joint_feedback -> jtc.joint_feedback    latest, stale 0.1 s   servo -> control  (1000 Hz -> 100 Hz)
+    jtc.command -> servo.command                  latest, stale 0.05 s  control -> servo  (100 Hz -> 1000 Hz)
+    ...
+```
+
+The full file is [`examples/usecases/pick_loop.py`](examples/usecases/pick_loop.py). Run it:
+
+```bash
+python -m examples.usecases pick_loop
+```
+
+```bash
+python -m examples.usecases pick_loop --backend dora
+```
+
+The run prints, per box, the rate asked and the rate measured on the box's own clock, and how many times each
+wired input held a value. `python -m examples.usecases` lists the other use cases (behaviour-tree leaves, the
+hardware interface as a tree of parts, a fleet, two arms, a non-robot material line, live software update, an
+attached script, ...).
+
+## Running on dora
+
+- **Install:** `pip install like_keras[dora]` brings dora-rs 0.5.0 and its CLI; a deployment refuses any other dora
+  version, naming both.
+- **A coordinator and a daemon must be running.** On a machine that runs none, `dora up` starts them once, or wrap
+  the run: `with dora.up(): dep.start(until=10)`. With none answering, `start()` says so and names both fixes.
+- **A daemon with a name is fine.** A daemon started with `--machine-id` (a distributed set-up) takes every process
+  placed without `host=`: no `host=` means this machine. `host=` is for another machine's daemon.
+- **`start()` returns only when every process is stepping.** A node that fails at start-up makes `start()` raise
+  with the node's own last lines, and the dataflow is stopped; nothing is left restarting.
+- **What a node needs to rebuild its part:** components and message types are imported by `module:qualname`, so
+  they live in a module, not in `__main__`; params round-trip through JSON.
+- **Rates:** a Python loop holds its rate up to about 500 Hz as a dora node on a busy workstation. A 1 kHz Python
+  loop holds it as a thread (`inproc`) and drops to 85-95 % as a dora node under load: put a loop that fast in C++
+  (`lk.native`, CONTRACT §6), which runs outside the GIL at a real-time priority.
+- **Not on dora 0.5:** changing a running deployment (`dep.live`), refused by name.
+
+## Tests
+
+```bash
+env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras --extra test python kpi/run.py conformance
+```
+
+`kpi/` is the frozen ruler (CONTRACT §10-11); `kpi/run.py <suite>` runs it in a private network namespace with a dora
+of its own, so it never touches a dora that is already running. `tests/` holds each lane's own tests, run the same
+way one file at a time (each file's docstring has its line).
 
 ## Any domain
 
