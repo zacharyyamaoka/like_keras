@@ -26,6 +26,7 @@ T = TypeVar("T")
 ABI = 1
 STANDARD_METRICS = frozenset({"steps", "step_p50_s", "step_p99_s", "step_max_s", "period_error_p99_s", "overruns"})
 PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
+MATCH_RULES = ("latest", "nearest", "interpolate")  # In(match=...): like_keras.synced (CONTRACT §15 A65)
 FACILITY_PORTS = ("log", "health", "metrics")
 MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
                      "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State", "migrate"})
@@ -159,6 +160,7 @@ class _Port(Generic[T]):
     ) -> None:
         self.type, self.output, self.queue, self.stale, self.lagged = kind, output, queue, stale, lagged
         self.fresh = fresh
+        self.at, self.match, self.within = None, None, None  # a synced input's rule (In(at=...), §15 A65)
         self.name, self.hash = "", None  # hash: what a native .so declared (CONTRACT §6.3), checked against ours
         # WHY optional (CONTRACT §15 A11): an attach proxy mirrors every exposed In before anyone knows whether this
         # client writes; such an input may stay unwired, gets no slot, and forward gets None for it (A32).
@@ -181,9 +183,30 @@ class In(_Port[T]):
         lagged=False,
         fresh=False,
         optional=False,
+        at: str | None = None,
+        match: Any = None,
+        within: float | None = None,
     ) -> None:
         if queue is not None and (isinstance(queue, bool) or not isinstance(queue, int) or queue < 1):
             raise ValueError(f"In(queue={queue!r}): a queue holds n >= 1 messages; queue=None is latest")
+        # WHY at / match / within (CONTRACT §15 A65; Zach, 2026-12-02: "a lead input with the rule written on the
+        # port"): the input named by at= leads, and this one is given as it was at that message's stamp. The matching
+        # is like_keras.synced's; here the options are only checked and kept. queue= is how many are remembered.
+        if at is None and (match is not None or within is not None):
+            raise ValueError("In(match=..., within=...) needs at=: the input that leads, e.g. at=\"frame\" (the step "
+                             "then runs once per message on it). For inputs that must all be within a tolerance of "
+                             "each other, with no lead, write @synced(within=...) on the function")
+        if at is not None:
+            wrong = "lagged" if lagged else "fresh" if fresh else "stale" if stale is not None else ""
+            if wrong:
+                raise ValueError(f"In(at={at!r}, {wrong}=...): a synced input is matched at the lead's stamp, so "
+                                 f"{wrong} has no meaning on it; within= is how far from that stamp a reading may be")
+            match = "latest" if match is None else match
+            if not (callable(match) or match in MATCH_RULES):
+                raise ValueError(f"In(match={match!r}): the rules are {', '.join(MATCH_RULES)}, or a function "
+                                 "rule(lead, readings, within)")
+            if within is not None and not within >= 0:
+                raise ValueError(f"In(within={within!r}): within is a time in seconds, >= 0")
         if stale is not None and not stale > 0:
             raise ValueError(f"In(stale={stale!r}): stale is an age in seconds, > 0")
         if lagged and queue is not None:
@@ -196,6 +219,7 @@ class In(_Port[T]):
         # WHY optional= (CONTRACT §15 A32, consumer-015): A23's meaning in Python, so the Python peer of a C++ box with
         # an optional input swaps in one line: it may stay unwired, and forward then gets None for it
         self.optional = bool(optional)
+        self.at, self.match, self.within = at, match, within
 
 
 class Out(_Port[T]):
@@ -219,6 +243,12 @@ class PortRef:
 
     def __hash__(self) -> int:
         return hash((id(self.owner), self.name))
+
+    def __getattr__(self, name: str):
+        if name in ("publish", "read", "value"):  # the live calls of like_keras.live_io (CONTRACT §15 A63)
+            raise AttributeError(f"{self!r}.{name}: a port names itself for wiring; it carries data only as "
+                                 "self.i.<port> / self.o.<port> inside a step marked @live_io (like_keras.live_io)")
+        raise AttributeError(name)
 
 
 HEALTH_LEVELS = ("ok", "warn", "error")
@@ -305,6 +335,7 @@ class Component:
     _lk_ins: tuple[str, ...] = ()
     _lk_outs: tuple[str, ...] = ()
     _lk_callbacks: tuple[str, ...] = ()  # the inputs that have an on_<input> callback, in definition order (I1)
+    _lk_synced_callbacks: dict[str, tuple[str, ...]] = {}  # a @synced callback's input -> the inputs matched to it
     _lk_config_name = "Params"  # what the author called it: Config (Zach, 2026-11-29) or Params (the old name)
     _lk_state: type | None = None  # the nested State dataclass, when the component declares one (CONTRACT §15 A54)
 
@@ -313,6 +344,18 @@ class Component:
         _read_config_state(cls)
         if cls._lk_language == "python":
             _read_callbacks(cls)
+            # inputs that belong together in time (like_keras.synced, CONTRACT §15 A65): a rule on a port (at=), or
+            # @synced on forward or on a callback. WHY before the recipe hook: the two do not mix, and it says so.
+            if (getattr(cls.forward, "_lk_synced", None) is not None or getattr(cls, "_lk_synced_callbacks", None)
+                    or any(getattr(value, "at", None) is not None for klass in cls.__mro__
+                           for value in vars(klass).values() if isinstance(value, _Port))):
+                from like_keras import synced
+
+                synced.install(cls)
+            # a step written as a recipe (like_keras.live_io, CONTRACT §15 A63): its class gets the live calls
+            install = getattr(cls.forward, "_lk_install", None)
+            if install is not None:
+                install(cls)
         ports: dict[str, _Port] = {}
         for klass in reversed(cls.__mro__):
             ports.update({name: value for name, value in vars(klass).items() if isinstance(value, _Port)})
@@ -593,10 +636,12 @@ def _read_callbacks(cls: type) -> None:
                         "tick, an on_<input> callback one input per arrival. Fix: one or the other")
     outputs: dict[str, Any] = {}
     returns: dict[str, Any] = {}
+    matched: dict[str, tuple[str, ...]] = {}  # a @synced callback's input -> the inputs it is given beside it (A65)
     for name, method in callbacks.items():
         where, fix = f"{owner}.on_{name}", f"def on_{name}(self, {name}: <type>) -> <a NamedTuple> | None"
         parameters = list(inspect.signature(method).parameters)[1:]
-        if parameters != [name]:
+        rule = getattr(method, "_lk_synced", None)  # like_keras.synced: its other parameters are matched inputs
+        if parameters[:1] != [name] or (len(parameters) > 1 and rule is None):
             raise TypeError(f"{where} takes ({', '.join(parameters)}); it must take exactly ({name}). Fix: {fix}")
         try:
             hints = typing.get_type_hints(method, localns=names)
@@ -615,8 +660,23 @@ def _read_callbacks(cls: type) -> None:
         elif kind is not None and type_name(port.type) != type_name(kind):
             raise TypeError(f"{owner}.{name} is In({type_name(port.type)}) but on_{name} takes {type_name(kind)}. "
                             "Fix: make them agree, or drop the In (keep one only for timing: queue, stale, lagged)")
-        if port.queue is None:
+        if port.queue is None and rule is None:
             port.fresh = True
+        if rule is not None:
+            matched[name] = tuple(parameters[1:])
+            for other in parameters[1:]:  # each is an input too: declared as an In, or made from its annotation
+                if other in callbacks:
+                    raise TypeError(f"{where} is given {other!r}, which has its own on_{other}: an input is either "
+                                    "matched by a @synced callback or has a callback of its own. Fix: drop one")
+                if declared.get(other) is None:
+                    if not isinstance(hints.get(other), (type, str)):
+                        raise TypeError(f"{where}: annotate {other} with its message type, or declare {other} = "
+                                        "lk.In(<type>)")
+                    declared[other] = In(hints[other])
+                    setattr(cls, other, declared[other])
+                    declared[other].__set_name__(cls, other)
+                elif declared[other].output:
+                    raise TypeError(f"{owner}.{other} is an Out, but on_{name} is given it as an input")
         if "return" not in hints:
             raise TypeError(f"{where}: annotate what it sends. Fix: {fix}")
         returned = hints["return"]
@@ -649,11 +709,13 @@ def _read_callbacks(cls: type) -> None:
         elif not port.output or type_name(port.type) != type_name(kind):
             raise TypeError(f"{owner}.{field} is declared {type(port).__name__}({type_name(port.type)}) but a "
                             f"callback sends it as {type_name(kind)}. Fix: make them agree, or drop the attribute")
+    given = {other for others in matched.values() for other in others}
     for field, port in declared.items():
-        if not port.output and field not in callbacks:
+        if not port.output and field not in callbacks and field not in given:
             raise TypeError(f"{owner}.{field} has no on_{field} callback: with callbacks, every input has one. Fix: "
                             f"add def on_{field}(self, {field}: <type>) -> ..., or drop the In")
     cls._lk_callbacks = tuple(callbacks)
+    cls._lk_synced_callbacks = matched
     cls._lk_returns = returns  # input -> the NamedTuple its callback returns, None for `-> None`
     cls.forward = _forward_from_callbacks
     _generate_signatures(cls, callbacks, declared, outputs)
@@ -785,12 +847,16 @@ def _sealing(method: Any, seal: bool) -> Any:
 def _forward_from_callbacks(self, **inputs: Any) -> Any:
     """The on_<input> callbacks as one step, which is how every backend runs them: each input that arrived goes to
     its callback, in definition order; the fields they return are sent (None is not sent)."""
+    return _outputs_of_callbacks(self, [(name, getattr(self, "on_" + name)(inputs[name]))
+                                        for name in type(self)._lk_callbacks if inputs.get(name) is not None])
+
+
+def _outputs_of_callbacks(self, results: list) -> Any:
+    """What a step sends, from what its callbacks returned: `results` is (the callback's input, what it returned),
+    in the order they ran. Shared with like_keras.synced, whose callbacks run on a matched set."""
     cls, sent = type(self), {}
-    for name in cls._lk_callbacks:
-        value = inputs.get(name)
-        if value is None:
-            continue
-        result, declared = getattr(self, "on_" + name)(value), cls._lk_returns[name]
+    for name, result in results:
+        declared = cls._lk_returns[name]
         if result is None:
             continue
         if declared is None:

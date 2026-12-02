@@ -92,13 +92,17 @@ PROBLEMS = {
     "process": "process {process!r} (placed at {at}) is not a valid name. Fix: use only [a-zA-Z0-9_.-]",
     "backend_name": "process {process!r} (placed at {at}) is the name of a backend. Fix: name the process something else",
     "hz": "{child}: hz={hz!r} (placed at {at}) is not a rate. Fix: hz > 0, or no hz for a group stepped by its queue inputs",
-    "host": "host={host!r} (placed at {at}): the {backend} backend runs every process on this machine. Fix: drop host= or use a backend that places hosts",
+    "host": "computer={host!r} (host= is its old word; placed at {at}): the {backend} backend runs every process on this computer. Fix: drop computer=, or name a transport that places computers (transport=, known: {transports})",
+    "thread": "thread {thread!r} is placed at {first} and again at {at}, saying another thing about it: {differs}. Fix: every place() on one thread gives the same process, computer, hz, cpus, fifo and language; or give this one another thread= name",
     "fifo": "fifo={fifo!r} (placed at {at}) is outside 1-99. Fix: a SCHED_FIFO priority is 1..99",
     "reserved_cpu": "cpus={cpus} (placed at {at}) holds reserved core {reserved}. Fix: pick cpus without {reserved}",
     "cpu_count": "cpus={cpus} (placed at {at}): this machine has cpus 0-{last}. Fix: pick cpus up to {last}",
     "cycle": "{port} closes a same-group cycle (bound at {at}; group placed at {first}). Fix: mark one input of the cycle lagged=True, or place its components in different groups",
     "rateless_cycle": "{port} closes a cycle in a rate-less group (bound at {at}; placed at {first}). Fix: a cycle needs a rate: give the group hz=...",
     "source": "{child} is a source (no inputs) in a group without hz (placed at {at}). Fix: give its group hz=...",
+    "live_io_rateless": "{child} is a @live_io step in a rate-less group (placed at {at}): its sleep, wait_for and publish give the thread back until the component's next step, and a rate-less group steps only when a message arrives, so a sleep or a timeout could never be counted. Fix: give the group hz=...",
+    "synced_no_stamp": "{port} is a synced input, matched on when its message happened, and {type} carries no stamp: no header.stamp and no stamp field (added at {at}). Fix: give the type a header or a stamp field, or take the input out of the rule and read it as a plain latest input",
+    "synced_no_interpolate": "{port} is matched with match=\"interpolate\", and {type} does not say how: it has no interpolate(self, other, alpha) method (added at {at}). Fix: give the type one, or match it with \"latest\" or \"nearest\"",
     "never_steps": "{child} can never step in its rate-less group (added at {first}; placed at {at}). Fix: give the group hz=..., or make an input a queue (In(..., queue=n))",
     "lagged": "{port} is lagged=True but its writer {src} runs in another group (bound at {at}). Fix: an edge between groups is already delayed: drop lagged=True or place both in one group",
     "not_message": "{port} carries {got} across a {crosses} (bound at {at}). Fix: only robot_msgs types cross a process or a language: send a robot_msgs message",
@@ -507,9 +511,19 @@ class System(Component):
                     value, read[key] = (value if count != read.get(key, 0) else None), count
                 return value
 
-            while not queued or all(queues.get((id(leaf), name)) for name in queued):
+            # WHY (CONTRACT §15 A65): a leaf with synced inputs reads each of its queues whole and steps when any of
+            # them holds a message or a matched lead is waiting, as a placed one does (inproc.Box.ready)
+            sync = getattr(type(leaf), "_lk_sync", None)
+            while (not queued or all(queues.get((id(leaf), name)) for name in queued) if sync is None
+                   else any(queues.get((id(leaf), name)) for name in queued) or sync.ready(leaf)):
                 values = {name: latest(name) for name in type(leaf)._lk_ins}
-                values.update((name, queues[(id(leaf), name)].popleft()) for name in queued)
+                if sync is None:
+                    values.update((name, queues[(id(leaf), name)].popleft()) for name in queued)
+                else:
+                    for name in queued:
+                        waiting = queues.setdefault((id(leaf), name), collections.deque())
+                        values[name] = list(waiting)
+                        waiting.clear()
                 logs = routes.get((id(leaf), "log"))
                 if logs:  # WHY (A52): inline == placed log records; the sink is the placed run's (component._LogPort)
                     held = leaf._lk.log_sinks

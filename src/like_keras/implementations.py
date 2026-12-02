@@ -1,4 +1,4 @@
-"""The language line (CONTRACT §15 A63): which side of a node runs, its Python reference or its C++ side.
+"""The language line (CONTRACT §15 A66): which side of a node runs, its Python reference or its C++ side.
 
 like_keras names no domain and imports no robot package for this. Which C++ side a node has comes from installed
 packages, through the entry-point group `like_keras.implementations` (the pattern `like_keras.catalogue` uses):

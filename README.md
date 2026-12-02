@@ -55,15 +55,14 @@ def system() -> lk.System:
     return s
 ```
 
-**3. Placement** says which process each part runs in and how fast. This is where cascading controllers get their
-rates; a part with no `hz` steps once per message on its queue input.
+**3. Placement** says where each part runs, its address (`computer=`, `process=`, `thread=`), and how fast. This is
+where cascading controllers get their rates; a part with no `hz` steps once per message on its queue input. What
+carries messages between processes is the transport.
 
 ```python
-from like_keras.backends import dora
-
 cell = system()
-dep = lk.Deployment(cell, backend=dora)       # delete ", backend=dora": the same loops as threads of one process
-# lk.Deployment(cell, backend=dora, language="cpp")   # each node's C++ side where one counts (A63); {"*": "cpp", "planner": "python"} per node
+dep = lk.Deployment(cell, transport="dora")   # one_process=True instead: the same loops as threads of one process
+# lk.Deployment(cell, transport="dora", language="cpp")   # each node's C++ side where one counts (A66); {"*": "cpp", "planner": "python"} per node
 dep.place(cell.supervisor, process="supervisor", hz=1)
 dep.place(cell.camera, process="camera", hz=30)
 dep.place(cell.detector, process="perception")
@@ -75,6 +74,11 @@ dep.place(cell.servo, cell.motor, process="servo", hz=1000)
 dep.summary()                                 # the placement as text, before anything runs
 dep.start()
 ```
+
+Two `place()` calls with the same `thread="control"` share one thread; an unnamed call is a thread of its own.
+`computer="win-a"` puts a process on another machine. The old words still work: `backend=dora` (now
+`transport="dora"`), `backend=inproc` (`one_process=True`) and `host=` (`computer=`). `dep.describe()` reads each wire
+back as `same thread`, `across threads`, `across languages`, `across processes` or `across computers` (CONTRACT §4.4).
 
 `dep.summary()` prints every loop's rate and every edge between threads:
 
@@ -117,7 +121,8 @@ attached script, ...).
 - **A coordinator and a daemon must be running.** On a machine that runs none, `dora up` starts them once, or wrap
   the run: `with dora.up(): dep.start(until=10)`. With none answering, `start()` says so and names both fixes.
 - **A daemon with a name is fine.** A daemon started with `--machine-id` (a distributed set-up) takes every process
-  placed without `host=`: no `host=` means this machine. `host=` is for another machine's daemon.
+  placed without `computer=`: no `computer=` means this machine. `computer=` (its old word `host=` still works) is
+  for another machine's daemon.
 - **`start()` returns only when every process is stepping.** A node that fails at start-up makes `start()` raise
   with the node's own last lines, and the dataflow is stopped; nothing is left restarting.
 - **What a node needs to rebuild its part:** components and message types are imported by `module:qualname`, so

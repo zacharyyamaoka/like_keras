@@ -154,6 +154,15 @@ class Up:
         self.down()
 
 
+def _die_with_parent() -> None:
+    """In the child, before exec: the kernel sends it SIGTERM when the process that started it dies (Linux).
+    WHY (2026-12-02): a coordinator runs in a session of its own, so a launcher killed before `down()` (a timeout, the
+    OOM killer) left it running for good; 30 such coordinators of four-day-old test runs were alive on the workstation."""
+    import ctypes
+
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # 1: PR_SET_PDEATHSIG
+
+
 def answering() -> tuple[bool, bool]:
     """(a coordinator answers on 127.0.0.1:6012, a daemon is connected to it), from `dora check`."""
     try:
@@ -170,14 +179,17 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
         with dora.up():
             dep.start(until=10)
 
-    `machine_id` names the daemon, as a distributed set-up does. Refused when a coordinator already answers: use it."""
+    `machine_id` names the daemon, as a distributed set-up does. Refused when a coordinator already answers: use it.
+    Both die with the thread that called this (the kernel signals them), so call it from the thread that lives as long
+    as the run; a launcher that is killed leaves nothing behind."""
     if answering()[0]:
         raise RuntimeError("a dora coordinator already answers on 127.0.0.1:6012: deployments start on it as it is")
     check_version()
     # WHY a short folder of its own: the daemon's unix sockets sit under its working directory (108 bytes at most)
     workdir = tempfile.mkdtemp(prefix="lk-dora-")
     log = open(os.path.join(workdir, "dora.log"), "ab")  # noqa: SIM115 - the two processes keep it
-    spawn = {"cwd": workdir, "stdout": log, "stderr": subprocess.STDOUT, "start_new_session": True}
+    spawn = {"cwd": workdir, "stdout": log, "stderr": subprocess.STDOUT, "start_new_session": True,
+             "preexec_fn": _die_with_parent}
     coordinator = subprocess.Popen(
         [cli(), "coordinator", "--interface", "127.0.0.1", "--control-interface", "127.0.0.1", "--quiet"], **spawn
     )

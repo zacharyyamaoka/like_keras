@@ -1,0 +1,26 @@
+# Times a live_io recipe four ways (examples/live_io/measure.py, CONTRACT §15 A63) on a quiet GitHub runner: once idle,
+# once beside six busy processes. WHY here: the workstation is never idle (load average 28 to 31 on 2026-12-02), and a
+# timing taken there ranks its load, not the code. It needs numpy alone (the `wire` extra: a deployment's datasheet
+# hashes its port types). The numbers come back as the artifact `live-io-measure`; whoever changes the recipe machinery
+# files them under docs/live_io/.
+name: measure-live-io
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/measure-live-io.yml", "examples/live_io/measure.py", "src/like_keras/live_io.py", "src/like_keras/_live_io_build.py"]
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet "numpy>=1.26"
+      - run: PYTHONPATH=src:. python -B -m examples.live_io.measure --label "A GitHub runner (ubuntu-latest), idle" --out measure-github-runner-idle.json
+      - run: PYTHONPATH=src:. python -B -m examples.live_io.measure --spinners 6 --label "The same GitHub runner, under load" --out measure-github-runner-loaded.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-io-measure
+          path: measure-github-runner-*.json

@@ -1,0 +1,462 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>live_io: a like_keras step written as a recipe (2026-12-02)</title><style>
+:root{--ink:#1b1f24;--muted:#5d6670;--line:#d9dee3;--soft:#f5f7f9;--ping:#0072b2;--pong:#d55e00;--new:#e7f5ef;--ok:#0a7d4f;--bad:#b3261e}
+*{box-sizing:border-box}body{margin:0;background:#fff;color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 20px 80px}h1{font-size:30px;line-height:1.2;margin:0 0 8px}
+h2{font-size:22px;margin:44px 0 10px;padding-top:14px;border-top:1px solid var(--line)}h3{font-size:18px;margin:26px 0 6px}h4{font-size:15px;margin:14px 0 6px}
+p{margin:8px 0}.lede{font-size:18px}.muted{color:var(--muted);font-size:14px}.warn{background:#fff4e5;border-left:4px solid #d98200;padding:8px 12px}
+code{font:13.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:1px 4px;border-radius:4px}
+pre{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:#0f1720;color:#e6edf3;padding:12px 14px;border-radius:8px;overflow:auto;margin:8px 0}
+pre.py{background:var(--soft);color:var(--ink);border:1px solid var(--line)}pre.refusal{background:#fff4f2;color:#5c1410;border:1px solid #f1c6c0;white-space:pre-wrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.two>div{min-width:0}@media(max-width:820px){.two{grid-template-columns:1fr}}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--muted)}.scroll{overflow-x:auto}.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}
+figure{margin:14px 0}figcaption{color:var(--muted);font-size:14px;margin-top:4px}svg{width:100%;height:auto;display:block}
+.grid{stroke:var(--line);stroke-width:1}.lane{stroke:#aab3bc;stroke-width:2}.tick{font-size:11px;fill:var(--muted);text-anchor:middle}
+.who{font-size:13px;font-weight:600;text-anchor:end}.ball{stroke-width:2.5;fill:none}.ball.ping{stroke:var(--ping)}.ball.pong{stroke:var(--pong)}
+.head.ping,.dot.ping,.step.ping{fill:var(--ping)}.head.pong,.dot.pong,.step.pong{fill:var(--pong)}.head.plain{fill:#56606b}
+.number{font-size:11px;font-weight:700;fill:#fff;text-anchor:middle}.box{rx:8;stroke:#aab3bc;stroke-width:1.5}.box.old{fill:#fff}.box.new{fill:var(--new);stroke:#009e73}
+.boxtitle{font-size:13px;font-weight:700;text-anchor:middle}.boxtext{font-size:12px;fill:var(--muted);text-anchor:middle}.flow{stroke:#56606b;stroke-width:1.5}
+.swatch{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chart{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:10px 0}.controls{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;margin-bottom:8px}
+.controls select{font:inherit;padding:2px 6px}.group{display:grid;grid-template-columns:70px 1fr;gap:4px 10px;align-items:center;margin:10px 0}
+.group .rate{font-weight:600;font-size:14px;grid-row:span 4}.bar{display:flex;align-items:center;gap:8px;height:18px}.bar i{display:block;height:14px;border-radius:2px;min-width:2px}
+.bar b{font-weight:500;font-size:13px;white-space:nowrap}.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:6px}
+details{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:10px 0}summary{cursor:pointer;font-weight:600}
+ul{padding-left:20px;margin:6px 0}li{margin:4px 0}.verdict{background:var(--new);border-left:4px solid #009e73;padding:10px 14px;border-radius:0 8px 8px 0}
+.calls td:first-child{white-space:nowrap}.tests{width:38%;font-size:12.5px;word-break:break-word}
+</style></head><body><main>
+<h1>A like_keras step can now be written as a recipe, read from the top</h1>
+<p class="verdict lede"><b>A like_keras step can be written as a recipe, read from the top, and it behaves the same in the eager call, on inproc and on dora, in real time and on the logical clock.</b> It is on like_keras <code>main</code> (commits <code>f137d03</code> to <code>963f179</code>, and the one that carries this page), as <code>like_keras.live_io</code>, with seven runnable examples. A built recipe costs what a hand-written <code>yield</code> costs and missed no tick on an idle machine; a recipe the build step cannot follow runs on a thread instead, which holds 100 Hz and is not for a 1 kHz loop on a loaded machine.</p>
+<p class="muted">like_keras, 2026-12-02. Zach: "you are just writing the recipe"; "we want to be as declarative as possible (we can always
+have the backdoor of writing the more high performance code ourselves, or generating it)". Every transcript, refusal and number below
+comes from a run; nothing on this page is typed by hand except the words around them.</p>
+
+<h2>The recipe, and what it does in both placements</h2>
+<div class="two"><div><pre class="py">@live_io
+def forward(self):
+    ball = Ball(1)
+    for _ in range(self.config.rallies):
+        self.print(f&quot;hitting {ball}&quot;)
+        self.o.ball_out.publish(ball)
+        ball = self.wait_for(self.i.ball_back, timeout=1.0)
+        if ball is None:
+            self.print(&quot;no return within 1 s: the rally is over&quot;)
+            return
+        self.print(f&quot;got {ball} back&quot;)
+        ball = Ball(ball.rally + 1)</pre>
+<p class="muted">examples/live_io/rally.py. The same source runs in one group and in two, on inproc and on dora.</p></div>
+<div><h4>Ping and Pong in one group</h4><pre>t=0.000 s  ping  hitting ball 1
+t=0.000 s  pong  got ball 1, hit ball 2 back
+t=0.100 s  ping  got ball 2 back
+t=0.100 s  ping  hitting ball 3
+t=0.100 s  pong  got ball 3, hit ball 4 back
+t=0.200 s  ping  got ball 4 back
+t=0.200 s  ping  hitting ball 5
+t=0.200 s  pong  got ball 5, hit ball 6 back
+t=0.300 s  ping  got ball 6 back</pre></div></div>
+<figure><svg viewBox="0 0 760 194" role="img" aria-label="One group (one thread), to scale. Pong runs in the tick Ping published in, so each exchange takes one tick. Blue: Ping&#x27;s ball. Orange: Pong&#x27;s return."><defs><marker id="head-ping" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ping"/></marker><marker id="head-pong" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head pong"/></marker></defs><line x1="70" y1="34" x2="70" y2="176" class="grid"/><text x="118.0" y="26" class="tick">t = 0.0 s</text><line x1="166" y1="34" x2="166" y2="176" class="grid"/><text x="214.0" y="26" class="tick">t = 0.1 s</text><line x1="262" y1="34" x2="262" y2="176" class="grid"/><text x="310.0" y="26" class="tick">t = 0.2 s</text><line x1="358" y1="34" x2="358" y2="176" class="grid"/><text x="406.0" y="26" class="tick">t = 0.3 s</text><line x1="454" y1="34" x2="454" y2="176" class="grid"/><text x="502.0" y="26" class="tick">t = 0.4 s</text><line x1="550" y1="34" x2="550" y2="176" class="grid"/><text x="598.0" y="26" class="tick">t = 0.5 s</text><line x1="646" y1="34" x2="646" y2="176" class="grid"/><text x="694.0" y="26" class="tick">t = 0.6 s</text><line x1="742" y1="34" x2="742" y2="176" class="grid"/><text x="58" y="65" class="who">Ping</text><line x1="70" y1="60" x2="742" y2="60" class="lane"/><text x="58" y="155" class="who">Pong</text><line x1="70" y1="150" x2="742" y2="150" class="lane"/><circle cx="97" cy="60" r="4" class="step ping"/><line x1="97" y1="60" x2="139" y2="150" class="ball ping" marker-end="url(#head-ping)"/><circle cx="118" cy="105" r="11" class="dot ping"/><text x="118" y="109" class="number">1</text><circle cx="139" cy="150" r="4" class="step pong"/><line x1="139" y1="150" x2="193" y2="60" class="ball pong" marker-end="url(#head-pong)"/><circle cx="166" cy="105" r="11" class="dot pong"/><text x="166" y="109" class="number">2</text><circle cx="193" cy="60" r="4" class="step ping"/><circle cx="193" cy="60" r="4" class="step ping"/><line x1="193" y1="60" x2="235" y2="150" class="ball ping" marker-end="url(#head-ping)"/><circle cx="214" cy="105" r="11" class="dot ping"/><text x="214" y="109" class="number">3</text><circle cx="235" cy="150" r="4" class="step pong"/><line x1="235" y1="150" x2="289" y2="60" class="ball pong" marker-end="url(#head-pong)"/><circle cx="262" cy="105" r="11" class="dot pong"/><text x="262" y="109" class="number">4</text><circle cx="289" cy="60" r="4" class="step ping"/><circle cx="289" cy="60" r="4" class="step ping"/><line x1="289" y1="60" x2="331" y2="150" class="ball ping" marker-end="url(#head-ping)"/><circle cx="310" cy="105" r="11" class="dot ping"/><text x="310" y="109" class="number">5</text><circle cx="331" cy="150" r="4" class="step pong"/><line x1="331" y1="150" x2="385" y2="60" class="ball pong" marker-end="url(#head-pong)"/><circle cx="358" cy="105" r="11" class="dot pong"/><text x="358" y="109" class="number">6</text><circle cx="385" cy="60" r="4" class="step ping"/></svg><figcaption>One group (one thread), to scale. Pong runs in the tick Ping published in, so each exchange takes one tick. Blue: Ping&#x27;s ball. Orange: Pong&#x27;s return.</figcaption></figure>
+<div class="two"><div><h4>Ping and Pong in two groups</h4><pre>t=0.000 s  ping  hitting ball 1
+t=0.100 s  pong  got ball 1, hit ball 2 back
+t=0.200 s  ping  got ball 2 back
+t=0.200 s  ping  hitting ball 3
+t=0.300 s  pong  got ball 3, hit ball 4 back
+t=0.400 s  ping  got ball 4 back
+t=0.400 s  ping  hitting ball 5
+t=0.500 s  pong  got ball 5, hit ball 6 back
+t=0.600 s  ping  got ball 6 back</pre></div>
+<div><p><b>Why the times differ and the recipe does not.</b> Across groups every edge is one tick late (CONTRACT section 5.4), so the
+same rally takes twice as long. One hand-over after a publish shows the reply on one thread and misses it on two. So the recipe waits
+for the ball with <code>wait_for</code> and never counts ticks, and moving Ping to another thread or process stays a one-line change
+of placement.</p></div></div>
+<figure><svg viewBox="0 0 760 194" role="img" aria-label="Two groups (two threads), to scale. Every edge is one tick late, so each exchange takes two ticks."><defs><marker id="head-ping" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head ping"/></marker><marker id="head-pong" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head pong"/></marker></defs><line x1="70" y1="34" x2="70" y2="176" class="grid"/><text x="118.0" y="26" class="tick">t = 0.0 s</text><line x1="166" y1="34" x2="166" y2="176" class="grid"/><text x="214.0" y="26" class="tick">t = 0.1 s</text><line x1="262" y1="34" x2="262" y2="176" class="grid"/><text x="310.0" y="26" class="tick">t = 0.2 s</text><line x1="358" y1="34" x2="358" y2="176" class="grid"/><text x="406.0" y="26" class="tick">t = 0.3 s</text><line x1="454" y1="34" x2="454" y2="176" class="grid"/><text x="502.0" y="26" class="tick">t = 0.4 s</text><line x1="550" y1="34" x2="550" y2="176" class="grid"/><text x="598.0" y="26" class="tick">t = 0.5 s</text><line x1="646" y1="34" x2="646" y2="176" class="grid"/><text x="694.0" y="26" class="tick">t = 0.6 s</text><line x1="742" y1="34" x2="742" y2="176" class="grid"/><text x="58" y="65" class="who">Ping</text><line x1="70" y1="60" x2="742" y2="60" class="lane"/><text x="58" y="155" class="who">Pong</text><line x1="70" y1="150" x2="742" y2="150" class="lane"/><circle cx="97" cy="60" r="4" class="step ping"/><line x1="97" y1="60" x2="235" y2="150" class="ball ping" marker-end="url(#head-ping)"/><circle cx="166" cy="105" r="11" class="dot ping"/><text x="166" y="109" class="number">1</text><circle cx="235" cy="150" r="4" class="step pong"/><line x1="235" y1="150" x2="289" y2="60" class="ball pong" marker-end="url(#head-pong)"/><circle cx="262" cy="105" r="11" class="dot pong"/><text x="262" y="109" class="number">2</text><circle cx="289" cy="60" r="4" class="step ping"/><circle cx="289" cy="60" r="4" class="step ping"/><line x1="289" y1="60" x2="427" y2="150" class="ball ping" marker-end="url(#head-ping)"/><circle cx="358" cy="105" r="11" class="dot ping"/><text x="358" y="109" class="number">3</text><circle cx="427" cy="150" r="4" class="step pong"/><line x1="427" y1="150" x2="481" y2="60" class="ball pong" marker-end="url(#head-pong)"/><circle cx="454" cy="105" r="11" class="dot pong"/><text x="454" y="109" class="number">4</text><circle cx="481" cy="60" r="4" class="step ping"/><circle cx="481" cy="60" r="4" class="step ping"/><line x1="481" y1="60" x2="619" y2="150" class="ball ping" marker-end="url(#head-ping)"/><circle cx="550" cy="105" r="11" class="dot ping"/><text x="550" y="109" class="number">5</text><circle cx="619" cy="150" r="4" class="step pong"/><line x1="619" y1="150" x2="673" y2="60" class="ball pong" marker-end="url(#head-pong)"/><circle cx="646" cy="105" r="11" class="dot pong"/><text x="646" y="109" class="number">6</text><circle cx="673" cy="60" r="4" class="step ping"/></svg><figcaption>Two groups (two threads), to scale. Every edge is one tick late, so each exchange takes two ticks.</figcaption></figure>
+
+<h2>The calls</h2>
+<table class="calls"><tbody><tr><td><code>self.o.&lt;port&gt;.publish(value)</code></td><td>Sends on that line. The step ends there and the thread is handed over, so a listener can run. The recipe carries on from the next line at its next step.</td></tr><tr><td><code>self.o.&lt;port&gt;.publish(value, hand_over=False)</code></td><td>Sets the value and keeps going. It leaves at the recipe&#x27;s next pause.</td></tr><tr><td><code>self.i.&lt;port&gt;.read()</code></td><td>What the input holds right now. It never waits.</td></tr><tr><td><code>self.wait_for(self.i.&lt;port&gt;, timeout=s)</code></td><td>Gives the thread back until a new value arrives, and returns it; None once the timeout has passed. <code>where=</code> says which value this wait is for.</td></tr><tr><td><code>self.sleep(seconds)</code></td><td>Gives the thread back for that long on the component&#x27;s clock: the same number of steps in real time and in simulation.</td></tr><tr><td><code>self.print(...)</code></td><td>One line on stdout with the step&#x27;s time, and one record on the component&#x27;s log port.</td></tr><tr><td><code>the back door</code></td><td>In a step that is a generator: <code>self.o.&lt;port&gt;.value = x</code>, <code>self.i.&lt;port&gt;.value</code>, and <code>yield</code> to end the step.</td></tr></tbody></table>
+<p><code>self.i</code> and <code>self.o</code> are the ports like_keras already had. Outside a step they still name ports for wiring,
+exactly as before; a component without <code>@live_io</code> is unchanged. <b>hand_over</b>: Zach asked for
+<code>publish(yield=True)</code>; <code>yield</code> is a Python keyword and cannot name an argument, so the name says what happens.</p>
+
+<h2>The nine rules, each decided and tested</h2>
+<div class="scroll"><table><thead><tr><th>The rule</th><th>The tests that hold it (tests/test_live_io.py)</th></tr></thead><tbody><tr><td><b>1. A reply is never visible in the step that asked for it</b><br>One hand-over is enough when the other component shares the group and not enough across groups, so a recipe waits for the value, never for steps.</td><td class='muted tests'>test_a_reply_is_never_visible_in_the_step_that_asked, test_a_rally_reads_top_to_bottom (both placements)</td></tr><tr><td><b>2. A recipe touches the world only through the live calls</b><br>time.sleep, the wall clock, print, open, input, threads, processes, sockets and a <code>while True:</code> with no pause are refused when the class is made, with the line and the fix; the functions it hands self to are checked when the recipe is first needed. A sleep hidden inside a library call cannot be seen.</td><td class='muted tests'>test_what_a_recipe_may_not_touch_is_refused_at_class_creation (7 cases), test_a_helper_that_breaks_the_rule_is_refused_before_anything_runs</td></tr><tr><td><b>3. A recipe starts at the first step after activate(), and runs once</b><br>A recipe that serves requests is a <code>while True:</code> whose first line waits for one. A request arriving mid-job does not interrupt: the input keeps the newest, and the next wait_for returns it at once.</td><td class='muted tests'>test_a_recipe_starts_at_the_first_step_and_runs_once, test_a_new_trigger_waits_for_the_running_job_and_only_the_newest_is_kept, test_activate_starts_the_recipe_from_the_top_again</td></tr><tr><td><b>4. A halt raises inside a parked recipe</b><br>stop(), a live remove, or the group stopping after an error raise Halted on the parked line, so its finally runs, before the component&#x27;s own deactivate(). A halted recipe cannot wait, and what it publishes is not sent. No thread is left behind.</td><td class='muted tests'>test_stop_raises_inside_a_parked_recipe_so_its_finally_runs, test_a_halted_recipe_cannot_wait, test_a_group_that_stops_halts_its_parked_recipes, test_halt_reaches_a_parked_generator_too</td></tr><tr><td><b>5. An exception surfaces in the step that was waiting for it</b><br>As a plain forward&#x27;s would: the group stops and health says why. The traceback names the recipe&#x27;s own file and line, built or threaded.</td><td class='muted tests'>test_an_exception_surfaces_in_the_step_that_was_waiting_for_it, test_an_eager_call_raises_the_recipes_exception_with_the_recipes_own_line</td></tr><tr><td><b>6. A recipe needs a rate</b><br>In a group without hz it is refused by describe() and start(), saying why. For the same reason In(queue=n) on a recipe is refused when the class is made.</td><td class='muted tests'>test_a_recipe_in_a_rate_less_group_is_refused_saying_why, test_a_live_io_class_is_checked_when_it_is_made</td></tr><tr><td><b>7. A late reply is the next arrival, unless the recipe says which one it wants</b><br>New means arrived since the last wait_for on this port returned: arrivals are counted, values never compared. A reply that will be retried carries the request&#x27;s number, and where= skips the late one without restarting the timeout.</td><td class='muted tests'>test_new_means_arrived_since_the_last_wait_for_returned, test_a_late_reply_is_the_next_arrival_unless_the_recipe_says_which_it_wants, test_where_skips_a_late_reply_and_takes_the_one_asked_for, test_where_times_out_when_only_the_late_reply_comes</td></tr><tr><td><b>8. One frame per sender step</b><br>Unchanged (CONTRACT section 5.5): a publish that hands over ends the step, so it is that step&#x27;s frame. A second publish on one port in one step, and publish(None), are refused.</td><td class='muted tests'>test_one_value_per_output_per_step, test_values_set_in_one_step_leave_together</td></tr><tr><td><b>9. The same behaviour everywhere</b><br>The eager call, inproc and dora, real time and the logical clock. An eager call has no clock, so every timed wait there is one call long.</td><td class='muted tests'>tests/test_live_io_backends.py (13 cases, both backends), test_the_eager_call_steps_a_recipe_one_call_at_a_time, test_real_time_gives_the_same_lines_as_the_logical_clock, test_ten_runs_on_the_logical_clock_are_identical</td></tr></tbody></table></div>
+<h3>What a refusal says</h3>
+<p>Each of these was raised while this page was built.</p><h4>time.sleep in a recipe, when the class is made</h4><pre class='refusal'>build_live_io_report.py:50: `time.sleep(...)` in naps_on_the_wall_clock: a live_io step touches the world only through its ports, self.sleep, self.wait_for and self.print, so that it runs the same in simulation and a tool can rewrite it. Fix: self.sleep(seconds): it gives the thread back, and it is the same number of steps in simulation</pre><h4>a queue input on a recipe, when the class is made</h4><pre class='refusal'>Queued.goal is In(queue=4) on a live_io step: a queue input makes the component step only when a message is queued (CONTRACT §5.2), so a sleep or a timeout could never end. Fix: goal = In(&lt;type&gt;), and self.wait_for(self.i.goal)</pre><h4>a recipe in a group without hz, at describe()</h4><pre class='refusal'>court: 1 problem(s) found before start (CONTRACT §4.3):
+- court.ping is a @live_io step in a rate-less group (placed at build_live_io_report.py:78): its sleep, wait_for and publish give the thread back until the component&#x27;s next step, and a rate-less group steps only when a message arrives, so a sleep or a timeout could never be counted. Fix: give the group hz=...</pre><h4>threaded=False on a recipe the build step cannot follow, at describe()</h4><pre class='refusal'>court: 1 problem(s) found before start (CONTRACT §4.3):
+- court.ping: Ping.waits_inside_a_lambda is @live_io(threaded=False), which demands the build step, and it cannot follow the recipe: build_live_io_report.py:54: a pause inside a lambda, a nested function or a comprehension, where a yield cannot be written. Fix: put the pause on a line of the recipe or of a function it calls directly, or drop threaded=False (added at build_live_io_report.py:84)</pre>
+
+<h2>How a recipe is run: built by default, a thread when it must</h2>
+<p>The brief asked to weigh a build step that writes the <code>yield</code> in against the spike's turn-taking thread, and to ship
+whichever is correct on every backend. <b>Both are correct on every backend, because both sit above <code>forward</code></b>, and each
+is right where the other is not, so both ship behind one decorator and the recipe's source does not say which.</p>
+<figure><svg viewBox="0 0 760 300" role="img" aria-label="Where live_io sits: above forward, below every backend">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+<path d="M0,0 L10,5 L0,10 z" class="head plain"/></marker></defs>
+<rect x="10" y="20" width="200" height="74" class="box old"/><text x="110" y="46" class="boxtitle">a backend steps a group</text>
+<text x="110" y="66" class="boxtext">inproc, dora, the eager call</text><text x="110" y="82" class="boxtext">unchanged</text>
+<rect x="270" y="20" width="220" height="74" class="box new"/><text x="380" y="46" class="boxtitle">forward(**inputs)</text>
+<text x="380" y="66" class="boxtext">1. note what arrived</text><text x="380" y="82" class="boxtext">2. run the recipe to its next pause</text>
+<rect x="550" y="20" width="200" height="74" class="box old"/><text x="650" y="46" class="boxtitle">returns what it published</text>
+<text x="650" y="66" class="boxtext">one frame per sender step,</text><text x="650" y="82" class="boxtext">as before</text>
+<line x1="210" y1="57" x2="268" y2="57" class="flow" marker-end="url(#arrow)"/><line x1="490" y1="57" x2="548" y2="57" class="flow" marker-end="url(#arrow)"/>
+<line x1="330" y1="94" x2="210" y2="168" class="flow" marker-end="url(#arrow)"/><line x1="430" y1="94" x2="550" y2="168" class="flow" marker-end="url(#arrow)"/>
+<rect x="40" y="170" width="320" height="110" class="box new"/><text x="200" y="196" class="boxtitle">built: a generator underneath (the default)</text>
+<text x="200" y="218" class="boxtext">the build step wrote yield from at each pause</text>
+<text x="200" y="236" class="boxtext">next(generator): one thread, a pause costs 0.06 µs</text>
+<text x="200" y="254" class="boxtext">for a recipe whose pauses it can all see</text>
+<rect x="400" y="170" width="320" height="110" class="box new"/><text x="560" y="196" class="boxtitle">on a thread that takes turns</text>
+<text x="560" y="218" class="boxtext">the recipe's own thread; only one side ever runs</text>
+<text x="560" y="236" class="boxtext">two semaphores: a pause costs 16 µs, more under load</text>
+<text x="560" y="254" class="boxtext">for any Python the build step cannot follow</text>
+</svg><figcaption>The seam that changed. A live_io class's <code>forward</code> is the only new thing a backend runs, and it
+looks like any other forward from outside. Pause costs: the medians of 50,000 pauses on the idle runner.</figcaption></figure>
+<div class="scroll"><table><thead><tr><th></th><th>Built: a generator underneath</th><th>On a thread that takes turns</th></tr></thead><tbody>
+<tr><td>What it can run</td><td>A recipe whose every pause it can see: on the recipe's own lines, and in the functions <code>self</code> is handed to (followed by reading their source)</td><td>Any Python: a pause inside a lambda, a comprehension, behind <code>functools.partial</code>, in a library that calls back</td></tr>
+<tr><td>When it cannot</td><td>It says so before anything runs and the recipe goes to the thread; with <code>threaded=False</code> it is refused instead, naming the line</td><td>Never; it only costs more</td></tr>
+<tr><td>One pause</td><td>0.06 µs</td><td>16 µs on an idle machine (99.9th percentile 27 µs); under load its 99.9th percentile is 2,899 µs</td></tr>
+<tr><td>Halt</td><td><code>Halted</code> thrown into the generator; nothing to leak</td><td><code>Halted</code> raised on the recipe's thread, then the thread is joined</td></tr>
+<tr><td>Debugging</td><td>One thread; tracebacks and breakpoints on the lines you wrote</td><td>A second thread in the debugger, parked</td></tr>
+</tbody></table></div>
+<h3>What <code>how()</code> says</h3>
+<table><tbody><tr><td>examples/live_io/rally.py, Ping</td><td><code>runs as a generator: the build step wrote the pauses in; pauses at rally.py:39, rally.py:40</code></td></tr><tr><td>examples/live_io/helpers_that_wait.py, Sweep</td><td><code>runs as a generator: the build step wrote the pauses in; pauses at helpers_that_wait.py:51, helpers_that_wait.py:22, helpers_that_wait.py:23, helpers_that_wait.py:36, helpers_that_wait.py:31, helpers_that_wait.py:38, helpers_that_wait.py:53; followed move_to, dwell, visit</code></td></tr><tr><td>a recipe that waits inside a lambda</td><td><code>runs as a thread: the build step cannot follow it: build_live_io_report.py:54: a pause inside a lambda, a nested function or a comprehension, where a yield cannot be written</code></td></tr><tr><td>examples/live_io/three_ways.py, PingYield</td><td><code>runs as your own yield: the step is a generator: each yield ends a step, nothing is rewritten</code></td></tr></tbody></table>
+
+<h2>What it costs</h2>
+<p>One endless rally written four ways, Ping and Pong in one group, so Ping hits a ball on every tick. The real-time numbers are
+like_keras's own, read from Ping's <code>metrics</code> port.</p>
+
+<h3>A GitHub runner (ubuntu-latest), idle: 4 cores, load average 0.3 to 0.3</h3>
+<p class="muted">2026-12-02 17:18:54 UTC. 5 runs of 4 s per row, the four ways interleaved. Python
+3.12.16. <code>docs/live_io/measure-github-runner-idle-2026-12-02.json</code></p>
+<div class="chart" data-key="measure-github-runner-idle-2026-12-02"><div class="controls">
+<label>Show <select data-role="metric"><option value="p50_us">step, median</option><option value="p99_us">step, 99th percentile</option>
+<option value="worst_us">worst step</option><option value="late_p99_us">how late a tick started, 99th percentile</option></select></label>
+<label>Scale <select data-role="scale"><option value="linear">linear</option><option value="log">log</option></select></label>
+</div><div class="bars"></div><div class="legend"><span><span class='swatch' style='background:#56606b'></span>state machine</span><span><span class='swatch' style='background:#0072b2'></span>your own yield</span><span><span class='swatch' style='background:#009e73'></span>recipe, built</span><span><span class='swatch' style='background:#d55e00'></span>recipe, on a thread</span></div></div>
+<script type="application/json" id="data-measure-github-runner-idle-2026-12-02">[{"style": "a state machine (today's API)", "hz": 100, "repeats": 5, "p50_us": 2.2629999989476346, "p99_us": 4.056000022956141, "worst_us": 20.48100000706654, "late_p99_us": 94.4239999967067, "missed": [0, 0, 0, 0, 0], "ticks": [401, 401, 401, 401, 401], "missed_total": 0, "ticks_total": 2005, "missed_pct": 0.0}, {"style": "a state machine (today's API)", "hz": 1000, "repeats": 5, "p50_us": 0.66100000140068, "p99_us": 1.050999998142288, "worst_us": 6.570000010697186, "late_p99_us": 64.25000003673631, "missed": [0, 0, 0, 0, 0], "ticks": [4001, 4001, 4001, 4001, 4001], "missed_total": 0, "ticks_total": 20005, "missed_pct": 0.0}, {"style": "your own yield (the back door)", "hz": 100, "repeats": 5, "p50_us": 7.882000033987424, "p99_us": 12.328999957844644, "worst_us": 185.87200000297344, "late_p99_us": 88.43699998806187, "missed": [0, 0, 0, 0, 0], "ticks": [400, 401, 401, 400, 401], "missed_total": 0, "ticks_total": 2003, "missed_pct": 0.0}, {"style": "your own yield (the back door)", "hz": 1000, "repeats": 5, "p50_us": 2.1430000174404995, "p99_us": 3.515000003062596, "worst_us": 38.689000007252616, "late_p99_us": 64.58299998257644, "missed": [0, 0, 0, 0, 0], "ticks": [4001, 4001, 4001, 4001, 4001], "missed_total": 0, "ticks_total": 20005, "missed_pct": 0.0}, {"style": "a recipe, built (a generator underneath)", "hz": 100, "repeats": 5, "p50_us": 9.524000006422284, "p99_us": 14.933000016981168, "worst_us": 178.6109999954988, "late_p99_us": 96.57699999365832, "missed": [0, 0, 0, 0, 0], "ticks": [401, 400, 400, 401, 401], "missed_total": 0, "ticks_total": 2003, "missed_pct": 0.0}, {"style": "a recipe, built (a generator underneath)", "hz": 1000, "repeats": 5, "p50_us": 2.6739999725577945, "p99_us": 4.2160000361946, "worst_us": 33.630999979550324, "late_p99_us": 63.64300000427647, "missed": [0, 0, 0, 0, 0], "ticks": [4001, 4001, 4001, 4001, 4001], "missed_total": 0, "ticks_total": 20005, "missed_pct": 0.0}, {"style": "a recipe, on a thread", "hz": 100, "repeats": 5, "p50_us": 51.75799998369257, "p99_us": 61.58399997957531, "worst_us": 727.2630000159097, "late_p99_us": 96.10099999690647, "missed": [0, 0, 0, 0, 0], "ticks": [401, 400, 401, 401, 401], "missed_total": 0, "ticks_total": 2004, "missed_pct": 0.0}, {"style": "a recipe, on a thread", "hz": 1000, "repeats": 5, "p50_us": 22.574000013264595, "p99_us": 32.158999999865046, "worst_us": 323.2509999975264, "late_p99_us": 64.16500002615066, "missed": [0, 0, 0, 0, 0], "ticks": [4000, 4000, 4000, 4000, 4000], "missed_total": 0, "ticks_total": 20000, "missed_pct": 0.0}]</script>
+<details><summary>All the numbers for this host</summary>
+<div class="scroll"><table><thead><tr><th>How Ping is written</th><th>Rate</th><th>Step, median (µs)</th><th>Step, 99th pct (µs)</th>
+<th>Worst step (µs)</th><th>Tick late, 99th pct (µs)</th><th>Ticks missed, all runs</th><th>Per run</th></tr></thead><tbody><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>100 Hz</td><td>2.3</td><td>4</td><td>20</td><td>94</td><td>0 of 2,005 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>1000 Hz</td><td>0.7</td><td>1</td><td>7</td><td>64</td><td>0 of 20,005 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>100 Hz</td><td>7.9</td><td>12</td><td>186</td><td>88</td><td>0 of 2,003 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>1000 Hz</td><td>2.1</td><td>4</td><td>39</td><td>65</td><td>0 of 20,005 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>100 Hz</td><td>9.5</td><td>15</td><td>179</td><td>97</td><td>0 of 2,003 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>1000 Hz</td><td>2.7</td><td>4</td><td>34</td><td>64</td><td>0 of 20,005 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>100 Hz</td><td>51.8</td><td>62</td><td>727</td><td>96</td><td>0 of 2,004 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>1000 Hz</td><td>22.6</td><td>32</td><td>323</td><td>64</td><td>0 of 20,000 (0.00 %)</td><td>0 to 0</td></tr></tbody></table></div>
+<div class="two"><div><h4>The whole rally on the logical clock, per tick</h4>
+<table><thead><tr><th>How Ping is written</th><th>CPU (µs)</th><th>Against the state machine</th></tr></thead><tbody><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>4.84</td><td>1.0x</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>6.18</td><td>1.3x</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>6.77</td><td>1.4x</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>23.48</td><td>4.8x</td></tr></tbody></table>
+<p class="muted">No sleeping, 20,000 ticks: Ping, Pong and the runtime together. The machine's load moves this far less than it moves the wall clock.</p></div>
+<div><h4>One pause and resume, alone (50,000 of each)</h4>
+<table><thead><tr><th></th><th>Median (µs)</th><th>99th pct</th><th>99.9th pct</th><th>Worst</th></tr></thead><tbody><tr><td>a generator's <code>yield</code></td><td>0.06</td><td>0.1</td><td>0.1</td><td>16</td></tr><tr><td>a hand-over between two threads</td><td>15.79</td><td>22.3</td><td>26.9</td><td>51</td></tr></tbody></table>
+<p class="muted">Every pause timed on its own. The slow ones are what make a tick late.</p></div></div></details>
+<h3>The same GitHub runner, under load: 4 cores, 6 busy processes beside it, load average 0.3 to 7.0</h3>
+<p class="muted">2026-12-02 17:21:57 UTC. 5 runs of 4 s per row, the four ways interleaved. Python
+3.12.16. <code>docs/live_io/measure-github-runner-loaded-2026-12-02.json</code></p>
+<div class="chart" data-key="measure-github-runner-loaded-2026-12-02"><div class="controls">
+<label>Show <select data-role="metric"><option value="missed_pct" selected>ticks missed</option><option value="p50_us">step, median</option><option value="p99_us">step, 99th percentile</option>
+<option value="worst_us">worst step</option><option value="late_p99_us">how late a tick started, 99th percentile</option></select></label>
+<label>Scale <select data-role="scale"><option value="linear">linear</option><option value="log">log</option></select></label>
+</div><div class="bars"></div><div class="legend"><span><span class='swatch' style='background:#56606b'></span>state machine</span><span><span class='swatch' style='background:#0072b2'></span>your own yield</span><span><span class='swatch' style='background:#009e73'></span>recipe, built</span><span><span class='swatch' style='background:#d55e00'></span>recipe, on a thread</span></div></div>
+<script type="application/json" id="data-measure-github-runner-loaded-2026-12-02">[{"style": "a state machine (today's API)", "hz": 100, "repeats": 5, "p50_us": 0.9419999855708738, "p99_us": 3.2539999779146456, "worst_us": 5.208000004586211, "late_p99_us": 1425.5890000072213, "missed": [0, 0, 0, 0, 0], "ticks": [400, 400, 400, 401, 401], "missed_total": 0, "ticks_total": 2002, "missed_pct": 0.0}, {"style": "a state machine (today's API)", "hz": 1000, "repeats": 5, "p50_us": 0.9209999802806124, "p99_us": 1.3420000186670222, "worst_us": 5.337999994026177, "late_p99_us": 941.1940000063623, "missed": [62, 68, 58, 72, 71], "ticks": [4000, 4001, 4001, 4001, 4000], "missed_total": 331, "ticks_total": 20003, "missed_pct": 1.6547517872319153}, {"style": "your own yield (the back door)", "hz": 100, "repeats": 5, "p50_us": 3.0150000043249747, "p99_us": 12.78899998169436, "worst_us": 259.6339999740849, "late_p99_us": 2057.780999962233, "missed": [0, 0, 0, 0, 0], "ticks": [400, 401, 401, 401, 400], "missed_total": 0, "ticks_total": 2003, "missed_pct": 0.0}, {"style": "your own yield (the back door)", "hz": 1000, "repeats": 5, "p50_us": 2.964000032079639, "p99_us": 4.196000020328938, "worst_us": 70.73799997669994, "late_p99_us": 1201.0059999738587, "missed": [70, 77, 100, 67, 63], "ticks": [4001, 4000, 4001, 4000, 4001], "missed_total": 377, "ticks_total": 20003, "missed_pct": 1.884717292406139}, {"style": "a recipe, built (a generator underneath)", "hz": 100, "repeats": 5, "p50_us": 3.834999972696096, "p99_us": 10.64600002109728, "worst_us": 215.93700000721583, "late_p99_us": 1704.2250000258719, "missed": [0, 0, 0, 0, 0], "ticks": [401, 400, 400, 400, 400], "missed_total": 0, "ticks_total": 2001, "missed_pct": 0.0}, {"style": "a recipe, built (a generator underneath)", "hz": 1000, "repeats": 5, "p50_us": 3.5850000017489947, "p99_us": 5.979000036404614, "worst_us": 38.78899997289409, "late_p99_us": 713.909000012336, "missed": [68, 72, 58, 105, 80], "ticks": [4000, 4001, 4000, 4000, 4000], "missed_total": 383, "ticks_total": 20001, "missed_pct": 1.9149042547872606}, {"style": "a recipe, on a thread", "hz": 100, "repeats": 5, "p50_us": 18.242999999529275, "p99_us": 704.2235000085384, "worst_us": 8954.211999991912, "late_p99_us": 2065.067499984252, "missed": [0, 0, 0, 0, 1], "ticks": [400, 400, 400, 401, 400], "missed_total": 1, "ticks_total": 2001, "missed_pct": 0.04997501249375312}, {"style": "a recipe, on a thread", "hz": 1000, "repeats": 5, "p50_us": 17.862500016008198, "p99_us": 1113.298500001747, "worst_us": 5962.863999968704, "late_p99_us": 1407.092999983206, "missed": [1159, 146, 190, 200, 360], "ticks": [4000, 4001, 4000, 4000, 4000], "missed_total": 2055, "ticks_total": 20001, "missed_pct": 10.274486275686217}]</script>
+<details><summary>All the numbers for this host</summary>
+<div class="scroll"><table><thead><tr><th>How Ping is written</th><th>Rate</th><th>Step, median (µs)</th><th>Step, 99th pct (µs)</th>
+<th>Worst step (µs)</th><th>Tick late, 99th pct (µs)</th><th>Ticks missed, all runs</th><th>Per run</th></tr></thead><tbody><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>100 Hz</td><td>0.9</td><td>3</td><td>5</td><td>1426</td><td>0 of 2,002 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>1000 Hz</td><td>0.9</td><td>1</td><td>5</td><td>941</td><td>331 of 20,003 (1.65 %)</td><td>58 to 72</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>100 Hz</td><td>3.0</td><td>13</td><td>260</td><td>2058</td><td>0 of 2,003 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>1000 Hz</td><td>3.0</td><td>4</td><td>71</td><td>1201</td><td>377 of 20,003 (1.88 %)</td><td>63 to 100</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>100 Hz</td><td>3.8</td><td>11</td><td>216</td><td>1704</td><td>0 of 2,001 (0.00 %)</td><td>0 to 0</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>1000 Hz</td><td>3.6</td><td>6</td><td>39</td><td>714</td><td>383 of 20,001 (1.91 %)</td><td>58 to 105</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>100 Hz</td><td>18.2</td><td>704</td><td>8,954</td><td>2065</td><td>1 of 2,001 (0.05 %)</td><td>0 to 1</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>1000 Hz</td><td>17.9</td><td>1113</td><td>5,963</td><td>1407</td><td>2055 of 20,001 (10.27 %)</td><td>146 to 1159</td></tr></tbody></table></div>
+<div class="two"><div><h4>The whole rally on the logical clock, per tick</h4>
+<table><thead><tr><th>How Ping is written</th><th>CPU (µs)</th><th>Against the state machine</th></tr></thead><tbody><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>7.01</td><td>1.0x</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>9.07</td><td>1.3x</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>9.82</td><td>1.4x</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>26.81</td><td>3.8x</td></tr></tbody></table>
+<p class="muted">No sleeping, 20,000 ticks: Ping, Pong and the runtime together. The machine's load moves this far less than it moves the wall clock.</p></div>
+<div><h4>One pause and resume, alone (50,000 of each)</h4>
+<table><thead><tr><th></th><th>Median (µs)</th><th>99th pct</th><th>99.9th pct</th><th>Worst</th></tr></thead><tbody><tr><td>a generator's <code>yield</code></td><td>0.09</td><td>0.1</td><td>0.1</td><td>2,016</td></tr><tr><td>a hand-over between two threads</td><td>13.51</td><td>29.2</td><td>2899.3</td><td>3,112</td></tr></tbody></table>
+<p class="muted">Every pause timed on its own. The slow ones are what make a tick late.</p></div></div></details>
+<h3>The workstation (bam-GPU), loaded by other work: 24 cores, load average 28.3 to 30.7</h3>
+<p class="muted">2026-12-02 10:06:21 MST. 5 runs of 4 s per row, the four ways interleaved. Python
+3.12.3. <code>docs/live_io/measure-workstation-loaded-2026-12-02.json</code></p>
+<div class="chart" data-key="measure-workstation-loaded-2026-12-02"><div class="controls">
+<label>Show <select data-role="metric"><option value="missed_pct" selected>ticks missed</option><option value="p50_us">step, median</option><option value="p99_us">step, 99th percentile</option>
+<option value="worst_us">worst step</option><option value="late_p99_us">how late a tick started, 99th percentile</option></select></label>
+<label>Scale <select data-role="scale"><option value="linear">linear</option><option value="log">log</option></select></label>
+</div><div class="bars"></div><div class="legend"><span><span class='swatch' style='background:#56606b'></span>state machine</span><span><span class='swatch' style='background:#0072b2'></span>your own yield</span><span><span class='swatch' style='background:#009e73'></span>recipe, built</span><span><span class='swatch' style='background:#d55e00'></span>recipe, on a thread</span></div></div>
+<script type="application/json" id="data-measure-workstation-loaded-2026-12-02">[{"style": "a state machine (today's API)", "hz": 100, "repeats": 5, "p50_us": 6.893009413033724, "p99_us": 14.708028174936771, "worst_us": 540.4330440796912, "late_p99_us": 196.3539980351925, "missed": [2, 4, 0, 0, 0], "ticks": [401, 400, 400, 400, 401], "missed_total": 6, "ticks_total": 2002, "missed_pct": 0.2997002997002997}, {"style": "a state machine (today's API)", "hz": 1000, "repeats": 5, "p50_us": 2.8150388970971107, "p99_us": 8.606992196291685, "worst_us": 530.4730148054659, "late_p99_us": 160.07199883460999, "missed": [62, 7, 177, 0, 183], "ticks": [4001, 4001, 4002, 4001, 4001], "missed_total": 429, "ticks_total": 20006, "missed_pct": 2.1443566929921025}, {"style": "your own yield (the back door)", "hz": 100, "repeats": 5, "p50_us": 22.833002731204033, "p99_us": 44.77601032704115, "worst_us": 251.84103287756443, "late_p99_us": 239.7900098003447, "missed": [0, 3, 0, 0, 4], "ticks": [401, 401, 401, 401, 401], "missed_total": 7, "ticks_total": 2005, "missed_pct": 0.3491271820448878}, {"style": "your own yield (the back door)", "hz": 1000, "repeats": 5, "p50_us": 9.076960850507021, "p99_us": 29.906979762017727, "worst_us": 3981.0449816286564, "late_p99_us": 153.16304052248597, "missed": [82, 1, 67, 3, 168], "ticks": [4001, 4001, 4001, 4000, 4000], "missed_total": 321, "ticks_total": 20003, "missed_pct": 1.6047592861070838}, {"style": "a recipe, built (a generator underneath)", "hz": 100, "repeats": 5, "p50_us": 32.281968742609024, "p99_us": 93.98901602253318, "worst_us": 27032.72202052176, "late_p99_us": 167.32205403968692, "missed": [7, 0, 1, 0, 0], "ticks": [401, 401, 401, 401, 400], "missed_total": 8, "ticks_total": 2004, "missed_pct": 0.3992015968063872}, {"style": "a recipe, built (a generator underneath)", "hz": 1000, "repeats": 5, "p50_us": 10.198971722275019, "p99_us": 26.510970201343298, "worst_us": 1566.1409706808627, "late_p99_us": 103.66801870986819, "missed": [128, 0, 3, 29, 14], "ticks": [4001, 4001, 4001, 4001, 4001], "missed_total": 174, "ticks_total": 20005, "missed_pct": 0.8697825543614096}, {"style": "a recipe, on a thread", "hz": 100, "repeats": 5, "p50_us": 67.9700169712305, "p99_us": 250.03799237310886, "worst_us": 65022.594993934035, "late_p99_us": 136.02699618786573, "missed": [0, 18, 5, 0, 0], "ticks": [400, 400, 400, 401, 401], "missed_total": 23, "ticks_total": 2002, "missed_pct": 1.1488511488511488}, {"style": "a recipe, on a thread", "hz": 1000, "repeats": 5, "p50_us": 36.02897049859166, "p99_us": 112.02396126464009, "worst_us": 9521.24799368903, "late_p99_us": 91.71050623990595, "missed": [1, 0, 9, 1, 23], "ticks": [4001, 4000, 4000, 4001, 4001], "missed_total": 34, "ticks_total": 20003, "missed_pct": 0.16997450382442633}]</script>
+<details><summary>All the numbers for this host</summary>
+<div class="scroll"><table><thead><tr><th>How Ping is written</th><th>Rate</th><th>Step, median (µs)</th><th>Step, 99th pct (µs)</th>
+<th>Worst step (µs)</th><th>Tick late, 99th pct (µs)</th><th>Ticks missed, all runs</th><th>Per run</th></tr></thead><tbody><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>100 Hz</td><td>6.9</td><td>15</td><td>540</td><td>196</td><td>6 of 2,002 (0.30 %)</td><td>0 to 4</td></tr><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>1000 Hz</td><td>2.8</td><td>9</td><td>530</td><td>160</td><td>429 of 20,006 (2.14 %)</td><td>0 to 183</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>100 Hz</td><td>22.8</td><td>45</td><td>252</td><td>240</td><td>7 of 2,005 (0.35 %)</td><td>0 to 4</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>1000 Hz</td><td>9.1</td><td>30</td><td>3,981</td><td>153</td><td>321 of 20,003 (1.60 %)</td><td>1 to 168</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>100 Hz</td><td>32.3</td><td>94</td><td>27,033</td><td>167</td><td>8 of 2,004 (0.40 %)</td><td>0 to 7</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>1000 Hz</td><td>10.2</td><td>27</td><td>1,566</td><td>104</td><td>174 of 20,005 (0.87 %)</td><td>0 to 128</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>100 Hz</td><td>68.0</td><td>250</td><td>65,023</td><td>136</td><td>23 of 2,002 (1.15 %)</td><td>0 to 18</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>1000 Hz</td><td>36.0</td><td>112</td><td>9,521</td><td>92</td><td>34 of 20,003 (0.17 %)</td><td>0 to 23</td></tr></tbody></table></div>
+<div class="two"><div><h4>The whole rally on the logical clock, per tick</h4>
+<table><thead><tr><th>How Ping is written</th><th>CPU (µs)</th><th>Against the state machine</th></tr></thead><tbody><tr><td><span class='swatch' style='background:#56606b'></span>a state machine (today&#x27;s API)</td><td>5.01</td><td>1.0x</td></tr><tr><td><span class='swatch' style='background:#0072b2'></span>your own yield (the back door)</td><td>7.24</td><td>1.4x</td></tr><tr><td><span class='swatch' style='background:#009e73'></span>a recipe, built (a generator underneath)</td><td>7.38</td><td>1.5x</td></tr><tr><td><span class='swatch' style='background:#d55e00'></span>a recipe, on a thread</td><td>25.89</td><td>5.2x</td></tr></tbody></table>
+<p class="muted">No sleeping, 20,000 ticks: Ping, Pong and the runtime together. The machine's load moves this far less than it moves the wall clock.</p></div>
+<div><h4>One pause and resume, alone (50,000 of each)</h4>
+<table><thead><tr><th></th><th>Median (µs)</th><th>99th pct</th><th>99.9th pct</th><th>Worst</th></tr></thead><tbody><tr><td>a generator's <code>yield</code></td><td>0.07</td><td>0.1</td><td>0.2</td><td>11</td></tr><tr><td>a hand-over between two threads</td><td>11.31</td><td>34.1</td><td>172.5</td><td>1,028</td></tr></tbody></table>
+<p class="muted">Every pause timed on its own. The slow ones are what make a tick late.</p></div></div></details>
+<h3>How to read it</h3><ul><li><b>\1</b> On the idle runner a step at 1 kHz takes 2.7 µs built, 2.1 µs with your own <code>yield</code> and 0.7 µs as a state machine. A recipe on a thread takes 23 µs: each pause is a hand-over between two threads.</li><li><b>\1</b> in any of the four ways, at 100 Hz or 1 kHz.</li><li><b>\1</b> At 1 kHz beside six busy processes: 331 of 20,003 for the state machine, 377 of 20,003 with your own <code>yield</code>, 383 of 20,001 built. That is the machine&#x27;s load, not the style.</li><li><b>\1</b> 2,055 of 20,001 at 1 kHz, and its step&#x27;s 99th percentile is 1,113 µs against 6 µs built. At 100 Hz it missed 1 of 2,001.</li><li><b>\1</b> write the recipe. At task rates (10 to 100 Hz) either way of running it holds. A step that must hold 1 kHz is built (<code>@live_io(threaded=False)</code> makes that a check), or is a state machine, or is C++.</li><li>Never compare numbers taken on two hosts: each block above is one host.</li></ul>
+
+<h2>The examples</h2>
+<p>Seven, each one line to run, mocks only. Their recipes and outputs here are the ones in <code>examples/live_io/README.md</code>,
+which a test regenerates and compares.</p>
+<details><summary>1. A ping-pong rally, with Ping and Pong in one group and in two</summary><p>The recipe is the same in both placements, and only the times differ. In one group Pong runs in the tick Ping published in, so an exchange takes one tick. In two groups every edge is one tick late (CONTRACT §5.4), so it takes two. That is why a recipe waits for the ball and never for a number of ticks.</p><pre>env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.rally</pre><pre class="py">@live_io
+def forward(self):
+    ball = Ball(1)
+    for _ in range(self.config.rallies):
+        self.print(f&quot;hitting {ball}&quot;)
+        self.o.ball_out.publish(ball)
+        ball = self.wait_for(self.i.ball_back, timeout=1.0)
+        if ball is None:
+            self.print(&quot;no return within 1 s: the rally is over&quot;)
+            return
+        self.print(f&quot;got {ball} back&quot;)
+        ball = Ball(ball.rally + 1)</pre><h4>It prints</h4><pre>Ping and Pong in one group (one thread):
+t=0.000 s  court.ping  hitting ball 1
+t=0.000 s  court.pong  got ball 1, hit ball 2 back
+t=0.100 s  court.ping  got ball 2 back
+t=0.100 s  court.ping  hitting ball 3
+t=0.100 s  court.pong  got ball 3, hit ball 4 back
+t=0.200 s  court.ping  got ball 4 back
+t=0.200 s  court.ping  hitting ball 5
+t=0.200 s  court.pong  got ball 5, hit ball 6 back
+t=0.300 s  court.ping  got ball 6 back
+
+Ping and Pong in two groups (two threads):
+t=0.000 s  court.ping  hitting ball 1
+t=0.100 s  court.pong  got ball 1, hit ball 2 back
+t=0.200 s  court.ping  got ball 2 back
+t=0.200 s  court.ping  hitting ball 3
+t=0.300 s  court.pong  got ball 3, hit ball 4 back
+t=0.400 s  court.ping  got ball 4 back
+t=0.400 s  court.ping  hitting ball 5
+t=0.500 s  court.pong  got ball 5, hit ball 6 back
+t=0.600 s  court.ping  got ball 6 back
+
+Pong stops after ball 2, in one group:
+t=0.000 s  court.ping  hitting ball 1
+t=0.000 s  court.pong  got ball 1, hit ball 2 back
+t=0.100 s  court.ping  got ball 2 back
+t=0.100 s  court.ping  hitting ball 3
+t=0.100 s  court.pong  got ball 3, too tired to hit it back
+t=1.200 s  court.ping  no return within 1 s: the rally is over
+</pre></details><details open><summary>2. Trigger a camera and wait for the frame, with a timeout and one retry</summary><p><code>shoot</code> is one request and one wait. The frame carries the tag of the trigger that asked for it, and <code>where=</code> says which frame this wait is for, so a frame that arrives late (after its wait gave up) is skipped and is never taken for the answer to the retry. Without the tag nobody could tell the two apart: that is the Correlation Identifier of request-reply over one-way channels.</p><pre>env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.camera_trigger</pre><pre class="py">def shoot(self, tag: int) -&gt; Frame | None:
+    self.print(f&quot;trigger {tag}&quot;)
+    self.o.trigger.publish(Trigger(tag))
+    return self.wait_for(self.i.frame, timeout=0.3, where=lambda frame: frame.tag == tag)
+
+@live_io
+def forward(self):
+    frame = self.shoot(tag=1)
+    if frame is None:
+        self.print(&quot;no frame within 0.3 s: one retry&quot;)
+        frame = self.shoot(tag=2)
+    if frame is None:
+        self.print(&quot;the camera did not answer: giving up&quot;)
+        return
+    self.print(f&quot;got frame {frame.tag} ({frame.pixels} px)&quot;)
+    self.o.photo.publish(frame)</pre><h4>It prints</h4><pre>The camera answers:
+t=0.000 s  studio.photographer  trigger 1
+t=0.200 s  studio.camera  frame 1 sent
+t=0.300 s  studio.photographer  got frame 1 (307200 px)
+
+The first trigger is lost, the retry works:
+t=0.000 s  studio.photographer  trigger 1
+t=0.100 s  studio.camera  trigger 1 lost
+t=0.400 s  studio.photographer  no frame within 0.3 s: one retry
+t=0.400 s  studio.photographer  trigger 2
+t=0.600 s  studio.camera  frame 2 sent
+t=0.700 s  studio.photographer  got frame 2 (307200 px)
+
+The first frame is late (0.5 s): it arrives during the retry and is skipped:
+t=0.000 s  studio.photographer  trigger 1
+t=0.400 s  studio.photographer  no frame within 0.3 s: one retry
+t=0.400 s  studio.photographer  trigger 2
+t=0.600 s  studio.camera  frame 1 sent
+t=0.700 s  studio.camera  frame 2 sent
+t=0.800 s  studio.photographer  got frame 2 (307200 px)
+
+The camera is dead:
+t=0.000 s  studio.photographer  trigger 1
+t=0.400 s  studio.photographer  no frame within 0.3 s: one retry
+t=0.400 s  studio.photographer  trigger 2
+t=0.800 s  studio.photographer  the camera did not answer: giving up
+</pre></details><details><summary>3. Calibrate a servo: send a config, wait for the acknowledgement, step through a few angles with a sleep between them</summary><p>The recipe is the procedure as a technician would write it down. <code>sleep</code> is on the component&#x27;s clock, so on the logical clock the whole calibration takes no wall time and gives the same numbers every run.</p><pre>env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.servo_calibrate</pre><pre class="py">@live_io
+def forward(self):
+    config = self.config
+    self.print(f&quot;sending the config (kp {config.kp:g}, limit {config.limit_deg:g} deg)&quot;)
+    self.o.servo_config.publish(ServoConfig(kp=config.kp, limit_deg=config.limit_deg))
+    ack = self.wait_for(self.i.ack, timeout=0.5)
+    if ack is None or not ack.ok:
+        self.print(f&quot;not configured: {&#x27;no answer within 0.5 s&#x27; if ack is None else ack.reason}&quot;)
+        return
+    self.print(&quot;configured&quot;)
+    offsets = []
+    for step in range(1, config.steps + 1):
+        angle = step * config.step_deg
+        self.o.target.publish(Target(angle_deg=angle))
+        self.sleep(config.settle_s)
+        read = self.i.reading.read().angle_deg
+        self.print(f&quot;asked for {angle:5.1f} deg, read {read:5.1f} deg&quot;)
+        offsets.append(read - angle)
+    offset = sum(offsets) / len(offsets)
+    self.print(f&quot;offset {offset:+.2f} deg over {len(offsets)} angles&quot;)
+    self.o.calibration.publish(Calibration(offset_deg=offset, samples=len(offsets)))</pre><h4>It prints</h4><pre>A servo that reads 1.5 deg high:
+t=0.000 s  bench.calibrator  sending the config (kp 10, limit 90 deg)
+t=0.050 s  bench.servo  config accepted
+t=0.100 s  bench.calibrator  configured
+t=0.650 s  bench.calibrator  asked for  30.0 deg, read  31.5 deg
+t=1.200 s  bench.calibrator  asked for  60.0 deg, read  61.5 deg
+t=1.750 s  bench.calibrator  asked for  90.0 deg, read  91.5 deg
+t=1.750 s  bench.calibrator  offset +1.47 deg over 3 angles
+
+A config the servo refuses:
+t=0.000 s  bench.calibrator  sending the config (kp 10, limit 150 deg)
+t=0.050 s  bench.servo  config refused: limit 150 deg is past 120 deg
+t=0.100 s  bench.calibrator  not configured: limit 150 deg is past 120 deg
+
+A servo that never answers:
+t=0.000 s  bench.calibrator  sending the config (kp 10, limit 90 deg)
+t=0.550 s  bench.calibrator  not configured: no answer within 0.5 s
+</pre></details><details><summary>4. A pick step: send a trajectory to a (mock) joint trajectory controller, wait for its status, and report a timeout as a failure</summary><p>The controller publishes its status every step, as a level (&quot;running&quot;, &quot;running&quot;, &quot;done&quot;), which is how a status survives a lost message. So the wait is not for the next status but for the one that says this trajectory ended: <code>where=</code> names it. Silence past the timeout is a FAILURE, said out loud on the <code>outcome</code> port.</p><pre>env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.pick_step</pre><pre class="py">@live_io
+def forward(self):
+    number, config = 1, self.config
+    self.print(f&quot;sending trajectory {number} ({config.duration_s:g} s)&quot;)
+    self.o.trajectory.publish(Trajectory(number=number, duration_s=config.duration_s))
+    ended = self.wait_for(self.i.status, timeout=config.timeout_s,
+                          where=lambda status: status.number == number and status.state in (&quot;done&quot;, &quot;aborted&quot;))
+    if ended is None:
+        self.print(f&quot;FAILURE: no result within {config.timeout_s:g} s&quot;)
+        self.o.outcome.publish(PickOutcome(success=False, reason=&quot;timeout&quot;))
+    elif ended.state == &quot;aborted&quot;:
+        self.print(&quot;FAILURE: the controller aborted the trajectory&quot;)
+        self.o.outcome.publish(PickOutcome(success=False, reason=&quot;aborted&quot;))
+    else:
+        self.print(&quot;SUCCESS: the trajectory is done&quot;)
+        self.o.outcome.publish(PickOutcome(success=True))</pre><h4>It prints</h4><pre>The controller finishes the trajectory:
+t=0.000 s  cell.pick  sending trajectory 1 (0.4 s)
+t=0.050 s  cell.jtc  trajectory 1 accepted
+t=0.450 s  cell.jtc  trajectory 1 done
+t=0.500 s  cell.pick  SUCCESS: the trajectory is done
+t=0.500 s  cell.robot  outcome: success=True
+
+The controller stalls: silence becomes a failure:
+t=0.000 s  cell.pick  sending trajectory 1 (0.4 s)
+t=0.050 s  cell.jtc  trajectory 1 accepted
+t=1.050 s  cell.pick  FAILURE: no result within 1 s
+t=1.050 s  cell.robot  outcome: success=False, reason=timeout
+
+The controller aborts:
+t=0.000 s  cell.pick  sending trajectory 1 (0.4 s)
+t=0.050 s  cell.jtc  trajectory 1 accepted
+t=0.450 s  cell.jtc  trajectory 1 aborted
+t=0.500 s  cell.pick  FAILURE: the controller aborted the trajectory
+t=0.500 s  cell.robot  outcome: success=False, reason=aborted
+</pre></details><details><summary>5. A loop that sleeps and reads</summary><p><code>read()</code> never waits and gives whatever the input holds now; <code>sleep</code> is what gives the thread back, so the tank (in the same group) keeps filling between two looks. The same loop with <code>time.sleep</code> would hold the thread and read the same value every time, which is why a live_io class with <code>time.sleep</code> in it is refused when it is made.</p><pre>env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.watch_loop</pre><pre class="py">@live_io
+def forward(self):
+    while True:
+        level = self.i.level.read()
+        if level is None:
+            self.print(&quot;no level yet&quot;)
+        elif level.percent &gt; self.config.limit:
+            self.print(f&quot;level {level.percent:.0f} %: over {self.config.limit:.0f} %, raising the alarm&quot;)
+            self.o.alarm.publish(Alarm(percent=level.percent, limit=self.config.limit))
+            return
+        else:
+            self.print(f&quot;level {level.percent:.0f} %&quot;)
+        self.sleep(self.config.every_s)</pre><h4>It prints</h4><pre>t=0.000 s  plant.watchman  level 4 %
+t=0.500 s  plant.watchman  level 24 %
+t=1.000 s  plant.watchman  level 44 %
+t=1.500 s  plant.watchman  level 64 %
+t=2.000 s  plant.watchman  level 84 %: over 80 %, raising the alarm
+</pre></details><details><summary>6. A recipe split into helper functions that wait</summary><p><code>move_to</code> and <code>dwell</code> are ordinary functions. They publish, wait and sleep, return a value, and the recipe calls them like any other function. With the word <code>yield</code> every one of them would need <code>yield from</code> at each call; here the build step writes that in (<code>how()</code> lists the lines), and the recipe reads as plain Python.</p><pre>env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.helpers_that_wait</pre><pre class="py">def move_to(self, angle_deg: float, timeout: float = 1.5) -&gt; bool:
+    &quot;&quot;&quot;Ask for an angle and wait until the servo reports it within 1 degree; False if `timeout` passes first.&quot;&quot;&quot;
+    self.o.target.publish(Target(angle_deg=angle_deg))
+    reached = self.wait_for(self.i.reading, timeout=timeout,
+                            where=lambda reading: abs(reading.angle_deg - angle_deg) &lt; 1.0)
+    self.print(f&quot;{&#x27;reached&#x27; if reached else &#x27;did not reach&#x27;} {angle_deg:.0f} deg&quot;)
+    return reached is not None
+
+def dwell(self, seconds: float) -&gt; None:
+    self.print(f&quot;dwelling {seconds:g} s&quot;)
+    self.sleep(seconds)
+
+def visit(self, angle_deg: float) -&gt; bool:
+    &quot;&quot;&quot;A helper that calls helpers: go there, and stay a moment if it got there.&quot;&quot;&quot;
+    if not move_to(self, angle_deg):
+        return False
+    dwell(self, 0.2)
+    return True
+
+@live_io
+def forward(self):
+    self.o.servo_config.publish(ServoConfig(kp=8.0, limit_deg=90.0))
+    for angle in (30.0, 60.0, 0.0):
+        if not visit(self, angle):
+            self.print(&quot;stopping the sweep&quot;)
+            return
+    self.print(&quot;sweep done&quot;)</pre><h4>It prints</h4><pre>t=0.050 s  bench.servo  config accepted
+t=0.450 s  bench.sweep  reached 30 deg
+t=0.450 s  bench.sweep  dwelling 0.2 s
+t=1.050 s  bench.sweep  reached 60 deg
+t=1.050 s  bench.sweep  dwelling 0.2 s
+t=1.750 s  bench.sweep  reached 0 deg
+t=1.750 s  bench.sweep  dwelling 0.2 s
+t=1.950 s  bench.sweep  sweep done
+
+how(Sweep): runs as a generator: the build step wrote the pauses in; pauses at helpers_that_wait.py:51, helpers_that_wait.py:22, helpers_that_wait.py:23, helpers_that_wait.py:36, helpers_that_wait.py:31, helpers_that_wait.py:38, helpers_that_wait.py:53; followed move_to, dwell, visit
+</pre></details><details><summary>7. The same rally three ways, side by side: a recipe, stock Python with <code>.value</code> and <code>yield</code>, and today&#x27;s state machine</summary><p>All three print the same lines at the same times, in one group and in two. The recipe is the one to write. The other two are the back door: the <code>yield</code> version when you want to place every pause yourself, the state machine (a plain <code>forward</code>, today&#x27;s API) when a step must cost as little as a step can. <code>examples/live_io/measure.py</code> times all three.</p><pre>env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.three_ways</pre><h4>It prints</h4><pre>PingRecipe (generator), one group:
+t=0.000 s  court.ping  hitting ball 1
+t=0.100 s  court.ping  got ball 2 back
+t=0.100 s  court.ping  hitting ball 3
+t=0.200 s  court.ping  got ball 4 back
+t=0.200 s  court.ping  hitting ball 5
+t=0.300 s  court.ping  got ball 6 back
+PingRecipe, two groups:
+t=0.000 s  court.ping  hitting ball 1
+t=0.200 s  court.ping  got ball 2 back
+t=0.200 s  court.ping  hitting ball 3
+t=0.400 s  court.ping  got ball 4 back
+t=0.400 s  court.ping  hitting ball 5
+t=0.600 s  court.ping  got ball 6 back
+
+PingYield (your own yield), one group:
+t=0.000 s  court.ping  hitting ball 1
+t=0.100 s  court.ping  got ball 2 back
+t=0.100 s  court.ping  hitting ball 3
+t=0.200 s  court.ping  got ball 4 back
+t=0.200 s  court.ping  hitting ball 5
+t=0.300 s  court.ping  got ball 6 back
+PingYield, two groups:
+t=0.000 s  court.ping  hitting ball 1
+t=0.200 s  court.ping  got ball 2 back
+t=0.200 s  court.ping  hitting ball 3
+t=0.400 s  court.ping  got ball 4 back
+t=0.400 s  court.ping  hitting ball 5
+t=0.600 s  court.ping  got ball 6 back
+
+PingStateMachine (a plain forward), one group:
+t=0.000 s  court.ping  hitting ball 1
+t=0.100 s  court.ping  got ball 2 back
+t=0.100 s  court.ping  hitting ball 3
+t=0.200 s  court.ping  got ball 4 back
+t=0.200 s  court.ping  hitting ball 5
+t=0.300 s  court.ping  got ball 6 back
+PingStateMachine, two groups:
+t=0.000 s  court.ping  hitting ball 1
+t=0.200 s  court.ping  got ball 2 back
+t=0.200 s  court.ping  hitting ball 3
+t=0.400 s  court.ping  got ball 4 back
+t=0.400 s  court.ping  hitting ball 5
+t=0.600 s  court.ping  got ball 6 back
+</pre></details>
+
+<h2>Proof</h2>
+<div class='scroll'><table><thead><tr><th>What ran</th><th>Result</th><th>Note</th></tr></thead><tbody><tr><td>tests/test_live_io.py: the calls, the nine rules, the ping-pong facts in one group and in two, each behaviour both built and threaded</td><td class='ok'>124 passed</td><td>written before the code (commit f137d03); also 124 passed on Python 3.11 with nothing but numpy installed</td></tr><tr><td>tests/test_live_io_backends.py: the same rally on inproc and on dora, one group and two processes, lockstep (exact times) and real time, built and threaded; ten lockstep runs identical</td><td class='ok'>13 passed</td><td>no case skipped: the dora cases ran</td></tr><tr><td>tests/test_live_io_examples.py: every example runs, its README output is a real run, and every example recipe is built, not threaded</td><td class='ok'>9 passed</td><td></td></tr><tr><td>Every lane test (tests/, 593 cases)</td><td class='ok'>576 passed, 17 skipped, 0 failed</td><td>the skips are the suite&#x27;s own timing-tier and environment skips, none in the live_io files</td></tr><tr><td>kpi/conformance: CONTRACT section 5 on every backend</td><td class='ok'>34 passed, 4 skipped</td><td>same counts as main</td></tr><tr><td>kpi/contract: the equivalence gate</td><td class='ok'>16 passed</td><td>same as main</td></tr><tr><td>kpi/twin: ten seeded lockstep runs give identical output</td><td class='ok'>5 passed, 2 skipped</td><td>the two skips are its wall-clock twins, timing tier only; same as main</td></tr><tr><td>The other nine scoreboard suites (consumer, churn, golden, polyglot, facilities, attach, blackbox, miswire, validgraphs)</td><td class='ok'>220 passed, 17 skipped</td><td>each suite&#x27;s counts equal main&#x27;s</td></tr><tr><td>Scoreboard, default tier (kpi/score.py --skip-fallback-suite)</td><td class='ok'>vector and gates identical to main</td><td>[0.4, 0, 1, 0.2243, 1, 1, 0, 1, 1, 1, 1, 1]; equivalence, real-time hot path and lean core green; 61.467 if every gate were green, on both</td></tr><tr><td>The fallback-untouched gate&#x27;s suite</td><td class='bad'>NOT RUN</td><td>it needs two 8-shard cloud dispatches (about 3 h); so the scoreboard total reads 0 by its own rule, for main too. The gate&#x27;s byte and dependency checks pass.</td></tr><tr><td>Public names (kpi/surface.py --api)</td><td class='ok'>54 before, 54 after</td><td>live_io is a module, not a top-level name</td></tr><tr><td>First-party lines (criterion 7, already scoring 0)</td><td class='ok'>10,862 to 11,741</td><td>like_keras.live_io and its build step add 879 lines; the criterion&#x27;s zero point is 5,000, so its score does not move</td></tr><tr><td>kpi/</td><td class='ok'>untouched</td><td>git diff main -- kpi is empty</td></tr></tbody></table></div><p class='muted'>Run on 2026-12-02 on the workstation (bam-GPU, load average about 30), every dora case under a private dora in its own network namespace (kpi/run.py). Python 3.12.3 unless said. Lane box/live-io against main 54b4352.</p>
+
+<h2>Where this leaves you</h2>
+<h3>Done and proved</h3><ul><li><b>The module.</b> <code>like_keras.live_io</code>: <code>publish</code>, <code>read</code>, <code>wait_for</code> (<code>timeout=</code>, <code>where=</code>), <code>sleep</code>, <code>print</code>, and the back door with <code>.value</code> and <code>yield</code>. It sits above <code>forward</code>, so no backend changed.</li><li><b>The nine rules,</b> each decided, documented (CONTRACT section 15 A63, the examples' README) and held by tests written before the code: the table above names them.</li><li><b>Every backend.</b> The same rally gives the same balls at the same logical times on inproc and dora, in one group and in two processes, built and threaded; and the same balls in real time.</li><li><b>Seven examples,</b> each one line to run, their README generated from real runs and pinned by a test.</li><li><b>The cost,</b> from like_keras's own <code>metrics</code> port, on an idle machine and under load: the section above.</li></ul><h3>Decided for you (each can be undone)</h3><ul><li><b>Both ways of running a recipe ship: built by default, a thread when the build step cannot follow.</b> The brief said to ship whichever is correct on every backend; both are, and each covers what the other cannot. Undo: <code>@live_io(threaded=True)</code> on a step forces the thread; deleting <code>src/like_keras/_live_io_build.py</code> and the build branch of <code>_Plan._decide</code> makes it thread-only.</li><li><b><code>hand_over</code> stays the argument's name</b> (<code>yield</code> cannot name an argument). Undo: rename it in <code>LiveOut.publish</code> and <code>_publish</code>; the build step reads the name in one place (<code>_keeps_going</code>).</li><li><b>A recipe starts at the first step and runs once; a request that arrives mid-job waits, and only the newest is kept</b> (rule 3). Undo: none needed to get a server, it is a <code>while True:</code> in the recipe.</li><li><b>A late reply is told apart by <code>where=</code> and an id in the message</b> (rule 7); without <code>where=</code> the next arrival is taken, and a test pins that so it is no surprise. Undo: drop the <code>where</code> parameter.</li><li><b>A recipe may not have a queue input, and may not call <code>print</code>, <code>open</code>, <code>time.sleep</code> or the wall clock</b> (rules 2 and 6). Undo: remove a name from <code>REFUSED</code> in <code>_live_io_build.py</code>; the queue rule needs the backends to step a recipe every tick.</li><li><b>No top-level name.</b> It is <code>from like_keras.live_io import live_io</code>; the public-name count is 54 before and after. Undo: add <code>live_io</code> to <code>like_keras.__all__</code> with an amendment.</li><li><b>A small CI job, <code>measure-live-io</code>,</b> times the four ways on a GitHub runner whenever the recipe machinery changes. It is how the idle-machine numbers were taken. Undo: delete <code>.github/workflows/measure-live-io.yml</code>.</li><li><b>Landed on <code>main</code> and pushed</b> (the repository is already public). Undo: <code>git revert f137d03^..963f179</code> on main (five commits), as A63 says.</li></ul><h3>Left</h3><ul><li><b>The fallback gate's suite was not run.</b> It needs two 8-shard cloud dispatches (about 3 hours). Its byte and dependency checks pass, and the other three gates are green; by the scoreboard's own rule the total reads 0 until that suite runs, as it does for main.</li><li><b>Waiting for the first of several ports</b> (a status or a cancel). Today: a short timeout in a loop.</li><li><b>A queue input on a recipe,</b> and <b>C++ from a recipe.</b> The first needs the backends to step a recipe on every tick (the dora backend belongs to its own box); the rules are what would let a tool do the second.</li><li><b>Not from this work, seen on the way:</b> CI's <code>test</code> job has been red on <code>main</code> since the robot_msgs re-pin (PyPI's robot_msgs is older than 0.18, so nine test files fail to import there). And a rally on one thread needs a second Ping class (<code>PingLagged</code>), because <code>lagged=True</code> is refused across groups.</li></ul><h3>Needs you</h3><ul><li>Nothing blocks. Two picks you may want to overrule: the name <code>hand_over</code>, and keeping <code>live_io</code> out of the top-level names.</li></ul><h3>Deliberately not done</h3><ul><li><b>No mid-step delivery:</b> delivery stays one frame per sender step.</li><li><b>No change to <code>kpi/</code> or to the dora backend.</b></li><li><b>No audit.</b> Worth a <code>/llm-judge</code> if you want one: the build step rewrites source, which is the part most worth a second pair of eyes.</li></ul>
+</main><script>
+const colours = {"a state machine (today's API)": "#56606b", "your own yield (the back door)": "#0072b2", "a recipe, built (a generator underneath)": "#009e73", "a recipe, on a thread": "#d55e00"};
+document.querySelectorAll(".chart").forEach(chart => {
+  const rows = JSON.parse(document.getElementById("data-" + chart.dataset.key).textContent);
+  const metric = chart.querySelector('[data-role="metric"]'), scale = chart.querySelector('[data-role="scale"]');
+  const bars = chart.querySelector(".bars");
+  function draw() {
+    const name = metric.value, log = scale.value === "log";
+    const most = Math.max(...rows.map(row => row[name]), 1e-9), least = Math.max(0.01, Math.min(...rows.map(row => row[name])) / 2);
+    const share = value => log ? Math.log(Math.max(value, least) / least) / Math.log(most / least) : value / most;
+    bars.innerHTML = "";
+    for (const hz of [...new Set(rows.map(row => row.hz))]) {
+      const group = document.createElement("div"); group.className = "group";
+      group.innerHTML = `<div class="rate">${hz} Hz</div>` + rows.filter(row => row.hz === hz).map(row =>
+        `<div class="bar"><i style="width:${(share(row[name]) * 78).toFixed(1)}%;background:${colours[row.style]}"></i>` +
+        `<b>${name === "missed_pct" ? row[name].toFixed(2) + " % of ticks" : (row[name] >= 100 ? Math.round(row[name]).toLocaleString() : row[name].toFixed(1)) + " µs"}</b></div>`).join("");
+      bars.appendChild(group);
+    }
+  }
+  metric.onchange = scale.onchange = draw; draw();
+});
+</script></body></html>

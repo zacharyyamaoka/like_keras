@@ -1,0 +1,36 @@
+{
+ "verdict": "<b>A like_keras step can now be a pure function of inputs that belong together in time: the rule on the ports, <code>@synced</code> on the function, or no lead at all, over one mechanism.</b> It is on like_keras <code>main</code> (commits <code>1baef04</code> to <code>ae61159</code>, and the one that carries this page) as <code>like_keras.synced</code> and three <code>In</code> options, with four runnable examples. On a mock cell with a known truth it pairs a frame with the tool's position to 0.005 mm (interpolated), against 17 mm for the latest input like_keras had; the pairs are the same on inproc and dora. It only helps when a frame's stamp is its shutter time.",
+ "decision_surface": {
+  "Done and proved": [
+   "<b>The mechanism.</b> <code>lk.In(T, at=, match=, within=)</code>, <code>@synced</code> on <code>forward</code> or on an <code>on_&lt;input&gt;</code> callback, and <code>@synced(within=)</code> with no lead. Rules: <code>latest</code>, <code>nearest</code>, <code>interpolate</code>, or a function of your own (an exact match on a trigger's tag is example code in the tests).",
+   "<b>Every rule you asked to decide is decided and tested</b>, written before the code: the table above names the tests.",
+   "<b>Both backends, with a known truth.</b> tests/test_synced_backends.py asserts each rule's error bound and that inproc and dora give the same pairs, on the logical clock, rate-less and in real time. Green here and on a clean GitHub runner (Python 3.11 and 3.12, 192 tests, none skipped).",
+   "<b>Nothing missed between steps.</b> The same pairs at 100 Hz, at 10 Hz and with no rate, and ten runs identical.",
+   "<b>Four examples</b>, each one line to run, their README generated from real runs and pinned by a test."
+  ],
+  "Decided for you (each can be undone)": [
+   "<b>The names stand as approved:</b> <code>synced</code>, <code>at</code>, <code>match</code>, <code>within</code>. The decorator is <code>from like_keras.synced import synced</code>, not a top-level name (public names 54 before and after).",
+   "<b>A synced component's queues no longer gate each other</b> (CONTRACT section 5.2 gains a third rule): it steps when any synced input holds a message and reads each whole. That is the one change in a backend file (<code>inproc.Box</code>, which the dora host runs too). Undo: the revert in A65.",
+   "<b>Bounds:</b> 64 readings per matched input and 8 waiting leads unless <code>queue=</code> says otherwise. Undo: change <code>REMEMBERED</code> / <code>LEADS</code> in <code>synced.py</code>.",
+   "<b>A synced input on a <code>@live_io</code> step is refused</b>, with the fix: match in one component, wire it into the recipe.",
+   "<b><code>In.__init__</code> now takes 9 parameters</b> (the widest public signature was 7). Criterion 4's signature part already scored 0, so the scoreboard does not move.",
+   "<b>A CI job, <code>live-io-synced</code></b>, runs both features on both backends on a clean runner and fails on any skip. Undo: delete <code>.github/workflows/live-io-synced.yml</code>.",
+   "<b>Amendment number A65</b>: A64 was taken on main by the address and transport words while this was built.",
+   "<b>Landed on <code>main</code> and pushed.</b> Undo: <code>git revert 1baef04^..ae61159</code> on main."
+  ],
+  "Left": [
+   "<b>C++:</b> <code>lk::InOpts</code> has no <code>at</code> / <code>match</code> / <code>within</code>. The port spelling is the one C++ can share; the matching would be written again in the C++ runtime, without allocating on the real-time thread.",
+   "<b><code>interpolate</code> on robot_msgs' <code>JointState</code></b>: it has no <code>interpolate</code> method, so the rule is refused on it today (Pose and Transform have one). That is a robot_msgs change.",
+   "<b>The D435's stamp.</b> Frames stamped on arrival make every rule as wrong as a latest input. Worth more than any rule here; out of scope.",
+   "<b>The fallback gate's cloud suite</b> was not run (about 3 h on two cloud dispatches), as for every like_keras change today. The other three gates are green and the twelve numbers equal main's.",
+   "<b>Not from this work:</b> the use-case rate checks (<code>tests/test_usecases.py</code>) fail on this workstation at load average 70 to 120, on <code>main</code> as well (11 of 13 on one run). The repo's own <code>test</code> CI job is still red (PyPI's robot_msgs older than the pin); a proposal card for it is waiting."
+  ],
+  "Needs you": [
+   "Nothing blocks. One pick you may want to overrule: refusing <code>@synced</code> on a <code>@live_io</code> recipe rather than making them compose."
+  ],
+  "Deliberately not done": [
+   "<b>No change to <code>kpi/</code> or to <code>src/like_keras/backends/dora/</code>.</b>",
+   "<b>No audit.</b> Worth a <code>/llm-judge</code> if you want one: the change to when a component steps (section 5.2) is the part most worth a second pair of eyes."
+  ]
+ }
+}

@@ -140,8 +140,10 @@ def scoreboard(inproc: dict[str, dict], dora: dict[str, dict]) -> str:
                     f"</span></summary>{detail}</details></td><td class=n>{len(first['boxes'])}</td>{''.join(cells)}</tr>")
     return ('<table class="score"><tr><th rowspan=2>use case (open one for every box)</th><th rowspan=2 class=n>boxes</th>'
             '<th colspan=3>inproc: threads of one process</th><th colspan=3>dora: one OS process per <code>process=</code></th></tr>'
-            "<tr><th>communication</th><th class=n>processes</th><th class=n>slowest loop, % of asked</th>"
-            "<th>communication</th><th class=n>processes</th><th class=n>slowest loop, % of asked</th></tr>"
+            "<tr><th>communication</th><th class=n>processes</th>"
+            '<th class=n title="the slowest timed loop, as a share of the rate asked">slowest loop</th>'
+            "<th>communication</th><th class=n>processes</th>"
+            '<th class=n title="the slowest timed loop, as a share of the rate asked">slowest loop</th></tr>'
             + "".join(rows) + "</table>")
 
 
@@ -178,7 +180,9 @@ def ladder(report: dict) -> str:
                 parts.append(f'<rect x="{x}" y="{py}" width="{w}" height="{pill_h}" rx="6" class="box"/>')
                 parts.append(f'<text x="{x + 10}" y="{py + 18}" class="boxname">{esc(label)}</text>')
                 parts.append(f'<text x="{x + w - 8}" y="{py + 18}" class="measured">{measured}</text>')
-                where[leaf] = (x + w, py + pill_h / 2)
+                # (right edge, middle, centre, top, is the last box of its thread): an edge reaches the last box at
+                # its right edge and any other from above, so it never runs across a neighbour
+                where[leaf] = (x + w, py + pill_h / 2, x + w / 2, py, leaf == group["order"][-1])
                 x += w + 12
         y += height
     total = y + 10
@@ -189,13 +193,18 @@ def ladder(report: dict) -> str:
     arriving: dict[str, int] = {}
     for lane, edge in enumerate(edges):
         src_leaf, dst_leaf = edge["src"].rsplit(".", 1)[0], edge["dst"].rsplit(".", 1)[0]
-        (x1, y1), (x2, y2) = where[src_leaf], where[dst_leaf]
+        x1, y1, cx1, top1, last1 = where[src_leaf]
+        x2, y2, cx2, top2, last2 = where[dst_leaf]
         slot = arriving[dst_leaf] = arriving.get(dst_leaf, -1) + 1
-        y2 += (slot - 1) * 6  # several inputs of one box arrive one under the other
         x = gutter + 13 * lane
         spec = report.get("policies", {}).get(edge["dst"], "")
         style = "queue" if spec.startswith("queue") else "latest"
-        parts.append(f'<path d="M{x1},{y1} H{x} V{y2} H{x2 + 7}" class="edge {style}" marker-end="url(#arrow)">'
+        leave = f"M{x1},{y1} H{x}" if last1 else f"M{cx1},{top1} V{top1 - 5} H{x}"
+        if last2:
+            arrive = f"V{y2 + (slot - 1) * 6} H{x2 + 7}"  # several inputs of one box arrive one under the other
+        else:
+            arrive = f"V{top2 - 5 - 3 * slot} H{cx2 + 6 * slot} V{top2 - 1}"
+        parts.append(f'<path d="{leave} {arrive}" class="edge {style}" marker-end="url(#arrow)">'
                      f'<title>{esc(short(edge["src"]))} → {esc(short(edge["dst"]))} ({esc(spec)})</title></path>')
     legend = (f'<line x1="{left}" y1="{total + 8}" x2="{left + 40}" y2="{total + 8}" class="edge queue"/>'
               f'<text x="{left + 48}" y="{total + 12}" class="psub">queue: every message, one step each</text>'
@@ -275,7 +284,7 @@ code, pre { font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-si
 code { background:var(--code); padding:1px 5px; border-radius:4px; }
 pre { background:var(--code); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow-x:auto; line-height:1.45; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:12px 0; overflow-x:auto; }
-table { border-collapse:collapse; width:100%; font-size:13.5px; } table.score td:first-child { width:44%; } th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+table { border-collapse:collapse; width:100%; font-size:13.5px; } table.score { table-layout:fixed; } table.score th:first-child, table.score td:first-child { width:40%; } table.score th:nth-child(2), table.score td:nth-child(2) { width:6%; } th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
 th { font-weight:600; color:var(--muted); font-size:12.5px; } td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 td.low { color:var(--amber); font-weight:600; }
 .chip { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; }
@@ -288,7 +297,7 @@ table.boxes { margin:4px 0 10px; } table.boxes td, table.boxes th { padding:3px 
 .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
 .stat b { display:block; font-size:24px; line-height:1.2; } .stat span { color:var(--muted); font-size:12.5px; }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:12px; } @media (max-width:780px) { .pair { grid-template-columns:1fr; } }
-.pair h4 { margin-top:0; } .was { border-left:3px solid var(--red); padding-left:10px; } .now { border-left:3px solid var(--green); padding-left:10px; }
+.pair > div { min-width:0; } .pair pre { white-space:pre-wrap; overflow-wrap:anywhere; } .pair.stack { grid-template-columns:1fr; } .pair.stack pre { white-space:pre; overflow-wrap:normal; } .pair h4 { margin-top:0; } .was { border-left:3px solid var(--red); padding-left:10px; } .now { border-left:3px solid var(--green); padding-left:10px; }
 svg { width:100%; height:auto; min-width:760px; display:block; }
 svg .proc { fill:var(--proc); stroke:var(--line); } svg .pname { font:600 14px system-ui,sans-serif; fill:var(--fg); }
 svg .psub { font:11.5px system-ui,sans-serif; fill:var(--muted); } svg .rate { fill:var(--blue); }
@@ -303,8 +312,8 @@ ul { padding-left:20px; max-width:82ch; } li { margin:5px 0; }
 """
 
 
-def pair(was_title: str, was: str, now_title: str, now: str) -> str:
-    return (f'<div class="pair"><div class="was"><h4>{esc(was_title)}</h4><pre>{esc(was)}</pre></div>'
+def pair(was_title: str, was: str, now_title: str, now: str, stack: bool = False) -> str:
+    return (f'<div class="pair{" stack" if stack else ""}"><div class="was"><h4>{esc(was_title)}</h4><pre>{esc(was)}</pre></div>'
             f'<div class="now"><h4>{esc(now_title)}</h4><pre>{esc(now)}</pre></div></div>')
 
 
@@ -329,8 +338,8 @@ def page(inproc: dict[str, dict], dora: dict[str, dict], logs: pathlib.Path | No
 <h1>Every like_keras use case now runs on both backends, each loop at its own rate in its own process</h1>
 <p class="lede">{len(set(inproc) | set(dora))} consumers were wired as mock systems (boxes that only declare ports, sleep
 their work and send random messages) and run on <code>inproc</code> and on <code>dora</code>. The communication is right in
-{right} of {runs} runs. In {rate_only} of them a 1 kHz Python loop held less than 90 % of its rate as a dora process on a
-workstation at load average 30 or more; every loop up to 500 Hz held its rate.</p>
+{right} of {runs} runs. In {rate_only} of them a 1 kHz Python loop held less than 90 % of its rate as a dora process, on a
+workstation at load average 27 or more; every loop up to 500 Hz held its rate on both.</p>
 <div class="stats">
 <div class="stat"><b>{right} / {runs}</b><span>runs where every box stepped, every wired input received, every process stopped cleanly</span></div>
 <div class="stat"><b>{max(processes(report) for report in dora.values())}</b><span>OS processes in the widest dora run, started in {max(starts):.2f} s or less</span></div>
@@ -351,14 +360,16 @@ The numbers in green are what each box measured on its own clock in the dora run
 <h2>All use cases</h2>
 <p>Each row is one consumer in the codebase, as its wiring and its placement. The same seven checks run on both backends:
 rates on the box's own clock, delivery counted by the receiver, a clean stop in every process, <code>metrics</code> and
-<code>health</code> reaching a tap in another process, the process count, and nothing left running.</p>
+<code>health</code> reaching a tap in another process, the process count, and nothing left running. "Slowest loop" is
+the slowest timed loop as a share of the rate asked.</p>
 <div class="card">{scoreboard(inproc, dora)}</div>
 
-<h2>Fast loops: a thread holds 1 kHz, a Python dora process does not on a busy machine</h2>
-<p>A Python loop as a dora process also encodes and decodes every frame under the GIL, and the cores were
-oversubscribed (load average 30 to 37 on 24 cores, the rack powered). A loop this fast belongs in C++
-(<code>lk.native</code>): it runs outside the GIL at a real-time priority. Shortening the GIL switch interval was tried and
-made it worse (633 to 765 Hz against 862 to 936 Hz).</p>
+<h2>Fast loops: everything to 500 Hz held its rate; 1 kHz Python loops slip on a busy machine</h2>
+<p>Measured with the workstation at load average 27 to 37 on 24 cores and the rack powered. As threads, 1 kHz Python
+loops held 925 to 999 Hz. As dora processes they held 740 to 998 Hz across the day's runs: such a process also
+encodes and decodes every frame under the GIL, and five boxes in one 1 kHz loop were the slowest. A loop this fast
+belongs in C++ (<code>lk.native</code>), which runs outside the GIL at a real-time priority. Shortening the GIL switch
+interval was tried and made it worse (633 to 765 Hz against 862 to 936 Hz). Not measured on a quiet host.</p>
 <div class="card">{fast_loops(inproc, dora)}</div>
 
 <h2>What was broken, and what it does now</h2>
@@ -373,7 +384,9 @@ lines, and the dataflow is stopped.</p>
 <h3>3. No deployment could start on this workstation's always-on dora</h3>
 <p>Its daemon runs as <code>--machine-id ubuntu</code>, and dora only gives such a daemon the nodes deployed to that id.
 A process placed without <code>host=</code> now runs on this machine's daemon whatever it is called, and so does the
-gateway. Proved end to end in a private namespace with a daemon named <code>ubuntu</code>; not yet run on the real one.</p>
+gateway. Proved in a private namespace with a daemon named <code>ubuntu</code>, then on the real one: the customer app
+(10 Hz) first, then the pick loop, with no <code>host=</code> anywhere. Both stopped cleanly and <code>netbelt</code> kept
+running beside them.</p>
 {pair("before (lk_dora_rs_agent feedback, 2026-11-28)", notes["was_named"], "now", notes["now_named"])}
 <h3>4. Over dora a message subclass lost its own fields, silently</h3>
 <p>A Customer App <code>CommandRequest</code> sent on a <code>UserRequest</code> port arrived as a plain
@@ -383,17 +396,30 @@ gateway. Proved end to end in a private namespace with a daemon named <code>ubun
 <p>Discovery let the <code>ImportError</code> out. It now skips that catalogue and names it if a lookup then fails.
 This was one of the tests already red on <code>main</code>.</p>
 <h3>6. <code>dep.summary()</code> described one thread stepping everything</h3>
-{pair("before: the placed pick loop", notes["was_summary"], "now", summary)}
+{pair("before: the placed pick loop", notes["was_summary"], "now", summary, stack=True)}
+<h3>7. Two field shapes robot_msgs added had no wire layout at all</h3>
+<p>A fixed-length tuple (<code>Excitation.band: tuple[float, float]</code>) and a field that holds one message or several
+(<code>Condition.record</code>) were refused by the codec, so no message holding one could cross a thread. Seven lane
+tests were red on <code>main</code> for it. Both now round-trip.</p>
 <h3>Smaller ones</h3>
 <ul><li>Asking a System for a child it lacks now lists its children (they are named by their variable).</li>
 <li>A taken exposed name says how to expose it under another; it used to tell the author to rename an <code>add()</code>.</li>
 <li><code>stop()</code> after a failed start no longer waits 15 s for nodes that never ran.</li>
 <li>With no dora coordinator answering, <code>start()</code> says so and names both fixes (<code>dora up</code>,
-<code>with dora.up():</code>).</li></ul>
+<code>with dora.up():</code>).</li>
+<li>A coordinator and daemon started by <code>dora.up()</code> die with the process that started them. 30 coordinators
+from test runs of 2026-11-28 and 29 were still alive on the workstation; the ruler's own fixture has the same leak and
+is not fixed (it is frozen).</li></ul>
 
-<h2>The suites, against untouched main</h2>
-<p>{esc(notes.get("suites", ""))}</p>
+<h2>Main was already red: robot_msgs had moved under it</h2>
+<p>like_keras carries robot_msgs types on the wire, and robot_msgs is an editable path dependency. Between 2026-11-27
+and 12-01 it went from 0.8.0 to 0.18.0 and added <code>ServoCommand.mode</code>, <code>ServoState.truth</code> and
+<code>ServoCommand.d_axis_current</code>. Nothing here followed: the committed C++ views were stale, the ruler's
+golden bytes had the old layouts, and native boxes built from the old headers were refused. Nothing noticed, because
+the ruler runs only when someone runs it. Contract amendment A62 re-pins all three; the independent golden and the
+codec agree bit for bit.</p>
 <div class="card">{suites(logs)}</div>
+<p class="muted">{esc(notes.get("suites", ""))}</p>
 
 <h2>Friction found while wiring, not built</h2>
 <ul>{''.join(f'<li>{item}</li>' for item in notes.get("friction", []))}</ul>

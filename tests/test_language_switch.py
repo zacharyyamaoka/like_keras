@@ -1,4 +1,4 @@
-"""CONTRACT §15 A63, the language line: `lk.Deployment(system, ..., bind=None, *, language=None, strict=False)`.
+"""CONTRACT §15 A66, the language line: `lk.Deployment(system, ..., bind=None, *, language=None, strict=False)`.
 
 One line switches a deployment between each node's Python reference and its C++ side (Zach, 2026-12-02: "With 1 click
 I want to be able to switch between running the code stack in cpp or python ... for the same inputs we get the same

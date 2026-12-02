@@ -1,5 +1,7 @@
-"""Deployment: where components run (CONTRACT §4.4). Each `place()` call is one group, one thread; each distinct
-`process` one OS process (collapsed into this one under `inproc`); the backend carries what crosses.
+"""Deployment: where components run (CONTRACT §4.4, §15 A64). A component's address is a computer, a process and a
+thread: each `place()` call is one thread (calls naming the same `thread=` share it), each distinct `process` one OS
+process (every one a thread of this one under `one_process=True`, the inproc backend); the transport carries what
+crosses between processes.
 
 `describe()` and `start()` run every check of §4.3 first and raise one ValueError listing every failure (the texts
 are system.PROBLEMS), then `describe()` returns the plan as JSON-ready data: the device datasheet.
@@ -69,11 +71,12 @@ RESERVED_CPUS = [22]
 
 @dataclass
 class Group:
-    """One place() call: one thread running its components in the derived order (CONTRACT §5.1, §5.3)."""
+    """One thread running its components in the derived order (CONTRACT §5.1, §5.3): one place() call, or every
+    call naming the same `thread=` (A64)."""
 
     leaves: list[Component]
     process: str = "main"
-    host: str | None = None
+    host: str | None = None  # the computer (A64: `computer=` on place(); `host=` is its old word)
     hz: float | None = None
     cpus: list[int] | None = None
     fifo: int | None = None
@@ -81,6 +84,8 @@ class Group:
     order: list[Component] = field(default_factory=list)
     language: str = "python"
     key: int = 0  # which place() call made it (its index): a live change keeps a running group by this key (A56)
+    # WHY last, with a default: a transport's host process builds a Group positionally from its plan (its host.py)
+    thread: str = ""  # its name (A64): given as place(thread=...), else made up by _thread_names
 
 
 @dataclass
@@ -172,20 +177,28 @@ class Deployment(System):
         realtime: bool = True,
         bind: Mapping[type[Component] | str, Component] | None = None,
         *,
-        language: str | Mapping[str, str] | Any | None = None,
-        strict: bool = False,
         robot: Robot | None = None,
         scene: object | None = None,
         recorder: Component | None = None,
+        transport: str | None = None,
+        one_process: bool | None = None,
+        language: str | Mapping[str, str] | Any | None = None,
+        strict: bool = False,
     ) -> None:
         """`Deployment(robot=Robot(hw=..., mind=...), scene=..., recorder=...)` (A60), or the old form
         `Deployment(system)`: any System (or one component) in the robot slot under its own name.
+
+        `transport` (A64) names what carries messages between processes, by its backend's module name (the known
+        ones are listed when a name is refused). `one_process=True` is the test switch: every process runs as a
+        thread of this one, with the same ports and copies (`one_process=False`: each process its own, on the one
+        transport like_keras knows; refused, naming them, once it knows several). Give one of the two, or neither:
+        then `backend=`, their old word, decides (inproc unless given), exactly as before.
 
         `bind` (P5) chooses what runs in place of a role or a node: `{Arm: TwinArm(), "arm": lk.native(SO)}`. A
         class key binds every node of that class, a node path (`"arm"`, `"arm.io"`) one node and wins; a value is a
         template, so each Deployment builds its own instance (a System value is used as given).
 
-        `language` (A63) asks each node for its Python reference or its C++ side: "python" | "cpp" | a mapping by
+        `language` (A66) asks each node for its Python reference or its C++ side: "python" | "cpp" | a mapping by
         node path (`{"*": "cpp", "arm.io": "python"}`, nearest dotted ancestor wins) | an object with
         `choose(node_path, "module:qualname")` (robot_msgs' `Language`). `bind` wins. A node asked for C++ that keeps
         its Python reference says why in describe(); `strict=True` makes each such node a problem of describe()/start().
@@ -198,7 +211,8 @@ class Deployment(System):
         if (system is None) == (robot is None):
             raise TypeError(f"Deployment(...) takes one robot (at {at}): Deployment(robot=Robot(hw=..., mind=...)), or "
                             "the old form Deployment(system); not both, not neither")
-        line = _line(language)  # A63: a word outside python|cpp is refused here, before anything is adopted
+        backend = _carrier(backend, transport, one_process, at)
+        line = _line(language)  # A66: a word outside python|cpp is refused here, before anything is adopted
         self.__dict__["_lk_legacy"] = system
         given = {"scene": scene, "recorder": recorder, **({} if robot is None else {"robot": robot})}
         super().__init__("deployment", **given)  # A58: a System; A60: the robot is its child, in a slot
@@ -215,7 +229,7 @@ class Deployment(System):
         # and in a test; which implementation runs is this deployment's one line. `cell.arm` reads the bound one.
         self._binds = None if bind is None else dict(bind)
         self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._binds or {}, self._at)
-        # A63: the language line, after bind (bind wins per node); for None and "python" nothing changes, hash included
+        # A66: the language line, after bind (bind wins per node); for None and "python" nothing changes, hash included
         swaps, self._asked, refused = _choose(system, line, strict, self._bound, self._at)
         self._swaps += swaps
         self._bound.update({id(node): implementation for _, _, node, implementation in swaps})
@@ -358,21 +372,36 @@ class Deployment(System):
             return None
         return problem("scenario_real", system=path(self._system), children=", ".join(real), at=self._at)
 
+    # WHY three words, one per dimension of an address (Zach, 2026-12-02, picking "A. Address": "it just tells you
+    # basically where it runs", "I prefer to just have like different dimensions for each thing and make them very
+    # clear ... we don't want to tangle things together"): `computer=` (was `host=`), `process=`, and a named
+    # `thread=` (a group had no name). `host=` stays as the old word: open lanes and the frozen kpi ruler use it.
     def place(
         self,
         *components: Component,
         process: str = "main",
-        host: str | None = None,
+        computer: str | None = None,
+        thread: str | None = None,
         hz: float | None = None,
         cpus: Sequence[int] | None = None,
         fifo: int | None = None,
+        host: str | None = None,
     ) -> Deployment:
-        """One group: these components on one thread, in `process` (on `host`), stepping at `hz` (or, without hz,
-        once per message on a queue input). `cpus` and `fifo` apply to a native group's real-time thread."""
+        """Where these components run: on `computer` (None: this one), in `process`, on one `thread`, stepped in
+        order at `hz` (or, without hz, once per message on a queue input). Calls naming the same `thread` are one
+        thread, in call order, and must agree on everything else; an unnamed call is a thread of its own, its name
+        made up. `cpus` and `fifo` apply to a native thread's real-time scheduling. `host=` is the old word for
+        `computer=`."""
+        at = site()
+        if host is not None and computer is not None and host != computer:
+            raise ValueError(f"place(computer={computer!r}, host={host!r}) (at {at}): host= is the old word for "
+                             "computer=, and these name two computers. Fix: give computer= alone")
+        if thread is not None and not (isinstance(thread, str) and thread):
+            raise ValueError(f"place(thread={thread!r}) (at {at}): a thread's name is a non-empty string. Fix: "
+                             'thread="control", or no thread= for a thread of its own')
         cpus = None if cpus is None else list(cpus)
-        self._places.append(
-            (components, {"process": process, "host": host, "hz": hz, "cpus": cpus, "fifo": fifo}, site())
-        )
+        where = {"process": process, "host": host if computer is None else computer, "thread": thread}
+        self._places.append((components, {**where, "hz": hz, "cpus": cpus, "fifo": fifo}, at))
         return self
 
     def record(self, path: str | os.PathLike, *ports: PortRef) -> Deployment:
@@ -567,19 +596,35 @@ class Deployment(System):
         for leaf in found.leaves:  # the logger carries the path its component has in this deployment
             leaf.log.name = path(leaf)
         if not self._places:
-            return [Group(list(found.leaves), at="no place() call: one group, no hz")]
+            return [Group(list(found.leaves), at="no place() call: one group, no hz", thread="main")]
         known, placed, groups = {id(leaf) for leaf in found.leaves}, {}, []
-        for key, (components, options, at) in enumerate(self._places):
-            groups.append(Group([], **options, at=at, key=key))
+        named: dict[str, Group] = {}
+        spoken: dict[str, tuple[str, str]] = {}  # thread name -> (language, at) of its first place() holding a leaf
+        for key, ((components, options, at), name) in enumerate(zip(self._places, _thread_names(self._places))):
             bound = [self._bound.get(id(component), component) for component in components]  # a role: what runs
-            for leaf in (leaf for component in bound for leaf in leaves_of(component)):
+            leaves = [leaf for component in bound for leaf in leaves_of(component)]
+            language = "native" if any(leaf._lk_language == "native" for leaf in leaves) else "python"
+            group = named.get(name)
+            if group is None:
+                group = named[name] = Group([], **{**options, "thread": name}, at=at, key=key)
+                groups.append(group)
+            else:  # A64: a second place() on a named thread joins it, and must say the same about where and how
+                differs = [f"{_WORD.get(word, word)} {getattr(group, word)!r} there, {options.get(word)!r} here"
+                           for word in _THREAD_AGREES if getattr(group, word) != options.get(word)]
+                if leaves and name in spoken and spoken[name][0] != language:
+                    differs.append(f"language {spoken[name][0]} at {spoken[name][1]}, {language} here")
+                if differs:
+                    failures.append(problem("thread", thread=name, first=group.at, at=at, differs="; ".join(differs)))
+            if leaves:
+                spoken.setdefault(name, (language, at))
+            for leaf in leaves:
                 if id(leaf) not in known:
                     failures.append(problem("foreign_leaf", child=path(leaf), system=path(self._system), at=at))
                 elif id(leaf) in placed:
                     failures.append(problem("placed_twice", child=path(leaf), first=placed[id(leaf)], at=at))
                 else:
                     placed[id(leaf)] = at
-                    groups[-1].leaves.append(leaf)
+                    group.leaves.append(leaf)
         failures += [
             problem("never_placed", child=path(leaf), at=leaf._lk.site)
             for leaf in found.leaves
@@ -612,6 +657,74 @@ class Deployment(System):
             for edge in (edge for edge, crosses in crossing.items() if crosses):
                 add(PortRef(edge.src, edge.src_port), f"{path(edge.src)}.{edge.src_port}", False)
         return list(chosen.values())
+
+
+# ---------------------------------------------------------------- the address and the transport (CONTRACT §15 A64)
+
+_THREAD_AGREES = ("process", "host", "hz", "cpus", "fifo")  # what every place() on one named thread must say alike
+_WORD = {"host": "computer"}  # a Group field, as the user says it
+
+
+def _thread_names(places: list[tuple[tuple[Component, ...], dict[str, Any], str]]) -> list[str]:
+    """Each place() call's thread name: the one given, else its first component's name (`camera`), with the call's
+    index added when a given name or an earlier made-up one has it (`camera-3`), so an unnamed call never joins
+    another thread. WHY the component's name, not a number: the read-back (describe, the viewers' boxes) is read
+    by a person, and an unnamed place() of one component is that component's thread."""
+    given = {options.get("thread") for _, options, _ in places} - {None}
+    taken, names = set(given), []
+    for key, (components, options, _) in enumerate(places):
+        name = options.get("thread")
+        if name is None:
+            first = getattr(getattr(components[0], "_lk", None), "name", None) if components else None
+            name = first or "thread"
+            while name in taken:
+                name += f"-{key}"
+            taken.add(name)
+        names.append(name)
+    return names
+
+
+def _transports() -> list[str]:
+    """The backends that carry messages between processes, by module name (every backend but inproc), unimported."""
+    return sorted(module.name for module in pkgutil.iter_modules(backends.__path__)
+                  if not module.name.startswith("_") and module.name != inproc.NAME)
+
+
+def _carrier(backend: ModuleType, transport: str | None, one_process: bool | None, at: str) -> ModuleType:
+    """The backend module a Deployment runs on: what `transport=` or `one_process=` says, else `backend=` as given.
+    WHY `backend=` keeps deciding when neither new word is given: eight open lanes and the frozen kpi ruler use it,
+    and the default (inproc) must not flip (A64)."""
+    if transport is not None and one_process is not None:
+        raise ValueError(f"Deployment(transport={transport!r}, one_process={one_process!r}) (at {at}): give one of "
+                         "the two. transport= names what carries messages between processes; one_process=True runs "
+                         "every process as a thread of this one, so nothing carries them")
+    if transport is None and one_process is None:
+        return backend
+    if transport is not None:
+        known = _transports()
+        if transport == inproc.NAME:
+            raise ValueError(f"transport={transport!r} (Deployment at {at}): inproc carries nothing between processes"
+                             f". Fix: one_process=True runs every process as a thread of this one; known transports: "
+                             f"{', '.join(known)}")
+        if not isinstance(transport, str) or transport not in known:
+            raise ValueError(f"transport={transport!r} (Deployment at {at}) is not a transport like_keras knows. "
+                             f"Known: {', '.join(known) or 'none'}. Fix: transport= one of them, or one_process=True "
+                             "to run every process as a thread of this one")
+        chosen, word = getattr(backends, transport), f"transport={transport!r}"
+    else:
+        word = f"one_process={one_process!r}"
+        if one_process:
+            chosen = inproc
+        else:  # WHY no default named here: which transport is the backends' business (criterion 6); one known = it
+            known = _transports()
+            if len(known) != 1:
+                raise ValueError(f"Deployment({word}) (at {at}): say which transport carries messages between the "
+                                 f"processes. Fix: transport= one of: {', '.join(known) or 'none installed'}")
+            chosen = getattr(backends, known[0])
+    if backend is not inproc and backend is not chosen:  # backend= given too (its default is inproc), and it differs
+        raise ValueError(f"Deployment(backend={getattr(backend, 'NAME', backend)}, {word}) (at {at}): backend= is the "
+                         f"old word, and the two say different things. Fix: give {word} alone")
+    return chosen
 
 
 # ---------------------------------------------------------------- bindings (P5: roles and bindings)
@@ -667,7 +780,7 @@ def _resolve(top: System, bind: dict, at: str):
 
 
 def _line(language) -> str | dict[str, str] | Any | None:
-    """The language line as given, every word checked (A63): None and "python" ask nothing of anyone."""
+    """The language line as given, every word checked (A66): None and "python" ask nothing of anyone."""
     if language is None or isinstance(language, str):
         return None if language is None or implementations.word(language) == "python" else language
     if isinstance(language, Mapping):
@@ -708,7 +821,7 @@ def _choose(top: System, line, strict: bool, bound: dict, at: str):
                 continue
             target, why = implementations.find(reference, asked, installed)
         if asked == "python" and not target:
-            continue  # WHY no row: asked python changes nothing on the sheet (A63)
+            continue  # WHY no row: asked python changes nothing on the sheet (A66)
         implementation = None
         if target:
             implementation, misfit = _language_side(target, node, arguments)
@@ -853,13 +966,21 @@ def _check_group(group: Group, edges: list[Edge], backend: ModuleType) -> list[s
     if group.hz is not None and not (isinstance(group.hz, (int, float)) and math.isfinite(group.hz) and group.hz > 0):
         failures.append(problem("hz", child=children, hz=group.hz, at=at))
     if group.host is not None and "host" not in backend.CAPABILITIES:
-        failures.append(problem("host", host=group.host, backend=backend.NAME, at=at))
+        failures.append(problem("host", host=group.host, backend=backend.NAME, transports=", ".join(_transports()),
+                                at=at))
     if group.fifo is not None and not (isinstance(group.fifo, int) and 1 <= group.fifo <= 99):
         failures.append(problem("fifo", fifo=group.fifo, at=at))
     if group.cpus is not None and set(group.cpus) & set(RESERVED_CPUS):
         failures.append(problem("reserved_cpu", cpus=group.cpus, reserved=RESERVED_CPUS, at=at))
     if group.cpus is not None and any(not 0 <= cpu < cpu_count for cpu in group.cpus):
         failures.append(problem("cpu_count", cpus=group.cpus, last=cpu_count - 1, at=at))
+    for leaf in group.leaves:
+        live = getattr(type(leaf), "_lk_live", None)  # a step written as a recipe (like_keras.live_io, §15 A63)
+        if live is not None:
+            failures += live.check(leaf, group.hz is None, at)
+        sync = getattr(type(leaf), "_lk_sync", None)  # inputs that belong together in time (like_keras.synced, A65)
+        if sync is not None:
+            failures += sync.check(leaf)
     return failures + _derive_order(group, edges)
 
 
@@ -896,7 +1017,7 @@ def _derive_order(group: Group, edges: list[Edge]) -> list[str]:
         )
         if any(ports[name].queue for name in type(leaf)._lk_ins) or upstream & steppable:
             steppable.add(id(leaf))
-        elif leaf._lk_language == "python":
+        elif leaf._lk_language == "python" and getattr(type(leaf), "_lk_live", None) is None:  # live_io: said above
             kind = "never_steps" if type(leaf)._lk_ins else "source"
             failures.append(problem(kind, child=path(leaf), first=leaf._lk.site, at=group.at))
     return failures
@@ -1210,7 +1331,7 @@ class Live:
                 leaf._lk.live = None
 
 
-_OPTIONS = {"process": "main", "host": None, "hz": None, "cpus": None, "fifo": None}
+_OPTIONS = {"process": "main", "host": None, "thread": None, "hz": None, "cpus": None, "fifo": None}
 
 
 def _systems(top: System) -> list[System]:
@@ -1398,21 +1519,42 @@ def _datasheet(
             else "slot"
         )
 
+    def across(edge: Edge) -> str:
+        """What the wire crosses, in plain words, as written (A64): the outermost boundary of the two addresses.
+        WHY computer only with a process: one process runs on one computer (a backend starts it on its first
+        group's), so two computers in one process read as the threads they are. WHY language under process: a
+        wire between languages in one process (inproc's mixed_process) is a thread hand-over through the C ABI;
+        between processes the transport carries it whatever the languages."""
+        source, target = group_of[id(edge.src)], group_of[id(edge.dst)]
+        if source is target:
+            return "same thread"
+        if source.process != target.process:
+            return "across computers" if source.host != target.host else "across processes"
+        return "across languages" if source.language != target.language else "across threads"
+
     def leaf_sheet(leaf: Component) -> dict[str, Any]:
         impl = getattr(type(leaf), "_lk_impl", f"{type(leaf).__module__}:{type(leaf).__qualname__}")
         params = json.loads(json.dumps(leaf._lk_params(), default=str))
         ports = {name: _port_sheet(port) for name, port in type(leaf)._lk_ports.items()}
+        sync = getattr(type(leaf), "_lk_sync", None)  # each synced input's rule (like_keras.synced, §15 A65)
+        for name, rule in (sync.sheet().items() if sync is not None else ()):
+            ports[name]["synced"] = rule
         sheet = {"impl": impl, "language": leaf._lk_language, "params": params, "ports": ports}
         if bound is not None:  # P5: what was bound here and by which key; v0's sheet (no bind=) is unchanged
             sheet.update(bound.get(id(leaf), {"bound_by": "default"}))
-        sheet.update((asked or {}).get(id(leaf), {}))  # A63: asked, why (and a swapped node's role, bound_by)
+        sheet.update((asked or {}).get(id(leaf), {}))  # A66: asked, why (and a swapped node's role, bound_by)
         return sheet
 
     ignored = [group for group in plan.groups if group.language == "python" and (group.fifo or group.cpus)]
+    carrier = {"name": backend.NAME, "version": backend.VERSION, "capabilities": list(backend.CAPABILITIES)}
     sheet = {
         "like_keras": VERSION,
         "abi": ABI,
-        "backend": {"name": backend.NAME, "version": backend.VERSION, "capabilities": list(backend.CAPABILITIES)},
+        "backend": carrier,
+        # A64: the same, under the word that says what it is: what carries messages between processes. And whether
+        # every process runs as a thread of this one (no "processes" capability: inproc), so no transport carries them
+        "transport": {**carrier, "capabilities": list(backend.CAPABILITIES)},
+        "one_process": "processes" not in backend.CAPABILITIES,
         "system": path(plan.system),
         "components": {path(leaf): leaf_sheet(leaf) for leaf in plan.graph.leaves},
         "edges": [
@@ -1420,6 +1562,7 @@ def _datasheet(
                 "src": f"{path(edge.src)}.{edge.src_port}",
                 "dst": f"{path(edge.dst)}.{edge.dst_port}",
                 "crosses": plan.crossing[edge] or "none",
+                "across": across(edge),
                 "transport": transport(edge),
                 "at": edge.at,
             }
@@ -1429,6 +1572,8 @@ def _datasheet(
             {
                 "process": group.process,
                 "host": group.host,
+                "computer": group.host,  # A64: `host` is its old word, kept
+                "thread": group.thread,
                 "language": group.language,
                 "hz": group.hz,
                 "cpus": group.cpus,

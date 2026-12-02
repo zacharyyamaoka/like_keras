@@ -325,3 +325,43 @@ def test_a_subclass_sent_on_a_port_arrives_whole(backend_name, tmp_path, request
     got = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     assert len(got) >= 20, f"the reader got {len(got)} messages"
     assert {(row["kind"], row["verb"]) for row in got} == {("Command", "pause")}, got[:3]
+
+
+def test_a_dora_started_by_up_dies_with_the_process_that_started_it():
+    """`dora.up()` starts a coordinator and a daemon in a session of their own. A launcher that is killed (a timeout,
+    the OOM killer) never reaches `down()`, and they must not outlive it: 30 coordinators of 2026-11-28/29 test runs
+    were still alive on the workstation four days later, each in a network namespace of its own."""
+    import shutil
+    import signal
+    import subprocess
+    import sys
+
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        pytest.skip("bwrap is not installed: no private network namespace for a second dora")
+    script = ("import os, signal, sys\n"
+              "from like_keras.backends import dora\n"
+              "started = dora.up()\n"
+              "print(started.coordinator.pid, started.daemon.pid, flush=True)\n"
+              "os.kill(os.getpid(), signal.SIGKILL)\n")
+    # WHY no --unshare-pid here: inside a pid namespace everything dies with it, which would hide the leak
+    command = [bwrap, "--dev-bind", "/", "/", "--unshare-net", "--die-with-parent", "--", sys.executable, "-c", script]
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, env=environment)
+    pids = [int(word) for word in done.stdout.split()]
+    assert len(pids) == 2, done.stdout + done.stderr[-2000:]
+
+    def alive(pid: int) -> bool:
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as file:
+                return b"dora" in file.read()
+        except OSError:
+            return False
+
+    deadline = time.monotonic() + 10.0
+    while any(alive(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    left = [pid for pid in pids if alive(pid)]
+    for pid in left:  # never leave them behind, whatever the verdict
+        os.kill(pid, signal.SIGTERM)
+    assert not left, f"the coordinator / daemon {left} outlived the process that started them"

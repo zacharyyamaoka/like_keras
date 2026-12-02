@@ -1,0 +1,253 @@
+{
+ "when": "2026-12-02 10:06:21 MST",
+ "host": "bam-GPU",
+ "cores": 24,
+ "python": "3.12.3",
+ "load_before": 28.3,
+ "load_after": 30.7,
+ "seconds": 4.0,
+ "repeats": 5,
+ "runs_as": {
+  "a state machine (today's API)": "a plain forward",
+  "your own yield (the back door)": "your own yield",
+  "a recipe, built (a generator underneath)": "generator",
+  "a recipe, on a thread": "thread"
+ },
+ "real_time": [
+  {
+   "style": "a state machine (today's API)",
+   "hz": 100,
+   "repeats": 5,
+   "p50_us": 6.893009413033724,
+   "p99_us": 14.708028174936771,
+   "worst_us": 540.4330440796912,
+   "late_p99_us": 196.3539980351925,
+   "missed": [
+    2,
+    4,
+    0,
+    0,
+    0
+   ],
+   "ticks": [
+    401,
+    400,
+    400,
+    400,
+    401
+   ],
+   "missed_total": 6,
+   "ticks_total": 2002
+  },
+  {
+   "style": "a state machine (today's API)",
+   "hz": 1000,
+   "repeats": 5,
+   "p50_us": 2.8150388970971107,
+   "p99_us": 8.606992196291685,
+   "worst_us": 530.4730148054659,
+   "late_p99_us": 160.07199883460999,
+   "missed": [
+    62,
+    7,
+    177,
+    0,
+    183
+   ],
+   "ticks": [
+    4001,
+    4001,
+    4002,
+    4001,
+    4001
+   ],
+   "missed_total": 429,
+   "ticks_total": 20006
+  },
+  {
+   "style": "your own yield (the back door)",
+   "hz": 100,
+   "repeats": 5,
+   "p50_us": 22.833002731204033,
+   "p99_us": 44.77601032704115,
+   "worst_us": 251.84103287756443,
+   "late_p99_us": 239.7900098003447,
+   "missed": [
+    0,
+    3,
+    0,
+    0,
+    4
+   ],
+   "ticks": [
+    401,
+    401,
+    401,
+    401,
+    401
+   ],
+   "missed_total": 7,
+   "ticks_total": 2005
+  },
+  {
+   "style": "your own yield (the back door)",
+   "hz": 1000,
+   "repeats": 5,
+   "p50_us": 9.076960850507021,
+   "p99_us": 29.906979762017727,
+   "worst_us": 3981.0449816286564,
+   "late_p99_us": 153.16304052248597,
+   "missed": [
+    82,
+    1,
+    67,
+    3,
+    168
+   ],
+   "ticks": [
+    4001,
+    4001,
+    4001,
+    4000,
+    4000
+   ],
+   "missed_total": 321,
+   "ticks_total": 20003
+  },
+  {
+   "style": "a recipe, built (a generator underneath)",
+   "hz": 100,
+   "repeats": 5,
+   "p50_us": 32.281968742609024,
+   "p99_us": 93.98901602253318,
+   "worst_us": 27032.72202052176,
+   "late_p99_us": 167.32205403968692,
+   "missed": [
+    7,
+    0,
+    1,
+    0,
+    0
+   ],
+   "ticks": [
+    401,
+    401,
+    401,
+    401,
+    400
+   ],
+   "missed_total": 8,
+   "ticks_total": 2004
+  },
+  {
+   "style": "a recipe, built (a generator underneath)",
+   "hz": 1000,
+   "repeats": 5,
+   "p50_us": 10.198971722275019,
+   "p99_us": 26.510970201343298,
+   "worst_us": 1566.1409706808627,
+   "late_p99_us": 103.66801870986819,
+   "missed": [
+    128,
+    0,
+    3,
+    29,
+    14
+   ],
+   "ticks": [
+    4001,
+    4001,
+    4001,
+    4001,
+    4001
+   ],
+   "missed_total": 174,
+   "ticks_total": 20005
+  },
+  {
+   "style": "a recipe, on a thread",
+   "hz": 100,
+   "repeats": 5,
+   "p50_us": 67.9700169712305,
+   "p99_us": 250.03799237310886,
+   "worst_us": 65022.594993934035,
+   "late_p99_us": 136.02699618786573,
+   "missed": [
+    0,
+    18,
+    5,
+    0,
+    0
+   ],
+   "ticks": [
+    400,
+    400,
+    400,
+    401,
+    401
+   ],
+   "missed_total": 23,
+   "ticks_total": 2002
+  },
+  {
+   "style": "a recipe, on a thread",
+   "hz": 1000,
+   "repeats": 5,
+   "p50_us": 36.02897049859166,
+   "p99_us": 112.02396126464009,
+   "worst_us": 9521.24799368903,
+   "late_p99_us": 91.71050623990595,
+   "missed": [
+    1,
+    0,
+    9,
+    1,
+    23
+   ],
+   "ticks": [
+    4001,
+    4000,
+    4000,
+    4001,
+    4001
+   ],
+   "missed_total": 34,
+   "ticks_total": 20003
+  }
+ ],
+ "logical_clock": {
+  "a state machine (today's API)": {
+   "cpu_us_per_tick": 5.007121849999985,
+   "wall_us_per_tick": 5.022394299157895
+  },
+  "your own yield (the back door)": {
+   "cpu_us_per_tick": 7.241842200000015,
+   "wall_us_per_tick": 7.268793598632328
+  },
+  "a recipe, built (a generator underneath)": {
+   "cpu_us_per_tick": 7.37595480000004,
+   "wall_us_per_tick": 7.38765670103021
+  },
+  "a recipe, on a thread": {
+   "cpu_us_per_tick": 25.886454350000008,
+   "wall_us_per_tick": 24.02245264966041
+  }
+ },
+ "one_pause": {
+  "pauses": 50000,
+  "yield": {
+   "median_us": 0.07002381607890129,
+   "p99_us": 0.1200241968035698,
+   "p999_us": 0.200001522898674,
+   "worst_us": 11.27202995121479
+  },
+  "thread": {
+   "median_us": 11.312018614262342,
+   "p99_us": 34.12499791011214,
+   "p999_us": 172.53000987693667,
+   "worst_us": 1027.5730164721608
+  }
+ },
+ "spinners": 0,
+ "label": "The workstation (bam-GPU), loaded by other work"
+}
