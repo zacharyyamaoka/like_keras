@@ -40,3 +40,11 @@ symbols = ["like_keras.hardware_interface.identity_table"]
 [[produces]]
 type = "robot_msgs.control.ServoState"
 symbols = ["like_keras.hardware_interface.AttachedBackend.read"]
+
+# The language line (CONTRACT §15 A63): the parts of this repository that have a C++ side, read by robot_msgs.language
+# (lk.Deployment(..., language="cpp") reaches it through the entry-point group like_keras.implementations).
+# The polyglot chain's gain: examples/language_switch/chain.py runs it both ways and compares the bytes sent.
+[[implementations]]
+python = "kpi.polyglot.parts:JointGain"
+cpp    = "build/kpi/libcpp_gain.so"         # kpi/tasks/cpp_gain/gain.cpp, built by cmake (lk_component)
+parity = "kpi/polyglot/test_polyglot.py"    # test_mixed_chain: the chain with either gain sends the same rows
