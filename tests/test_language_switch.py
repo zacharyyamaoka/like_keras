@@ -457,6 +457,20 @@ def test_bind_wins_for_everything_under_a_box_it_binds(tmp_path, installed):
     assert stamps(dep, tmp_path / "run.mcap")[:2] == [1000.0 + 100.0, 1000.0 + 0.1 + 100.0]
 
 
+def test_strict_does_not_ask_the_leaves_of_a_box_bind_replaced(installed):
+    # WHY: bind wins for everything under a box it binds (A66), so a leaf inside the DECLARED box is never asked for
+    # C++. Here the declared box's relay has no row: if the line still asked it, strict=True would report a false
+    # language_not_run for a node that is not even running. Without this test that rule could be dropped unseen.
+    installed(rows({me("Clock"): me("ClockCpp"), me("Sink"): me("SinkCpp")}))  # Relay: no row
+    with lk.System("spare") as spare:
+        relay, sink = Relay(), Sink()
+        sink(value=relay.out)
+        spare.expose(relay.value, sink.out)
+    dep = deployed(boxed(), {"box": spare}, language="cpp", strict=True)
+    sheet = dep.describe()["components"]
+    assert sheet["cell.box.relay"]["bound_by"] == 'bind["box"]'
+
+
 # ---------------------------------------------------------------- the line as a mapping, and as an object
 
 
