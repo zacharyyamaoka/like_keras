@@ -14,7 +14,7 @@ happens while it runs, default: sleep) and `check(report) -> list[str]` (problem
 
 What is judged, the same on every backend (`problems`):
 1. every box in a group with `hz=` stepped at that rate (0.9x to 1.02x), on its own clock (a loop asked for 500 Hz
-   or more that held three quarters of it is reported as TIMING: see TIMING_FROM_HZ);
+   or more that held half of it is reported as TIMING: see TIMING_FROM_HZ);
 2. every box in a rate-less group stepped at least once;
 3. every wired input held a value at least once (the receiving side counted it);
 4. every box deactivated (its report exists): the stop was clean in every process;
@@ -41,12 +41,14 @@ from examples.usecases import mock
 NOT_USECASES = ("mock", "harness", "__main__")
 RATE_LOW, RATE_HIGH = 0.9, 1.02
 # A rate miss is a TIMING problem, not a communication one, when the loop was asked for 500 Hz or more and still
-# held three quarters of it. WHY (measured 2026-12-02, workstation at load average 30-37, the rack powered): every
-# Python loop up to 500 Hz held its rate on both backends; a 1 kHz Python loop held 999 Hz on inproc and 850-940 Hz
-# as a dora node (its process also encodes and decodes every frame under the GIL, and the cores were oversubscribed).
-# The ruler does the same with its `timing` marker: such limits are asserted only when KPI_TIER=timing (a quiet
-# host). A loop that fast belongs in C++ (lk.native), which runs outside the GIL at a real-time priority.
-TIMING_FROM_HZ, TIMING_FLOOR = 500.0, 0.75
+# held half of it. WHY (measured 2026-12-02, workstation at load average 30-37, the rack powered): every Python
+# loop up to 500 Hz held its rate on both backends; a 1 kHz Python loop held 926-999 Hz on inproc and 740-940 Hz as a
+# dora node (its process also encodes and decodes every frame under the GIL, and the cores were oversubscribed; five
+# boxes in one 1 kHz group were the 740). The ruler does the same with its `timing` marker: such limits are asserted
+# only when KPI_TIER=timing (a quiet host). A loop that fast belongs in C++ (lk.native), outside the GIL at a
+# real-time priority. WHY a floor at all: a loop at a tenth of its rate is blocked on something, which is wrong
+# on any host.
+TIMING_FROM_HZ, TIMING_FLOOR = 500.0, 0.5
 TIMING = "timing: "
 MONITOR = "monitor"  # the process the taps run in: every facility record crosses a process to reach them
 
