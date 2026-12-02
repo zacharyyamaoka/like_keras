@@ -384,7 +384,9 @@ lines, and the dataflow is stopped.</p>
 <h3>3. No deployment could start on this workstation's always-on dora</h3>
 <p>Its daemon runs as <code>--machine-id ubuntu</code>, and dora only gives such a daemon the nodes deployed to that id.
 A process placed without <code>host=</code> now runs on this machine's daemon whatever it is called, and so does the
-gateway. Proved end to end in a private namespace with a daemon named <code>ubuntu</code>; not yet run on the real one.</p>
+gateway. Proved in a private namespace with a daemon named <code>ubuntu</code>, then on the real one: the customer app
+(10 Hz) first, then the pick loop, with no <code>host=</code> anywhere. Both stopped cleanly and <code>netbelt</code> kept
+running beside them.</p>
 {pair("before (lk_dora_rs_agent feedback, 2026-11-28)", notes["was_named"], "now", notes["now_named"])}
 <h3>4. Over dora a message subclass lost its own fields, silently</h3>
 <p>A Customer App <code>CommandRequest</code> sent on a <code>UserRequest</code> port arrived as a plain

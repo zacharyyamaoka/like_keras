@@ -160,7 +160,9 @@ naming each node, where its output is and its last lines.</pre></div></div>
 <h3>3. No deployment could start on this workstation's always-on dora</h3>
 <p>Its daemon runs as <code>--machine-id ubuntu</code>, and dora only gives such a daemon the nodes deployed to that id.
 A process placed without <code>host=</code> now runs on this machine's daemon whatever it is called, and so does the
-gateway. Proved end to end in a private namespace with a daemon named <code>ubuntu</code>; not yet run on the real one.</p>
+gateway. Proved in a private namespace with a daemon named <code>ubuntu</code>, then on the real one: the customer app
+(10 Hz) first, then the pick loop, with no <code>host=</code> anywhere. Both stopped cleanly and <code>netbelt</code> kept
+running beside them.</p>
 <div class="pair"><div class="was"><h4>before (lk_dora_rs_agent feedback, 2026-11-28)</h4><pre>dora start refused .../pendulum/dataflow.yml:
 failed to resolve daemon for machine None
 ... no unnamed daemon connections
@@ -169,10 +171,16 @@ failed to resolve daemon for machine None
  daemon in its own network namespace)</pre></div><div class="now"><h4>now</h4><pre>&gt;&gt;&gt; dora.local_machine()          # on this workstation
 &#x27;ubuntu&#x27;
 
-tests/test_dora_first_class.py::
-  test_a_use_case_runs_on_a_named_daemon_end_to_end  PASSED
-(a coordinator + a daemon --machine-id ubuntu, nothing
- unnamed; the pick loop placed with no host= anywhere)</pre></div></div>
+pick_loop on dora, on the always-on daemon (08:31):
+  ran 4 s; start() 1.27 s, stop() 0.51 s; 6 OS process(es)
+  supervisor 1.0 Hz   camera 30.0 Hz   grasp 10.0 Hz
+  jtc 100.1 Hz   collision 198.7 Hz   servo 857.7 Hz
+  ok: the communication is right (TIMING: servo)
+
+dora list, after:
+  netbelt          Running    2 nodes
+  uc_customer_app  Succeeded  0
+  uc_pick_loop     Succeeded  0</pre></div></div>
 <h3>4. Over dora a message subclass lost its own fields, silently</h3>
 <p>A Customer App <code>CommandRequest</code> sent on a <code>UserRequest</code> port arrived as a plain
 <code>UserRequest</code>: the verb never reached the robot.</p>
