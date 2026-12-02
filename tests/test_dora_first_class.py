@@ -162,3 +162,117 @@ def test_a_type_on_no_catalogue_in_the_node_is_refused_at_once(request):
         dep.stop()
         catalogue._catalogues.pop("late_msgs", None)
         catalogue._changed()
+
+
+# ---------------------------------------------------------------- this machine's daemon may have a name
+#
+# Zach, 2026-11-28: a deployment should be "brought up in the dora system that is always there". That daemon runs with
+# --machine-id (the always-on one on the workstation is `ubuntu`), and dora only gives such a daemon the nodes deployed
+# to its id: every like_keras dataflow was refused with "failed to resolve daemon for machine None" (the dora box's
+# feedback 2026-11-28-gateway-ignores-host). A process placed without host= runs on THIS machine, whatever its daemon
+# is called; so does the gateway.
+
+
+def fake_proc(folder, *command_lines: list[str]):
+    """A /proc with one process per command line (and no namespace links: every process counts as ours)."""
+    for pid, argv in enumerate(command_lines, start=100):
+        (folder / str(pid)).mkdir()
+        (folder / str(pid) / "cmdline").write_bytes(b"\0".join(part.encode() for part in argv) + b"\0")
+    return str(folder)
+
+
+def test_local_machine_is_the_name_of_the_daemon_on_this_machine(tmp_path):
+    from like_keras.backends import dora
+
+    python_form = ["/v/bin/python", "/v/bin/dora", "daemon", "--machine-id", "ubuntu", "--coordinator-addr", "127.0.0.1"]
+    binary_form = ["dora", "daemon", "--machine-id=rack", "--quiet"]
+    unnamed = ["/usr/bin/dora", "daemon", "--coordinator-addr", "127.0.0.1", "--quiet"]
+    elsewhere = ["dora", "daemon", "--machine-id", "lab", "--coordinator-port", "40000"]  # another coordinator's
+    others = [["dora", "coordinator"], ["python", "-m", "like_keras.backends.dora.host", "plan.json", "daemon"]]
+
+    def machine(name: str, *lines):
+        (tmp_path / name).mkdir()
+        return dora.local_machine(fake_proc(tmp_path / name, *lines))
+
+    assert machine("a", python_form, *others) == "ubuntu"
+    assert machine("b", binary_form) == "rack"
+    assert machine("c", unnamed, python_form) is None, "an unnamed daemon takes un-hosted nodes as before"
+    assert machine("d", *others) is None
+    assert machine("e", elsewhere) is None
+    with pytest.raises(RuntimeError, match="host="):
+        machine("f", python_form, binary_form)
+
+
+def test_unhosted_processes_and_the_gateway_deploy_to_the_named_local_daemon(tmp_path, monkeypatch):
+    from like_keras.backends import dora
+    from like_keras.backends.dora import emit
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(dora, "local_machine", lambda: "ubuntu")
+    s = lk.System("named_daemon")
+    s.add(Counter(), "source")
+    s.add(TickLog(path=str(tmp_path / "ticks.jsonl")), "sink", tick=s.source.tick)
+    s.expose(s.source.tick)  # an exposed port: the dataflow gets a gateway node
+    dep = lk.Deployment(s, backend=backend("dora"))
+    dep.place(s.source, process="source", hz=50)
+    dep.place(s.sink, process="sink", host="ubuntu")  # named explicitly: still this machine
+    directory, document = emit.write(dep._plan(), None)
+    nodes = {node["id"]: node for node in json.loads((directory / "dataflow.yml").read_text())["nodes"]}
+    assert set(nodes) == {"source", "sink", emit.GATEWAY}
+    assert {name: node.get("_unstable_deploy") for name, node in nodes.items()} == dict.fromkeys(
+        nodes, {"machine": "ubuntu"})
+    assert emit.stop_order(document) == [["source"]], "a node on this machine's daemon is signalled as a local one"
+
+
+def test_without_a_named_local_daemon_nothing_is_deployed_by_name(tmp_path, monkeypatch):
+    from like_keras.backends import dora
+    from like_keras.backends.dora import emit
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(dora, "local_machine", lambda: None)
+    s = lk.System("unnamed_daemon")
+    s.add(Counter(), "source")
+    s.add(TickLog(path=str(tmp_path / "ticks.jsonl")), "sink", tick=s.source.tick)
+    dep = lk.Deployment(s, backend=backend("dora"))
+    dep.place(s.source, process="source", hz=50)
+    dep.place(s.sink, process="sink", host="robot-2")
+    directory, _ = emit.write(dep._plan(), None)
+    nodes = {node["id"]: node for node in json.loads((directory / "dataflow.yml").read_text())["nodes"]}
+    assert "_unstable_deploy" not in nodes["source"]
+    assert nodes["sink"]["_unstable_deploy"] == {"machine": "robot-2"}
+
+
+def test_a_use_case_runs_on_a_named_daemon_end_to_end():
+    """The whole thing, as on the workstation: a coordinator and a daemon named `ubuntu`, nothing unnamed, and the
+    pick loop placed with no host= anywhere. In a namespace of its own (the session's private dora is unnamed)."""
+    import shutil
+    import subprocess
+    import sys
+
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        pytest.skip("bwrap is not installed: no private network namespace for a second dora")
+    command = [bwrap, "--dev-bind", "/", "/", "--unshare-net", "--unshare-pid", "--proc", "/proc", "--die-with-parent",
+               "--", sys.executable, "-m", "examples.usecases", "pick_loop", "--backend", "dora", "--private-dora",
+               "--machine-id", "ubuntu"]
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run(command, capture_output=True, text=True, timeout=180, env=environment)
+    assert done.returncode == 0 and "ok: no problems" in done.stdout, done.stdout[-3000:] + done.stderr[-3000:]
+
+
+def test_start_names_the_fix_when_no_coordinator_answers():
+    import shutil
+    import subprocess
+    import sys
+
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        pytest.skip("bwrap is not installed: no namespace without a dora coordinator")
+    command = [bwrap, "--dev-bind", "/", "/", "--unshare-net", "--unshare-pid", "--proc", "/proc", "--die-with-parent",
+               "--", sys.executable, "-m", "examples.usecases", "pick_loop", "--backend", "dora"]
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    begun = time.monotonic()
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, env=environment)
+    assert done.returncode != 0
+    assert "no dora coordinator answers" in done.stderr and "dora up" in done.stderr, done.stderr[-3000:]
+    assert time.monotonic() - begun < 30.0
