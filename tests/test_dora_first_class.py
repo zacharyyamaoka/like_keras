@@ -284,7 +284,10 @@ def test_a_use_case_runs_on_a_named_daemon_end_to_end():
                "--machine-id", "ubuntu"]
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
     done = subprocess.run(command, capture_output=True, text=True, timeout=180, env=environment)
-    assert done.returncode == 0 and "ok: no problems" in done.stdout, done.stdout[-3000:] + done.stderr[-3000:]
+    # WHY not the literal "ok: no problems": on a loaded host the table may carry a TIMING line for the 1 kHz loop
+    # (harness.TIMING_FROM_HZ) and then ends "ok: the communication is right ..."; this test is about the daemon's name
+    right = done.returncode == 0 and "PROBLEM" not in done.stdout and "\n  ok: " in done.stdout
+    assert right, done.stdout[-3000:] + done.stderr[-3000:]
 
 
 def test_start_names_the_fix_when_no_coordinator_answers():
