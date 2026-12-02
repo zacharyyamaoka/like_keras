@@ -1,5 +1,5 @@
 {
- "verdict": "<b>A like_keras step can be written as a recipe, read from the top, and it behaves the same in the eager call, on inproc and on dora, in real time and on the logical clock.</b> It is on like_keras <code>main</code>, as <code>like_keras.live_io</code>, with seven runnable examples. A built recipe costs what a hand-written <code>yield</code> costs and missed no tick on an idle machine; a recipe the build step cannot follow runs on a thread instead, which holds 100 Hz and is not for a 1 kHz loop on a loaded machine.",
+ "verdict": "<b>A like_keras step can be written as a recipe, read from the top, and it behaves the same in the eager call, on inproc and on dora, in real time and on the logical clock.</b> It is on like_keras <code>main</code> (commits <code>f137d03</code> to <code>963f179</code>, and the one that carries this page), as <code>like_keras.live_io</code>, with seven runnable examples. A built recipe costs what a hand-written <code>yield</code> costs and missed no tick on an idle machine; a recipe the build step cannot follow runs on a thread instead, which holds 100 Hz and is not for a 1 kHz loop on a loaded machine.",
  "decision_surface": {
   "Done and proved": [
    "<b>The module.</b> <code>like_keras.live_io</code>: <code>publish</code>, <code>read</code>, <code>wait_for</code> (<code>timeout=</code>, <code>where=</code>), <code>sleep</code>, <code>print</code>, and the back door with <code>.value</code> and <code>yield</code>. It sits above <code>forward</code>, so no backend changed.",
@@ -16,7 +16,7 @@
    "<b>A recipe may not have a queue input, and may not call <code>print</code>, <code>open</code>, <code>time.sleep</code> or the wall clock</b> (rules 2 and 6). Undo: remove a name from <code>REFUSED</code> in <code>_live_io_build.py</code>; the queue rule needs the backends to step a recipe every tick.",
    "<b>No top-level name.</b> It is <code>from like_keras.live_io import live_io</code>; the public-name count is 54 before and after. Undo: add <code>live_io</code> to <code>like_keras.__all__</code> with an amendment.",
    "<b>A small CI job, <code>measure-live-io</code>,</b> times the four ways on a GitHub runner whenever the recipe machinery changes. It is how the idle-machine numbers were taken. Undo: delete <code>.github/workflows/measure-live-io.yml</code>.",
-   "<b>Landed on <code>main</code> and pushed</b> (the repository is already public). Undo: <code>git revert f137d03^..HEAD</code> on main, as A63 says."
+   "<b>Landed on <code>main</code> and pushed</b> (the repository is already public). Undo: <code>git revert f137d03^..963f179</code> on main (five commits), as A63 says."
   ],
   "Left": [
    "<b>The fallback gate's suite was not run.</b> It needs two 8-shard cloud dispatches (about 3 hours). Its byte and dependency checks pass, and the other three gates are green; by the scoreboard's own rule the total reads 0 until that suite runs, as it does for main.",
