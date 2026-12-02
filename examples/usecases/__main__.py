@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import pathlib
 import sys
 
 from examples.usecases import harness
@@ -17,6 +16,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=float)
     parser.add_argument("--private-dora", action="store_true",
                         help="start a dora coordinator and daemon for this run (in a private network namespace)")
+    parser.add_argument("--machine-id", help="with --private-dora: name its daemon, as a distributed set-up does")
     parser.add_argument("--json", action="store_true", help="print each report as one JSON line")
     arguments = parser.parse_args()
     if not arguments.names:
@@ -26,9 +26,9 @@ def main() -> int:
     names = harness.names() if arguments.names == ["all"] else arguments.names
     private = None
     if arguments.private_dora:
-        from kpi.support.dora_private import PrivateDora
+        from like_keras.backends import dora
 
-        private = PrivateDora(pathlib.Path("build") / "kpi" / f"dora-uc-{__import__('os').getpid()}").start()
+        private = dora.up(machine_id=arguments.machine_id)
     failed = 0
     try:
         for name in names:
@@ -37,7 +37,7 @@ def main() -> int:
             failed += bool(report["problems"])
     finally:
         if private is not None:
-            private.stop()
+            private.down()
     return 1 if failed else 0
 
 

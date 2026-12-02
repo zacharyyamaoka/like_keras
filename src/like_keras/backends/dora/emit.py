@@ -49,7 +49,10 @@ def write(plan, until: float | None) -> tuple[pathlib.Path, dict]:
     for folder in ("markers", "logs"):  # this run's markers and node logs only
         shutil.rmtree(directory / folder, ignore_errors=True)
         (directory / folder).mkdir(parents=True)
-    document = plan_document(plan, until, directory)
+    from like_keras.backends import dora
+
+    here = dora.local_machine()  # this machine's daemon, when it has a name: un-hosted nodes and the gateway go there
+    document = plan_document(plan, until, directory, here)
     document["markers"] = str(directory / "markers" / uuid.uuid4().hex[:12])
     os.mkdir(document["markers"])
     if GATEWAY in {group.process for group in plan.groups}:
@@ -72,8 +75,8 @@ def write(plan, until: float | None) -> tuple[pathlib.Path, dict]:
                 "" if module == "gateway" else f" {name}"
             )
             entry["env"] = {"PYTHONPATH": os.pathsep.join(python_path())}
-        if node.get("host"):
-            entry["_unstable_deploy"] = {"machine": node["host"]}
+        if node.get("host") or here:
+            entry["_unstable_deploy"] = {"machine": node.get("host") or here}
         queue = (lambda size: size) if plan.realtime else (lambda size: LOCKSTEP_QUEUE)
         entry["inputs"] = {
             **{f"{HELLO}.{peer}": {"source": f"{peer}/{HELLO}", "queue_size": 16} for peer in node["peers"]},
@@ -88,7 +91,7 @@ def write(plan, until: float | None) -> tuple[pathlib.Path, dict]:
     return directory, document
 
 
-def plan_document(plan, until: float | None, directory: pathlib.Path) -> dict:
+def plan_document(plan, until: float | None, directory: pathlib.Path, here: str | None = None) -> dict:
     from like_keras import codec
     from like_keras.backends import dora
 
@@ -98,7 +101,15 @@ def plan_document(plan, until: float | None, directory: pathlib.Path) -> dict:
     for group in plan.groups:
         node = nodes.setdefault(
             group.process,
-            {"role": group.language, "host": group.host, "groups": [], "inputs": {}, "outputs": {}, "peers": set()},
+            # WHY None for `here`: host= naming this machine's own daemon is this machine (markers, the stop order)
+            {
+                "role": group.language,
+                "host": None if group.host == here else group.host,
+                "groups": [],
+                "inputs": {},
+                "outputs": {},
+                "peers": set(),
+            },
         )
         node["groups"].append(
             {"hz": group.hz, "cpus": group.cpus, "fifo": group.fifo, "order": [path(leaf) for leaf in group.order]}

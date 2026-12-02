@@ -77,6 +77,129 @@ def call(*arguments: str, timeout: float, cwd: str | None = None) -> tuple[int, 
     return process.returncode, output
 
 
+DAEMON_PORT = "53290"  # the coordinator port a dora daemon connects to unless told otherwise (dora 0.5.0)
+
+
+def local_machine(proc: str = "/proc") -> str | None:
+    """The machine id of the dora daemon on this machine; None when it runs unnamed (`dora up`) or none is found.
+
+    WHY (the dora box's feedback 2026-11-28; Zach: a deployment is "brought up in the dora system that is always
+    there"): a daemon started with --machine-id, as the always-on one on the workstation (`ubuntu`), only takes the
+    nodes deployed to that id, so dora refused every like_keras dataflow with "failed to resolve daemon for machine
+    None". A process placed without host= runs on this machine, whatever its daemon is called, and so does the
+    gateway. WHY from the daemon's command line: dora 0.5.0 has no command that lists the connected daemons. A
+    daemon of another coordinator port, or in another network namespace, is not ours."""
+
+    def namespace(pid: str) -> str | None:
+        try:
+            return os.readlink(os.path.join(proc, pid, "ns", "net"))
+        except OSError:
+            return None
+
+    ours, named, unnamed = namespace("self"), set(), False
+    for pid in os.listdir(proc):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as file:
+                argv = [part.decode(errors="replace") for part in file.read().split(b"\0") if part]
+        except OSError:
+            continue
+        at = next((index for index, part in enumerate(argv[:2]) if os.path.basename(part) == "dora"), None)
+        if at is None or argv[at + 1 : at + 2] != ["daemon"] or namespace(pid) not in (ours, None):
+            continue
+        options: dict[str, str] = {}
+        for index, part in enumerate(argv[at + 2 :], start=at + 2):
+            if part.startswith("--") and "=" in part:
+                options[part.split("=", 1)[0]] = part.split("=", 1)[1]
+            elif part.startswith("--") and index + 1 < len(argv) and not argv[index + 1].startswith("--"):
+                options[part] = argv[index + 1]
+        if options.get("--coordinator-port", DAEMON_PORT) != DAEMON_PORT:
+            continue
+        if "--machine-id" in options:
+            named.add(options["--machine-id"])
+        else:
+            unnamed = True
+    if unnamed or not named:
+        return None
+    if len(named) > 1:
+        raise RuntimeError(f"this machine runs dora daemons named {sorted(named)}, and a process placed without "
+                           "host= could run on either. Fix: say which, place(..., host=<one of them>)")
+    return named.pop()
+
+
+class Up:
+    """A dora coordinator and daemon started by `up()`, on this machine's loopback; `down()` ends both."""
+
+    def __init__(self, coordinator: subprocess.Popen, daemon: subprocess.Popen | None, workdir: str) -> None:
+        self.coordinator, self.daemon, self.workdir = coordinator, daemon, workdir
+
+    def down(self) -> None:
+        for process in (self.daemon, self.coordinator):
+            if process is None or process.poll() is not None:
+                continue
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+        self.daemon = None
+        shutil.rmtree(self.workdir, ignore_errors=True)
+
+    def __enter__(self) -> Up:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.down()
+
+
+def answering() -> tuple[bool, bool]:
+    """(a coordinator answers on 127.0.0.1:6012, a daemon is connected to it), from `dora check`."""
+    try:
+        _, output = call("check", timeout=5)
+    except (subprocess.TimeoutExpired, OSError):
+        return False, False
+    return "Coordinator: Running" in output, "Daemon: Running" in output
+
+
+def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
+    """Start a dora coordinator and a daemon here (loopback only) and return once both answer: what a deployment
+    needs on a machine with no dora running (a laptop, CI, a private network namespace).
+
+        with dora.up():
+            dep.start(until=10)
+
+    `machine_id` names the daemon, as a distributed set-up does. Refused when a coordinator already answers: use it."""
+    if answering()[0]:
+        raise RuntimeError("a dora coordinator already answers on 127.0.0.1:6012: deployments start on it as it is")
+    check_version()
+    # WHY a short folder of its own: the daemon's unix sockets sit under its working directory (108 bytes at most)
+    workdir = tempfile.mkdtemp(prefix="lk-dora-")
+    log = open(os.path.join(workdir, "dora.log"), "ab")  # noqa: SIM115 - the two processes keep it
+    spawn = {"cwd": workdir, "stdout": log, "stderr": subprocess.STDOUT, "start_new_session": True}
+    coordinator = subprocess.Popen(
+        [cli(), "coordinator", "--interface", "127.0.0.1", "--control-interface", "127.0.0.1", "--quiet"], **spawn
+    )
+    started = Up(coordinator, None, workdir)
+    deadline = time.monotonic() + timeout_s
+    try:
+        while not answering()[0]:
+            if coordinator.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"the dora coordinator did not come up (its output: {workdir}/dora.log)")
+            time.sleep(0.1)
+        named = ["--machine-id", machine_id] if machine_id else []
+        started.daemon = subprocess.Popen([cli(), "daemon", "--coordinator-addr", "127.0.0.1", "--quiet", *named], **spawn)
+        while not answering()[1]:
+            if started.daemon.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"the dora daemon did not come up (its output: {workdir}/dora.log)")
+            time.sleep(0.1)
+    except BaseException:
+        started.down()
+        raise
+    return started
+
+
 def check_version() -> None:
     """`dora --version` must be VERSION (CONTRACT §9.2 skew): refused naming both versions, within 2 s."""
     try:
@@ -107,6 +230,12 @@ class Run:
         check_version()
         self.directory, document = self.directory, self.document = emit.write(self.plan, until)
         code, listing = call("list", timeout=30)
+        if code != 0 and not answering()[0]:
+            raise RuntimeError(
+                "no dora coordinator answers on 127.0.0.1:6012, so there is nothing to start the dataflow on. Fix: "
+                "run `dora up` once (a coordinator and a daemon, left running), or wrap the run in "
+                "`with like_keras.backends.dora.up():`"
+            )
         if code == 0 and any(line.split()[1:3] == [self.name, "Running"] for line in listing.splitlines()[1:]):
             raise RuntimeError(f"a dataflow named {self.name!r} is running already: stop it (dora stop --name ...)")
         code, output = call(
@@ -114,7 +243,11 @@ class Run:
         )
         found = re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", output)
         if code != 0 or not found:
-            raise RuntimeError(f"dora start refused {self.directory / 'dataflow.yml'}:\n{output[-2000:]}")
+            hint = ""
+            if "failed to resolve daemon" in output:
+                hint = ("\nFix: the coordinator has no daemon for a machine this dataflow names. Start one here "
+                        "(`dora daemon --coordinator-addr 127.0.0.1`), or place(..., host=<a connected daemon's id>)")
+            raise RuntimeError(f"dora start refused {self.directory / 'dataflow.yml'}:\n{output[-2000:]}{hint}")
         self.uuid = found.group(0)
         try:
             if self.plan.realtime:  # WHY wait: start() returns with every group stepping, as inproc's does
