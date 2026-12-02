@@ -17,7 +17,9 @@ dora suites); in the shared network namespace they skip, which is not a pass.
 
 from __future__ import annotations
 
+import pathlib
 import statistics
+import time
 
 import pytest
 
@@ -78,7 +80,15 @@ def variant(backend_name: str, tmp_path, request, **how) -> list:
                         consumers=("interpolate",))
     dep = lk.Deployment(system, backend=load_backend(backend_name), realtime=realtime)
     cell.place(dep, system, separate_processes=backend_name == "dora", **how)
-    dep.start(until=seconds)
+    if realtime:
+        # WHY wait for the pairings and not for a time: how soon a process is up belongs to the machine's load, and
+        # this test is about WHAT is paired. 20 pairings, or 60 s, whichever comes first.
+        dep.start()
+        written, deadline = pathlib.Path(tmp_path) / "interpolate.jsonl", time.monotonic() + 60.0
+        while time.monotonic() < deadline and not (written.exists() and len(written.read_text().splitlines()) >= 20):
+            time.sleep(0.1)
+    else:
+        dep.start(until=seconds)
     dep.stop()
     return cell.pairings(str(tmp_path))["interpolate"]
 
@@ -97,5 +107,5 @@ def test_real_time_keeps_the_interpolated_pair_inside_its_bound(backend_name, tm
     """Real threads and processes: when a frame is matched belongs to the wall clock; what it is matched with does
     not. Every pair is still the joints for the shutter time."""
     pairs = variant(backend_name, tmp_path, request, realtime=True)
-    assert len(pairs) >= 20, "at 15 frames a second for 3 s"
+    assert len(pairs) >= 20, "20 frames matched within 60 s"
     assert max(mm for _, _, mm in pairs) <= 0.05

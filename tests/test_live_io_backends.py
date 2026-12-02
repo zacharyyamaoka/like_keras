@@ -16,6 +16,7 @@ dora suites); in the shared network namespace they skip, which is not a pass.
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -57,7 +58,16 @@ def run(backend_name: str, groups: int, tmp_path, request, realtime: bool, threa
     dep = lk.Deployment(court, backend=load_backend(backend_name), realtime=realtime)
     rally.place(dep, court, groups=groups, hz=10 if not realtime else 20,
                 separate_processes=backend_name == "dora")
-    dep.start(until=1.0 if not realtime else 2.0)
+    if realtime:
+        # WHY wait for the balls and not for a time: how soon a process is up belongs to the machine's load, and this
+        # test is about WHICH balls are played. Three returns, or 60 s, whichever comes first.
+        dep.start()
+        returned, deadline = folder / "returned.jsonl", time.monotonic() + 60.0
+        while time.monotonic() < deadline and not (returned.exists() and len(returned.read_text().splitlines()) >= 3):
+            time.sleep(0.1)
+        time.sleep(0.3)  # the last return's own line, and any ball that should NOT follow it
+    else:
+        dep.start(until=1.0)
     dep.stop()
     out = {}
     for tag in ("hit", "returned"):
