@@ -384,6 +384,10 @@ gateway. Proved end to end in a private namespace with a daemon named <code>ubun
 This was one of the tests already red on <code>main</code>.</p>
 <h3>6. <code>dep.summary()</code> described one thread stepping everything</h3>
 {pair("before: the placed pick loop", notes["was_summary"], "now", summary)}
+<h3>7. Two field shapes robot_msgs added had no wire layout at all</h3>
+<p>A fixed-length tuple (<code>Excitation.band: tuple[float, float]</code>) and a field that holds one message or several
+(<code>Condition.record</code>) were refused by the codec, so no message holding one could cross a thread. Seven lane
+tests were red on <code>main</code> for it. Both now round-trip.</p>
 <h3>Smaller ones</h3>
 <ul><li>Asking a System for a child it lacks now lists its children (they are named by their variable).</li>
 <li>A taken exposed name says how to expose it under another; it used to tell the author to rename an <code>add()</code>.</li>
@@ -391,9 +395,15 @@ This was one of the tests already red on <code>main</code>.</p>
 <li>With no dora coordinator answering, <code>start()</code> says so and names both fixes (<code>dora up</code>,
 <code>with dora.up():</code>).</li></ul>
 
-<h2>The suites, against untouched main</h2>
-<p>{esc(notes.get("suites", ""))}</p>
+<h2>Main was already red: robot_msgs had moved under it</h2>
+<p>like_keras carries robot_msgs types on the wire, and robot_msgs is an editable path dependency. Between 2026-11-27
+and 12-01 it went from 0.8.0 to 0.18.0 and added <code>ServoCommand.mode</code>, <code>ServoState.truth</code> and
+<code>ServoCommand.d_axis_current</code>. Nothing here followed: the committed C++ views were stale, the ruler's
+golden bytes had the old layouts, and native boxes built from the old headers were refused. Nothing noticed, because
+the ruler runs only when someone runs it. Contract amendment A62 re-pins all three; the independent golden and the
+codec agree bit for bit.</p>
 <div class="card">{suites(logs)}</div>
+<p class="muted">{esc(notes.get("suites", ""))}</p>
 
 <h2>Friction found while wiring, not built</h2>
 <ul>{''.join(f'<li>{item}</li>' for item in notes.get("friction", []))}</ul>
