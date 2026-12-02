@@ -1,4 +1,4 @@
-"""Synced inputs: a step that is a pure function of inputs that belong together in time (CONTRACT §15 A64).
+"""Synced inputs: a step that is a pure function of inputs that belong together in time (CONTRACT §15 A65).
 
 Zach, 2026-12-02: "I like your first proposal, a lead input with the rule written on the port ... I do like number 2,
 where we do it using the sync thing decorator on the function ... once you basically have the decorator ... we can just

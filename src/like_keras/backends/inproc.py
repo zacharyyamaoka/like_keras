@@ -89,7 +89,7 @@ class Queue:
         return self.ready.popleft()[1] if self.has(now, strict) else None
 
     def take_all(self, now: float, strict: bool) -> list:
-        """Every message that has arrived, oldest first (a synced input is read whole, CONTRACT §15 A64)."""
+        """Every message that has arrived, oldest first (a synced input is read whole, CONTRACT §15 A65)."""
         self._arrive(now, strict)
         found = [value for _, value in self.ready]
         self.ready.clear()
@@ -117,7 +117,7 @@ class Box:
         self.unwired = dict.fromkeys(type(component)._lk_ins)  # forward gets None for an input with no slot (§15 A32)
         self.sinks = {name: [] for name, port in type(component)._lk_ports.items() if port.output}
         self.upstream: list[Box] = []  # same-group writers: in a rate-less group they let this one step (§5.2)
-        # WHY (CONTRACT §15 A64, like_keras.synced): a component with synced inputs must miss no message between two
+        # WHY (CONTRACT §15 A65, like_keras.synced): a component with synced inputs must miss no message between two
         # steps, however slowly it steps. So its queues do not gate one another and are read whole: it steps when any
         # of them holds a message, or when a lead it has already matched is waiting for a step of its own.
         self.sync = getattr(type(component), "_lk_sync", None)
@@ -209,7 +209,7 @@ class Group:
                 self.owner = None
         if self.run.pending:
             self.run.drain()
-        # WHY (CONTRACT §15 A64): a step calls a synced function once (one frame per sender step, §5.5). When a
+        # WHY (CONTRACT §15 A65): a step calls a synced function once (one frame per sender step, §5.5). When a
         # second matched lead is waiting, a rate-less group under lockstep steps again at the same logical time; in
         # real time its loop already steps while a box is ready, and a group with hz steps at its next tick.
         if self.hz is None and self.run.lockstep and not self.dead and any(

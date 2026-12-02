@@ -870,7 +870,7 @@ def _check_group(group: Group, edges: list[Edge], backend: ModuleType) -> list[s
         live = getattr(type(leaf), "_lk_live", None)  # a step written as a recipe (like_keras.live_io, §15 A63)
         if live is not None:
             failures += live.check(leaf, group.hz is None, at)
-        sync = getattr(type(leaf), "_lk_sync", None)  # inputs that belong together in time (like_keras.synced, A64)
+        sync = getattr(type(leaf), "_lk_sync", None)  # inputs that belong together in time (like_keras.synced, A65)
         if sync is not None:
             failures += sync.check(leaf)
     return failures + _derive_order(group, edges)
@@ -1427,7 +1427,7 @@ def _datasheet(
         impl = getattr(type(leaf), "_lk_impl", f"{type(leaf).__module__}:{type(leaf).__qualname__}")
         params = json.loads(json.dumps(leaf._lk_params(), default=str))
         ports = {name: _port_sheet(port) for name, port in type(leaf)._lk_ports.items()}
-        sync = getattr(type(leaf), "_lk_sync", None)  # each synced input's rule (like_keras.synced, §15 A64)
+        sync = getattr(type(leaf), "_lk_sync", None)  # each synced input's rule (like_keras.synced, §15 A65)
         for name, rule in (sync.sheet().items() if sync is not None else ()):
             ports[name]["synced"] = rule
         sheet = {"impl": impl, "language": leaf._lk_language, "params": params, "ports": ports}

@@ -1,4 +1,4 @@
-"""Synced inputs with a known truth, on every backend (CONTRACT §15 A64).
+"""Synced inputs with a known truth, on every backend (CONTRACT §15 A65).
 
 The cell of examples/synced/cell.py: an arm sending its tool position at 100 Hz, a camera at 15 frames a second whose
 frames arrive 50 ms after the shutter fired, and five ways to pair a frame with a joint reading. The truth (where

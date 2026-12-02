@@ -1,4 +1,4 @@
-"""Synced inputs: a step that is a pure function of inputs that belong together in time (CONTRACT §15 A64).
+"""Synced inputs: a step that is a pure function of inputs that belong together in time (CONTRACT §15 A65).
 
     class GraspFromFrame(lk.Component):
         frame = lk.In(Image, queue=4)                                              # one call per frame

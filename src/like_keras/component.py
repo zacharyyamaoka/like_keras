@@ -26,7 +26,7 @@ T = TypeVar("T")
 ABI = 1
 STANDARD_METRICS = frozenset({"steps", "step_p50_s", "step_p99_s", "step_max_s", "period_error_p99_s", "overruns"})
 PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
-MATCH_RULES = ("latest", "nearest", "interpolate")  # In(match=...): like_keras.synced (CONTRACT §15 A64)
+MATCH_RULES = ("latest", "nearest", "interpolate")  # In(match=...): like_keras.synced (CONTRACT §15 A65)
 FACILITY_PORTS = ("log", "health", "metrics")
 MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
                      "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State", "migrate"})
@@ -160,7 +160,7 @@ class _Port(Generic[T]):
     ) -> None:
         self.type, self.output, self.queue, self.stale, self.lagged = kind, output, queue, stale, lagged
         self.fresh = fresh
-        self.at, self.match, self.within = None, None, None  # a synced input's rule (In(at=...), §15 A64)
+        self.at, self.match, self.within = None, None, None  # a synced input's rule (In(at=...), §15 A65)
         self.name, self.hash = "", None  # hash: what a native .so declared (CONTRACT §6.3), checked against ours
         # WHY optional (CONTRACT §15 A11): an attach proxy mirrors every exposed In before anyone knows whether this
         # client writes; such an input may stay unwired, gets no slot, and forward gets None for it (A32).
@@ -189,7 +189,7 @@ class In(_Port[T]):
     ) -> None:
         if queue is not None and (isinstance(queue, bool) or not isinstance(queue, int) or queue < 1):
             raise ValueError(f"In(queue={queue!r}): a queue holds n >= 1 messages; queue=None is latest")
-        # WHY at / match / within (CONTRACT §15 A64; Zach, 2026-12-02: "a lead input with the rule written on the
+        # WHY at / match / within (CONTRACT §15 A65; Zach, 2026-12-02: "a lead input with the rule written on the
         # port"): the input named by at= leads, and this one is given as it was at that message's stamp. The matching
         # is like_keras.synced's; here the options are only checked and kept. queue= is how many are remembered.
         if at is None and (match is not None or within is not None):
@@ -344,7 +344,7 @@ class Component:
         _read_config_state(cls)
         if cls._lk_language == "python":
             _read_callbacks(cls)
-            # inputs that belong together in time (like_keras.synced, CONTRACT §15 A64): a rule on a port (at=), or
+            # inputs that belong together in time (like_keras.synced, CONTRACT §15 A65): a rule on a port (at=), or
             # @synced on forward or on a callback. WHY before the recipe hook: the two do not mix, and it says so.
             if (getattr(cls.forward, "_lk_synced", None) is not None or getattr(cls, "_lk_synced_callbacks", None)
                     or any(getattr(value, "at", None) is not None for klass in cls.__mro__
@@ -636,7 +636,7 @@ def _read_callbacks(cls: type) -> None:
                         "tick, an on_<input> callback one input per arrival. Fix: one or the other")
     outputs: dict[str, Any] = {}
     returns: dict[str, Any] = {}
-    matched: dict[str, tuple[str, ...]] = {}  # a @synced callback's input -> the inputs it is given beside it (A64)
+    matched: dict[str, tuple[str, ...]] = {}  # a @synced callback's input -> the inputs it is given beside it (A65)
     for name, method in callbacks.items():
         where, fix = f"{owner}.on_{name}", f"def on_{name}(self, {name}: <type>) -> <a NamedTuple> | None"
         parameters = list(inspect.signature(method).parameters)[1:]

@@ -509,7 +509,7 @@ class System(Component):
                     value, read[key] = (value if count != read.get(key, 0) else None), count
                 return value
 
-            # WHY (CONTRACT §15 A64): a leaf with synced inputs reads each of its queues whole and steps when any of
+            # WHY (CONTRACT §15 A65): a leaf with synced inputs reads each of its queues whole and steps when any of
             # them holds a message or a matched lead is waiting, as a placed one does (inproc.Box.ready)
             sync = getattr(type(leaf), "_lk_sync", None)
             while (not queued or all(queues.get((id(leaf), name)) for name in queued) if sync is None
