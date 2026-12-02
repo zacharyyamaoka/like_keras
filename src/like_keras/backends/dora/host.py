@@ -205,7 +205,9 @@ class Link:
         from like_keras import codec
         from like_keras.component import message_type
 
+        self.declared = {}  # output id -> the class its port declares (a subclass sent on it is tagged, see send)
         for output, kind in self.node_spec["outputs"].items():
+            self.declared[output] = message_type(kind)
             self.ports[output] = f"{codec.schema_hash(message_type(kind)):016x}"
         self.expected = {}  # (peer, its output id) -> the hash this node computes for the type it reads there
         for input_id, spec in self.node_spec["inputs"].items():
@@ -311,17 +313,63 @@ class Link:
             array = pa.nulls(0)
         else:
             array = to_arrow(value)
+            if type(value) is not self.declared.get(output, type(value)):
+                # WHY tagged: the frame carries the value's own layout, and the receiver read it as the port's type,
+                # so a subclass arrived as its base with its own fields gone and no error (a Customer App
+                # CommandRequest on a UserRequest port lost its verb). Only such frames carry the tag.
+                name = subclass_name(type(value))
+                if name is not None:
+                    metadata = {**(metadata or {}), SUBCLASS: name}
         self.node.send_output(output, array, metadata)
 
 
+SUBCLASS = "lk_type"  # frame metadata: the registry name of the value's class, when it is not the port's own
+_named: dict[type, str | None] = {}
+
+
+def subclass_name(cls: type) -> str | None:
+    """The registry name another process can find `cls` under; None (said once, on stderr) when no catalogue has
+    it, and the receiver then reads the port's type as before."""
+    if cls not in _named:
+        from like_keras import catalogue
+
+        name = vars(cls).get("type_name") or getattr(cls, "type_name", None)
+        try:
+            known = name is not None and catalogue.lookup(name) is cls
+        except LookupError:
+            known = False
+        if not known:
+            print(f"like_keras: {cls.__qualname__} is sent on a port of its base type and is on no catalogue under a "
+                  "name of its own, so another process reads the base type and its own fields are lost. Fix: declare "
+                  "it, @<catalogue>.message('<domain>/<Name>')", file=sys.stderr, flush=True)
+        _named[cls] = name if known else None
+    return _named[cls]
+
+
 def decoder(spec: dict):
-    """value(pyarrow) -> message for one input, with a native box's facility paths prefixed (abi.h)."""
+    """value(pyarrow, registry name of a subclass or None) -> message for one input, with a native box's facility
+    paths prefixed (abi.h)."""
+    from like_keras import catalogue
     from like_keras.component import message_type
 
     cls, prefix = message_type(spec["type"]), spec.get("prefix")
+    sent_as: dict[str, type] = {}
 
-    def decode(array):
-        value = from_arrow(array, cls)
+    def decode(array, kind: str | None = None):
+        actual = cls
+        if kind is not None:
+            if kind not in sent_as:
+                try:
+                    found = catalogue.lookup(kind)
+                except LookupError:
+                    found = cls
+                if found is cls or not issubclass(found, cls):
+                    print(f"like_keras: a {kind} arrived on a {spec['type']} input and no catalogue here has it as a "
+                          f"subclass: read as {spec['type']}", file=sys.stderr, flush=True)
+                    found = cls
+                sent_as[kind] = found
+            actual = sent_as[kind]
+        value = from_arrow(array, actual)
         if prefix:
             value = value.replace(path=".".join(filter(None, (prefix, value.path))))
         return value
@@ -446,7 +494,7 @@ class Host:
         if entry is None:
             return
         try:
-            value = entry.decode(array) if len(array) else None
+            value = entry.decode(array, metadata.get(SUBCLASS)) if len(array) else None
         except (ValueError, TypeError) as refused:  # robot_msgs refused it: drop it, say so
             print(f"like_keras {self.process}: {input_id}: refused a frame: {refused}", file=sys.stderr, flush=True)
             return

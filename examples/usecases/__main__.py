@@ -32,9 +32,12 @@ def main() -> int:
     failed = 0
     try:
         for name in names:
+            if arguments.backend not in getattr(harness.load(name), "BACKENDS", ("inproc", "dora")):
+                print(f"{name} on {arguments.backend}: skipped, the use case names its backends (BACKENDS)", flush=True)
+                continue
             report = harness.run(name, arguments.backend, arguments.seconds)
             print(json.dumps(report, default=str) if arguments.json else harness.table(report), flush=True)
-            failed += bool(report["problems"])
+            failed += bool(harness.hard(report["problems"]))
     finally:
         if private is not None:
             private.down()

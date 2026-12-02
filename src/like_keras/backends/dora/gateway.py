@@ -17,7 +17,7 @@ import traceback
 import types
 
 from like_keras.backends.dora.emit import GATEWAY
-from like_keras.backends.dora.host import FOREVER, Link, decoder, fail, load_types, log_to, mark
+from like_keras.backends.dora.host import FOREVER, SUBCLASS, Link, decoder, fail, load_types, log_to, mark
 
 
 class Gateway:
@@ -72,7 +72,7 @@ class Gateway:
         if not len(array):
             return  # under lockstep an empty frame only carries a promise
         try:
-            value = self.decoders[input_id](array)
+            value = self.decoders[input_id](array, metadata.get(SUBCLASS))
         except (ValueError, TypeError) as refused:
             print(f"like_keras {GATEWAY}: {input_id}: refused a frame: {refused}", file=sys.stderr, flush=True)
             return

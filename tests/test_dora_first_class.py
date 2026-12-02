@@ -40,6 +40,14 @@ class Tick:
     stamp: float
 
 
+@first.message("first_class/Command")
+@dataclasses.dataclass(frozen=True)
+class Command(Tick):
+    """A subclass of the port's type, as robot_msgs' CommandRequest is of UserRequest ("Send a subclass")."""
+
+    verb: str = ""
+
+
 late = Catalogue("late_msgs", version="0.1")  # NOT registered at import: only the test's own process registers it
 
 
@@ -86,11 +94,30 @@ class LateLog(lk.Component):
         return None
 
 
-def two_processes(name: str, source: lk.Component, sink: lk.Component) -> lk.Deployment:
+class Commander(lk.Component):
+    tick = lk.Out(Tick)  # the port says Tick; what is sent is a Command
+
+    def forward(self):
+        return Command(number=1, stamp=self.now(), verb="pause")
+
+
+class KindLog(lk.Component):
+    tick = lk.In(Tick, queue=64)
+
+    @dataclasses.dataclass(frozen=True)
+    class Params:
+        path: str = "kinds.jsonl"
+
+    def forward(self, tick):
+        with open(self.params.path, "a") as file:
+            file.write(json.dumps({"kind": type(tick).__name__, "verb": getattr(tick, "verb", None)}) + "\n")
+
+
+def two_processes(name: str, source: lk.Component, sink: lk.Component, backend_name: str = "dora") -> lk.Deployment:
     s = lk.System(name)
     s.add(source, "source")
     s.add(sink, "sink", tick=s.source.tick)
-    dep = lk.Deployment(s, backend=backend("dora"))
+    dep = lk.Deployment(s, backend=backend(backend_name))
     dep.place(s.source, process="source", hz=50)
     dep.place(s.sink, process="sink")
     return dep
@@ -276,3 +303,22 @@ def test_start_names_the_fix_when_no_coordinator_answers():
     assert done.returncode != 0
     assert "no dora coordinator answers" in done.stderr and "dora up" in done.stderr, done.stderr[-3000:]
     assert time.monotonic() - begun < 30.0
+
+
+@pytest.mark.parametrize("backend_name", ["inproc", "dora"])
+def test_a_subclass_sent_on_a_port_arrives_whole(backend_name, tmp_path, request):
+    """A message of a subclass of the port's type is what the reader gets, on every backend. Before: across dora
+    processes the reader got a plain instance of the port's type and the subclass's fields were gone, with no error
+    (the sender encoded the value's own type, the receiver decoded the port's): a Customer App command lost its verb."""
+    if backend_name == "dora":
+        request.getfixturevalue("private_dora")
+    log = tmp_path / "kinds.jsonl"
+    dep = two_processes(f"subclass_{backend_name}_{os.getpid()}", Commander(), KindLog(path=str(log)), backend_name)
+    try:
+        dep.start()
+        time.sleep(1.5)
+    finally:
+        dep.stop()
+    got = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    assert len(got) >= 20, f"the reader got {len(got)} messages"
+    assert {(row["kind"], row["verb"]) for row in got} == {("Command", "pause")}, got[:3]

@@ -89,6 +89,17 @@ class Mock(lk.Component):
         chance: float = 1.0  # the probability that a step sends its outputs
         seed: int = 0
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        # WHY checked here: a maker named after its port is shadowed, in the class body, by the port itself
+        # (`make = {"plan": plan}` then holds the Out), and the first sign was a TypeError in a running node
+        for port, maker in cls.make.items():
+            if port not in cls._lk_outs:
+                raise TypeError(f"{cls.__qualname__}.make names {port!r}, which is no Out of it ({', '.join(cls._lk_outs)})")
+            if not callable(maker):
+                raise TypeError(f"{cls.__qualname__}.make[{port!r}] is {type(maker).__name__}, not a function. Fix: "
+                                f"name the maker differently from the port, e.g. make_{port}")
+
     def activate(self) -> None:
         self.steps, self.first, self.last, self.seen = 0, 0.0, 0.0, {}
         self.rng = random.Random(self.config.seed)

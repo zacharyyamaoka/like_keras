@@ -64,6 +64,7 @@ PROBLEMS = {
     "foreign": "{port} is not a port of a child of {system} (at {at}). Fix: expose a port of one of its children",
     "name": "{name!r} is not a name (at {at}). Fix: use letters, digits and _ (it becomes an attribute)",
     "taken": '{port} is taken (at {first}; again at {at}). Fix: pass another name, e.g. add(component, "{name}_2")',
+    "taken_port": "{port} is taken (at {first}; again at {at}). Fix: expose it under another name, expose({name}_out=...)",
     "member": "{port} (at {at}) collides with a System member. Fix: pick another name",
     "no_port": "{port} (at {at}): {owner} has no port {name!r}; its inputs: {ins}; its outputs: {outs}. Fix: use one of them",
     "not_input": "{port} is an output (at {at}). Fix: add()/wire() bind inputs: name one of its In ports",
@@ -614,7 +615,8 @@ class System(Component):
         _identifier(name, at)
         if name in self._children or name in self._exposed:
             first = self._children[name]._lk.site if name in self._children else self._exposed[name][1]
-            raise ValueError(problem("taken", port=f"{path(self)}.{name}", name=name, first=first, at=at))
+            code = "taken_port" if isinstance(value, PortRef) else "taken"  # expose() and add() have different fixes
+            raise ValueError(problem(code, port=f"{path(self)}.{name}", name=name, first=first, at=at))
         if name in FACILITY_PORTS:  # a child or exposed port of that name replaces the System's own (A21): the
             self.__dict__[name] = value  # instance attribute must win over the Component class's port descriptor
         elif hasattr(System, name) or name in ("params", "config"):

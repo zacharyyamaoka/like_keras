@@ -13,7 +13,8 @@ Optional: `SECONDS` (how long to run, default 4), `BACKENDS` (default both), `dr
 happens while it runs, default: sleep) and `check(report) -> list[str]` (problems only this use case can name).
 
 What is judged, the same on every backend (`problems`):
-1. every box in a group with `hz=` stepped at that rate (0.9x to 1.02x), on its own clock;
+1. every box in a group with `hz=` stepped at that rate (0.9x to 1.02x), on its own clock (a loop asked for 500 Hz
+   or more that held three quarters of it is reported as TIMING: see TIMING_FROM_HZ);
 2. every box in a rate-less group stepped at least once;
 3. every wired input held a value at least once (the receiving side counted it);
 4. every box deactivated (its report exists): the stop was clean in every process;
@@ -39,6 +40,14 @@ from examples.usecases import mock
 
 NOT_USECASES = ("mock", "harness", "__main__")
 RATE_LOW, RATE_HIGH = 0.9, 1.02
+# A rate miss is a TIMING problem, not a communication one, when the loop was asked for 500 Hz or more and still
+# held three quarters of it. WHY (measured 2026-12-02, workstation at load average 30-37, the rack powered): every
+# Python loop up to 500 Hz held its rate on both backends; a 1 kHz Python loop held 999 Hz on inproc and 850-940 Hz
+# as a dora node (its process also encodes and decodes every frame under the GIL, and the cores were oversubscribed).
+# The ruler does the same with its `timing` marker: such limits are asserted only when KPI_TIER=timing (a quiet
+# host). A loop that fast belongs in C++ (lk.native), which runs outside the GIL at a real-time priority.
+TIMING_FROM_HZ, TIMING_FLOOR = 500.0, 0.75
+TIMING = "timing: "
 MONITOR = "monitor"  # the process the taps run in: every facility record crosses a process to reach them
 
 
@@ -66,6 +75,10 @@ def build(name: str, backend_name: str = "inproc"):
     folder.mkdir(parents=True)
     with lk.System(top) as probe:
         cell = module.system()
+        # what the use case exposes stays the deployment's boundary (the attach socket serves the TOP System's ports)
+        boundary = [*cell.i, *(port for port in cell.o if port.name not in mock.FACILITY_PORTS)]
+        if boundary:
+            probe.expose(*boundary)
         metrics = mock.MetricsTap(path=str(folder / "metrics.jsonl"))
         health = mock.HealthTap(path=str(folder / "health.jsonl"))
         metrics.batch_wire(".metrics", [cell])
@@ -143,7 +156,7 @@ def boxes(sheet: dict, folder: pathlib.Path) -> dict[str, dict]:
                 "process": group["process"],
                 "want_hz": group["hz"],
                 "work_s": config.get("work_s", 0.0),
-                "wired": sorted(wired.get(leaf, [])),
+                "wired": sorted(set(wired.get(leaf, []))),  # a fan-in input is one input, however many writers
                 "own": own,
                 "metrics": last_metrics.get(leaf),
                 "health": leaf in healthy,
@@ -180,7 +193,8 @@ def problems(report: dict) -> list[str]:
         processes.add(box["process"])
         if want and box["work_s"] < 1.0 / want:
             if not RATE_LOW * want <= own["hz"] <= RATE_HIGH * want:
-                found.append(f"{leaf}: stepped at {own['hz']:.1f} Hz, placed at {want:g} Hz")
+                soft = want >= TIMING_FROM_HZ and TIMING_FLOOR * want <= own["hz"] <= RATE_HIGH * want
+                found.append(f"{TIMING if soft else ''}{leaf}: stepped at {own['hz']:.1f} Hz, placed at {want:g} Hz")
         elif own["steps"] < 1:
             found.append(f"{leaf}: never stepped")
         for port in box["wired"]:
@@ -202,6 +216,11 @@ def problems(report: dict) -> list[str]:
     return found
 
 
+def hard(problems_found: list[str]) -> list[str]:
+    """The problems that are wrong on any host; the rest are timing misses (see TIMING_FROM_HZ)."""
+    return [line for line in problems_found if not line.startswith(TIMING)]
+
+
 def table(report: dict) -> str:
     """The run as text: per box its process, the rate asked and measured, and what its inputs received."""
     lines = [
@@ -216,5 +235,9 @@ def table(report: dict) -> str:
         seen = ", ".join(f"{port} {own['seen'].get(port, 0)}" for port in box["wired"]) or "-"
         short = leaf.split(".", 1)[1] if "." in leaf else leaf
         lines.append(f"  {short:<28} {box['process']:<12} {asked:>8} {own['hz']:>7.1f} Hz {own['steps']:>7}  {seen}")
-    lines += [f"  PROBLEM {line}" for line in report["problems"]] or ["  ok: no problems"]
+    lines += [f"  PROBLEM {line}" for line in hard(report["problems"])]
+    lines += [f"  TIMING  {line[len(TIMING):]}" for line in report["problems"] if line.startswith(TIMING)]
+    if not hard(report["problems"]):
+        lines.append("  ok: no problems" if not report["problems"] else "  ok: the communication is right; the "
+                     "timing above needs a quiet host or a C++ box (lk.native)")
     return "\n".join(lines)
