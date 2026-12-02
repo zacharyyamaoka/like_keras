@@ -473,9 +473,7 @@ def test_stop_raises_inside_a_parked_recipe_so_its_finally_runs(capsys, groups, 
 
     ping = ping_class(parked_in_a_wait, groups, threaded, trail=trail, deactivate=deactivate)()
     dep = court(ping, Pong(tired_after=-1), groups)
-    dep.start(until=0.5)
-    assert trail == [] and (threaded is None or len(recipe_threads()) == 1)
-    dep.stop()
+    dep.start(until=0.5)  # on the logical clock, start(until=...) runs to that time and stops (CONTRACT §4.4)
     assert trail == ["finally ran, halted: True", "deactivate ran"]
     assert said(capsys) == [(0.0, "waiting")]
     assert recipe_threads() == []
@@ -497,6 +495,7 @@ def test_a_halted_recipe_cannot_wait(threaded):
     trail = []
     ping = ping_class(waits_again_while_halted, threaded=threaded, trail=trail)()
     ping()
+    assert len(recipe_threads()) == (1 if threaded else 0), "a threaded recipe is parked on its own thread; a built one is not"
     ping.deactivate()
     assert trail == ["cleaning up"] and recipe_threads() == []
 

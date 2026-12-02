@@ -97,6 +97,7 @@ PROBLEMS = {
     "cycle": "{port} closes a same-group cycle (bound at {at}; group placed at {first}). Fix: mark one input of the cycle lagged=True, or place its components in different groups",
     "rateless_cycle": "{port} closes a cycle in a rate-less group (bound at {at}; placed at {first}). Fix: a cycle needs a rate: give the group hz=...",
     "source": "{child} is a source (no inputs) in a group without hz (placed at {at}). Fix: give its group hz=...",
+    "live_io_rateless": "{child} is a @live_io step in a rate-less group (placed at {at}): its sleep, wait_for and publish give the thread back until the component's next step, and a rate-less group steps only when a message arrives, so a sleep or a timeout could never be counted. Fix: give the group hz=...",
     "never_steps": "{child} can never step in its rate-less group (added at {first}; placed at {at}). Fix: give the group hz=..., or make an input a queue (In(..., queue=n))",
     "lagged": "{port} is lagged=True but its writer {src} runs in another group (bound at {at}). Fix: an edge between groups is already delayed: drop lagged=True or place both in one group",
     "not_message": "{port} carries {got} across a {crosses} (bound at {at}). Fix: only robot_msgs types cross a process or a language: send a robot_msgs message",

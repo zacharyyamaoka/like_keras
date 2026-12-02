@@ -220,6 +220,12 @@ class PortRef:
     def __hash__(self) -> int:
         return hash((id(self.owner), self.name))
 
+    def __getattr__(self, name: str):
+        if name in ("publish", "read", "value"):  # the live calls of like_keras.live_io (CONTRACT §15 A63)
+            raise AttributeError(f"{self!r}.{name}: a port names itself for wiring; it carries data only as "
+                                 "self.i.<port> / self.o.<port> inside a step marked @live_io (like_keras.live_io)")
+        raise AttributeError(name)
+
 
 HEALTH_LEVELS = ("ok", "warn", "error")
 HEALTH_CODE = re.compile(r"[A-Z][A-Za-z0-9]*(\.[A-Za-z0-9_]+)*")  # robot_msgs DiagnosticRecord.code's rule
@@ -313,6 +319,10 @@ class Component:
         _read_config_state(cls)
         if cls._lk_language == "python":
             _read_callbacks(cls)
+            # a step written as a recipe (like_keras.live_io, CONTRACT §15 A63): its class gets the live calls
+            install = getattr(cls.forward, "_lk_install", None)
+            if install is not None:
+                install(cls)
         ports: dict[str, _Port] = {}
         for klass in reversed(cls.__mro__):
             ports.update({name: value for name, value in vars(klass).items() if isinstance(value, _Port)})

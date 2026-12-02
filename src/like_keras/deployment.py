@@ -752,6 +752,10 @@ def _check_group(group: Group, edges: list[Edge], backend: ModuleType) -> list[s
         failures.append(problem("reserved_cpu", cpus=group.cpus, reserved=RESERVED_CPUS, at=at))
     if group.cpus is not None and any(not 0 <= cpu < cpu_count for cpu in group.cpus):
         failures.append(problem("cpu_count", cpus=group.cpus, last=cpu_count - 1, at=at))
+    for leaf in group.leaves:
+        live = getattr(type(leaf), "_lk_live", None)  # a step written as a recipe (like_keras.live_io, §15 A63)
+        if live is not None:
+            failures += live.check(leaf, group.hz is None, at)
     return failures + _derive_order(group, edges)
 
 
@@ -788,7 +792,7 @@ def _derive_order(group: Group, edges: list[Edge]) -> list[str]:
         )
         if any(ports[name].queue for name in type(leaf)._lk_ins) or upstream & steppable:
             steppable.add(id(leaf))
-        elif leaf._lk_language == "python":
+        elif leaf._lk_language == "python" and getattr(type(leaf), "_lk_live", None) is None:  # live_io: said above
             kind = "never_steps" if type(leaf)._lk_ins else "source"
             failures.append(problem(kind, child=path(leaf), first=leaf._lk.site, at=group.at))
     return failures
