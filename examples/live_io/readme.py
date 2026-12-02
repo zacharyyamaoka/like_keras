@@ -144,9 +144,10 @@ def cost_table() -> str:
               "examples.live_io.measure\n```\n")]
     for path in found:
         data = json.loads(path.read_text())
-        lines.append(f"**{data['host']}, {data['cores']} cores, load average {data['load_before']} to "
-                     f"{data['load_after']}** ({data['when']}; {data['repeats']} runs of {data['seconds']:g} s each, "
-                     f"interleaved; `docs/live_io/{path.name}`).\n")
+        beside = f", {data['spinners']} busy processes beside it" if data.get("spinners") else ""
+        lines.append(f"**{data.get('label') or data['host']}: {data['cores']} cores{beside}, load average "
+                     f"{data['load_before']} to {data['load_after']}** ({data['when']}; {data['repeats']} runs of "
+                     f"{data['seconds']:g} s each, interleaved; `docs/live_io/{path.name}`).\n")
         lines.append("| How Ping is written | Rate | Step, median | Step, 99th percentile | Worst step | "
                      "Ticks missed |\n|---|---|---|---|---|---|")
         for row in data["real_time"]:

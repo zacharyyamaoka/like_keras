@@ -217,7 +217,7 @@ def _spins(loop: ast.While, function: Any, imports: dict[str, Any]) -> bool:
             return False
         root, attrs = _chain(func)
         if root is not None and root == component:
-            if attrs[0] in ("i", "inputs", "log", *PLAIN_CALLS):
+            if attrs and attrs[0] in ("i", "inputs", "log", *PLAIN_CALLS):
                 continue
             return False
         target = _resolve(func, function, imports)

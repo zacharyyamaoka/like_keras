@@ -313,7 +313,7 @@ def test_a_late_reply_is_the_next_arrival_unless_the_recipe_says_which_it_wants(
 
 def test_where_skips_a_late_reply_and_takes_the_one_asked_for(capsys, threaded):
     """Rule 7, the cure: the reply carries the request's number, and `where=` says which one this wait is for. The
-    late ball 1 is skipped (and noted in the log); ball 2 is taken a tick later."""
+    late ball 1 is skipped; ball 2 is taken a tick later."""
     lines, _ = play(retry_asking_for_its_own, capsys, 1, threaded, pong=SlowPong())
     assert lines == [(pytest.approx(0.3), "first try: nothing"), (pytest.approx(0.6), "second try: ball 2")]
 

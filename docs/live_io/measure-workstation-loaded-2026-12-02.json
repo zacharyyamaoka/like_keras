@@ -247,5 +247,7 @@
    "p999_us": 172.53000987693667,
    "worst_us": 1027.5730164721608
   }
- }
+ },
+ "spinners": 0,
+ "label": "The workstation (bam-GPU), loaded by other work"
 }

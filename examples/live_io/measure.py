@@ -17,7 +17,8 @@ Three measurements:
 2. the logical clock, no sleeping: CPU time per tick of the whole rally, which the machine's load moves far less;
 3. one pause and resume with nothing around it: a generator's `yield` against a hand-over between two threads.
 
-`--out file.json` keeps the numbers. Never compare numbers taken on two hosts.
+`--out file.json` keeps the numbers. `--spinners N` runs N busy processes beside the measurement (a machine under
+load); `--label` says where it was taken. Never compare numbers taken on two hosts.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import multiprocessing
 import os
 import platform
 import statistics
@@ -188,7 +190,23 @@ def one_pause(pauses: int = 50000) -> dict:
     return {"pauses": pauses, "yield": with_a_yield, "thread": spread(took)}
 
 
-def measure(seconds: float, repeats: int, rates: tuple[int, ...]) -> dict:
+def spin() -> None:
+    while True:
+        pass
+
+
+def measure(seconds: float, repeats: int, rates: tuple[int, ...], spinners: int = 0, label: str = "") -> dict:
+    busy = [multiprocessing.Process(target=spin, daemon=True) for _ in range(spinners)]
+    for process in busy:
+        process.start()
+    try:
+        return measured(seconds, repeats, rates) | {"spinners": spinners, "label": label}
+    finally:
+        for process in busy:
+            process.terminate()
+
+
+def measured(seconds: float, repeats: int, rates: tuple[int, ...]) -> dict:
     load_before = os.getloadavg()[0]
     runs: dict[tuple[str, int], list[dict]] = {(label, hz): [] for label, _ in STYLES for hz in rates}
     for repeat in range(repeats):  # interleaved: every style sees every stretch of the machine's weather
@@ -214,8 +232,9 @@ def measure(seconds: float, repeats: int, rates: tuple[int, ...]) -> dict:
 
 
 def show(found: dict) -> None:
-    print(f"\n{found['host']}, {found['cores']} cores, load average {found['load_before']} before and "
-          f"{found['load_after']} after, Python {found['python']}, {found['when']}")
+    print(f"\n{found['label'] or found['host']}, {found['cores']} cores, {found['spinners']} busy processes beside it, "
+          f"load average {found['load_before']} before and {found['load_after']} after, Python {found['python']}, "
+          f"{found['when']}")
     print(f"\nReal time, {found['repeats']} runs of {found['seconds']:g} s each, interleaved. From Ping's metrics port.")
     print(f"{'how Ping is written':<42}{'rate':>8}{'step median':>13}{'step p99':>10}{'worst step':>12}"
           f"{'tick late p99':>15}  ticks missed")
@@ -240,9 +259,11 @@ def main() -> None:
     parser.add_argument("--seconds", type=float, default=4.0)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--rates", type=int, nargs="+", default=[100, 1000])
+    parser.add_argument("--spinners", type=int, default=0, help="busy processes to run beside the measurement")
+    parser.add_argument("--label", default="", help="where this was taken, in words")
     parser.add_argument("--out", help="write the numbers to this JSON file")
     args = parser.parse_args()
-    found = measure(args.seconds, args.repeats, tuple(args.rates))
+    found = measure(args.seconds, args.repeats, tuple(args.rates), args.spinners, args.label)
     show(found)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as file:

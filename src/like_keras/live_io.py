@@ -259,8 +259,8 @@ def _wait_for(component: Any, port: Any, timeout: float | None = None, where: An
             value = live.held[name]
             if where is None or where(value):
                 return value
-            component.log.info("wait_for(%s): skipped a %s that is not the one asked for (a late reply?)", name,
-                               type(value).__name__)
+            # WHY debug: on a status sent every step, most arrivals are not the one asked for
+            component.log.debug("wait_for(%s): skipped a %s that is not the one asked for", name, type(value).__name__)
         if allowed is not None and waited >= allowed:
             return None
         if live.halting:
