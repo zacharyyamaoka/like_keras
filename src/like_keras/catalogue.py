@@ -151,6 +151,7 @@ _catalogues: dict[str, Catalogue] = {}
 _discovered = False
 _found: dict[str, type] = {}  # registry name -> class, once looked up (cleared when a catalogue or a type is added)
 _owners: dict[type, Catalogue] = {}
+unloaded: dict[str, str] = {}  # an installed catalogue (its entry point's name) that did not import here -> why
 
 
 def _changed(discovered: bool | None = None) -> None:
@@ -160,6 +161,8 @@ def _changed(discovered: bool | None = None) -> None:
     _owners.clear()
     if discovered is not None:
         _discovered = discovered
+        if not discovered:
+            unloaded.clear()
 
 
 def register(catalogue: Catalogue) -> Catalogue:
@@ -197,8 +200,15 @@ def _discover() -> None:
     import importlib.metadata
 
     for point in importlib.metadata.entry_points(group=GROUP):
-        if point.name not in _catalogues:  # one registered by hand wins over an installed one of the same name
+        if point.name in _catalogues:  # one registered by hand wins over an installed one of the same name
+            continue
+        try:
             _catalogues[point.name] = Catalogue.of(point.load(), point.name)
+        except ImportError as error:
+            # WHY skipped, not raised: an installed catalogue whose package does not import here (a broken or
+            # half-removed install) must not stop a System that never names one of its types; a lookup of a name
+            # nobody has then says which catalogues did not load (`unloaded`)
+            unloaded[point.name] = f"{type(error).__name__}: {error}"
     if "robot_msgs" not in _catalogues:
         robot = _robot_msgs()
         if robot is not None:
@@ -237,6 +247,9 @@ def lookup(name: str) -> type:
     if not hits and name in STD:
         hits = [(FALLBACK, FALLBACK.types()[name])]
     if not hits:
+        if unloaded:  # the name may belong to a catalogue that is installed and did not import
+            failed = "; ".join(f"{catalogue} ({why})" for catalogue, why in unloaded.items())
+            raise KeyError(f"{name} (installed catalogues that did not load here: {failed})")
         raise KeyError(name)
     _found[name] = hits[0][1]
     return hits[0][1]
