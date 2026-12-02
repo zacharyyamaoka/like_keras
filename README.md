@@ -63,6 +63,7 @@ from like_keras.backends import dora
 
 cell = system()
 dep = lk.Deployment(cell, backend=dora)       # delete ", backend=dora": the same loops as threads of one process
+# lk.Deployment(cell, backend=dora, language="cpp")   # each node's C++ side where one counts (A63); {"*": "cpp", "planner": "python"} per node
 dep.place(cell.supervisor, process="supervisor", hz=1)
 dep.place(cell.camera, process="camera", hz=30)
 dep.place(cell.detector, process="perception")

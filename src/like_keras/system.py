@@ -80,6 +80,8 @@ PROBLEMS = {
     "bind_value": "{how} = a {got} (Deployment at {at}) is not a component. Fix: bind a component instance (a template: each Deployment builds its own)",
     "bind_parent": "{how} = System {got!r} (Deployment at {at}) is already in {parent}. Fix: bind a System of its own (build one per Deployment)",
     "bind_ports": "{how} = {impl} (Deployment at {at}) does not fit {node}: {wrong}. Fix: bind an implementation with {node}'s ports",
+    "language_path": "language[{key!r}] (Deployment at {at}) names no node of {system}; its nodes: {nodes}. Fix: use one of them",
+    "language_not_run": "{node} was asked for {asked} and would run Python (strict=True, Deployment at {at}): {why}. Fix: give it a {asked} side that counts, or ask python for it on the line",
     "unbound_role": "{child} is a role ({role}: ports and no forward; added at {at}) and nothing binds it. Fix: bind an implementation, Deployment(..., bind={{{role}: <an implementation>}}) or bind={{\"{node}\": ...}}, or define forward",
     "unbound": "{port} is not bound (added at {at}). Fix: bind it with add(..., {name}=<an Out>) or wire(...), or expose it",
     "exposed_wired": "{port} is exposed by {system} (at {first}) and also wired to {src} (at {at}). Fix: an attach client writes an exposed input; drop the expose or the wire",
