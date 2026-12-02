@@ -20,9 +20,23 @@ import json
 import pytest
 
 import like_keras as lk
+from examples.live_io import rally
 from kpi.support.lk import backend as load_backend
+from like_keras.live_io import how, live_io
 
 BACKENDS = ("inproc", "dora")
+
+
+class PingOnAThread(rally.Ping):
+    """The example's recipe, unchanged, run on the turn-taking thread instead of as a built generator."""
+
+    forward = live_io(rally.Ping.forward.__wrapped__, threaded=True)
+
+
+class PingLaggedOnAThread(rally.PingLagged):
+    forward = live_io(rally.Ping.forward.__wrapped__, threaded=True)
+
+
 # What each scribe wrote on the logical clock at 10 Hz: (the time the ball was sent, its number).
 # One group: Pong runs in the tick Ping published in. Two groups: every edge is one tick late (CONTRACT §5.4).
 EXPECTED = {
@@ -33,14 +47,13 @@ EXPECTED = {
 
 def run(backend_name: str, groups: int, tmp_path, request, realtime: bool, threaded: bool = False):
     """The rally on one backend; returns {"hit": [...], "returned": [...]} as the scribes wrote them."""
-    from examples.live_io import rally
-
     if backend_name == "dora":
         request.getfixturevalue("private_dora")
     folder = tmp_path / f"{backend_name}-{groups}-{'real' if realtime else 'lockstep'}"
     folder.mkdir()
-    court = rally.court(groups=groups, transcript=str(folder), name=f"court_{backend_name}_{groups}",
-                        threaded=threaded)
+    ping = None if not threaded else PingLaggedOnAThread() if groups == 1 else PingOnAThread()
+    court = rally.court(groups=groups, transcript=str(folder), name=f"court_{backend_name}_{groups}", ping=ping)
+    assert how(court.ping).runs_as == ("thread" if threaded else "generator")
     dep = lk.Deployment(court, backend=load_backend(backend_name), realtime=realtime)
     rally.place(dep, court, groups=groups, hz=10 if not realtime else 20,
                 separate_processes=backend_name == "dora")

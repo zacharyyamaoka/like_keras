@@ -142,10 +142,9 @@ class LiveIn(PortRef):
         name = self.name
         value = live.held.get(name)
         stale = live.stale.get(name)
-        if stale is not None and value is not None:
-            # WHY steps, not a time comparison: now() is epoch seconds in real time, too coarse to count ticks with
-            if (live.step - live.arrived[name]) * self.owner._lk.period > stale:
-                return None
+        # WHY steps, not a time comparison: now() is epoch seconds in real time, too coarse to count ticks with
+        if stale is not None and value is not None and (live.step - live.arrived[name]) * self.owner._lk.period > stale:
+            return None
         return value
 
     value = property(read, doc="The same as read(): the back door's spelling.")

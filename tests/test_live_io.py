@@ -314,7 +314,7 @@ def test_a_late_reply_is_the_next_arrival_unless_the_recipe_says_which_it_wants(
 def test_where_skips_a_late_reply_and_takes_the_one_asked_for(capsys, threaded):
     """Rule 7, the cure: the reply carries the request's number, and `where=` says which one this wait is for. The
     late ball 1 is skipped (and noted in the log); ball 2 is taken a tick later."""
-    lines, ping = play(retry_asking_for_its_own, capsys, 1, threaded, pong=SlowPong())
+    lines, _ = play(retry_asking_for_its_own, capsys, 1, threaded, pong=SlowPong())
     assert lines == [(pytest.approx(0.3), "first try: nothing"), (pytest.approx(0.6), "second try: ball 2")]
 
 
@@ -840,7 +840,7 @@ def test_a_plain_recipe_is_built_into_a_generator_and_says_so():
 
 
 def pauses_in_a_lambda(self):
-    wait = lambda: self.wait_for(self.i.ball_back, timeout=1.0)  # noqa: E731
+    wait = lambda: self.wait_for(self.i.ball_back, timeout=1.0)
     self.o.ball_out.publish(Ball(1))
     self.print(f"got {wait()} back")
 
