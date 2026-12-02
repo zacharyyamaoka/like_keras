@@ -1,11 +1,15 @@
 {
+ "control/GroundTruth": {
+  "hash": "03f388ec9cbce9ab",
+  "preimage": "control/GroundTruth|name:+l:0;item:u:0;position:+l:0;item:g:0;velocity:+l:1;item:g:0;effort:+l:1;item:g:0;stop_effort:+l:1;item:g:0;source:u:0;meta:+m:0;entries:+s:0;key:u:0;value:g:0;header:+s:0;stamp:g:0;frame_id:u:0;meta:+m:0;entries:+s:0;key:u:0;value:u:0;"
+ },
  "control/ServoCommand": {
-  "hash": "21b4d0bdb87f3450",
-  "preimage": "control/ServoCommand|name:+l:0;item:u:0;position:+l:0;item:g:0;velocity:+l:1;item:g:0;feedforward_effort:+l:1;item:g:0;stiffness:+l:1;item:g:0;damping:+l:1;item:g:0;max_effort:+l:1;item:g:0;state_stamp:g:1;state_seq:l:1;header:+s:0;stamp:g:0;frame_id:u:0;meta:+m:0;entries:+s:0;key:u:0;value:u:0;"
+  "hash": "f35b08c50162ebe7",
+  "preimage": "control/ServoCommand|name:+l:0;item:u:0;position:+l:0;item:g:0;velocity:+l:1;item:g:0;feedforward_effort:+l:1;item:g:0;stiffness:+l:1;item:g:0;damping:+l:1;item:g:0;max_effort:+l:1;item:g:0;state_stamp:g:1;state_seq:l:1;header:+s:0;stamp:g:0;frame_id:u:0;meta:+m:0;entries:+s:0;key:u:0;value:u:0;mode:+l:1;item:u:0;d_axis_current:+l:1;item:g:0;"
  },
  "control/ServoState": {
-  "hash": "1a2bee80ea55ba97",
-  "preimage": "control/ServoState|name:+l:0;item:u:0;position:+l:0;item:g:0;velocity:+l:1;item:g:0;effort:+l:1;item:g:0;temperature:+l:1;item:g:0;voltage:+l:1;item:g:0;fault:+l:1;item:l:0;seq:l:0;header:+s:0;stamp:g:0;frame_id:u:0;meta:+m:0;entries:+s:0;key:u:0;value:u:0;"
+  "hash": "60fc9f7ea6529fb6",
+  "preimage": "control/ServoState|name:+l:0;item:u:0;position:+l:0;item:g:0;velocity:+l:1;item:g:0;effort:+l:1;item:g:0;temperature:+l:1;item:g:0;voltage:+l:1;item:g:0;fault:+l:1;item:l:0;seq:l:0;header:+s:0;stamp:g:0;frame_id:u:0;meta:+m:0;entries:+s:0;key:u:0;value:u:0;truth:+s:1;name:+l:0;item:u:0;position:+l:0;item:g:0;velocity:+l:1;item:g:0;effort:+l:1;item:g:0;stop_effort:+l:1;item:g:0;source:u:0;meta:+m:0;entries:+s:0;key:u:0;value:g:0;header:+s:0;stamp:g:0;frame_id:u:0;meta:+m:0;entries:+s:0;key:u:0;value:u:0;"
  },
  "sensor/JointState": {
   "hash": "8daad56c4aea01db",

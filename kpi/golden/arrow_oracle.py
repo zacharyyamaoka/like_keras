@@ -31,6 +31,8 @@ def arrow_type(field: lkf.Field) -> pa.DataType:
         return pa.struct([pa.field(child.name, arrow_type(child), nullable=child.nullable) for child in lkf.SCHEMAS[field.of]])
     if kind == "map_str":
         return pa.map_(pa.utf8(), pa.utf8())
+    if kind == "map_f64":
+        return pa.map_(pa.utf8(), pa.float64())
     if kind == "map_f64s":
         return pa.map_(pa.utf8(), pa.list_(pa.field("item", pa.float64(), nullable=False)))
     raise ValueError(kind)
@@ -91,10 +93,10 @@ def to_message(type_name: str, array: pa.StructArray) -> dict[str, Any] | None:
             return tuple(column[index].as_py())
         if field.kind == "struct":
             return {child.name: convert(child, column.field(child.name), index) for child in lkf.SCHEMAS[field.of]}
-        if field.kind in ("map_str", "map_f64s"):
+        if field.kind in ("map_str", "map_f64", "map_f64s"):
             start, stop = column.offsets[index].as_py(), column.offsets[index + 1].as_py()
             keys, items = column.keys, column.items
-            value_field = lkf.Field("value", "utf8" if field.kind == "map_str" else "f64s")
+            value_field = lkf.Field("value", {"map_str": "utf8", "map_f64": "f64", "map_f64s": "f64s"}[field.kind])
             return {keys[i].as_py(): convert(value_field, items, i) for i in range(start, stop)}
         if field.kind == "f64":
             return column.slice(index, 1).to_numpy(zero_copy_only=False)[0]

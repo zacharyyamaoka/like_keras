@@ -50,6 +50,18 @@ INSTANCES: dict[str, dict] = {
         "fault": np.array([0, 33, 0], dtype=np.int64),
         "seq": 42,
         "header": header(1763193600.5),
+        # robot_msgs 0.18 (CONTRACT §15 A62): a set truth, so the nested nullable struct and its str -> float map
+        # carry bytes (a None truth would put only zero placeholders on the wire).
+        "truth": {
+            "name": NAMES,
+            "position": np.array([0.2500001, NAN, -1.0]),
+            "velocity": np.array([0.0, -0.5, 0.125]),
+            "effort": np.array([0.5, -0.25, 0.0]),
+            "stop_effort": None,
+            "source": "mujoco",
+            "meta": {"object/cap.z": 0.125, "contacts": 2.0},
+            "header": header(1763193600.5, "wörld"),
+        },
     },
     "control/ServoCommand": {
         "name": NAMES,
@@ -62,6 +74,9 @@ INSTANCES: dict[str, dict] = {
         "state_stamp": 1763193600.49,
         "state_seq": 41,
         "header": header(1763193600.5),
+        # robot_msgs 0.8 / 0.10 (CONTRACT §15 A62): a stop row carries a heat current; NaN marks the inactive rows.
+        "mode": ("position", "stop", "brake"),
+        "d_axis_current": np.array([np.nan, 1.5, np.nan]),
     },
     "trajectory/JointTrajectory": {
         "t": np.array([0.0, 0.5, 1.0]),

@@ -16,6 +16,8 @@ The interpretation of the contract's open points is pinned here and in docs/fric
 - the schema hash preimage spells nullable as 1 / 0, names a list's child `item` and a map's children
   `entries` (struct), `key`, `value`, as the Arrow spec does; map entries keep the mapping's iteration order;
 - `Mapping[str, Array]` (JointTrajectory.channels, outside §7.1's table) is a map of utf8 to list of float64;
+- `Mapping[str, float]` (GroundTruth.meta, A50) is a map of utf8 to float64, its value child not nullable as
+  Header.meta's is not;
 - ServoState.fault is an int64 array (robot_msgs coerces it in __post_init__; the annotation says only Array).
 """
 
@@ -35,7 +37,7 @@ HEADER_BYTES = 24
 @dataclass(frozen=True)
 class Field:
     name: str
-    kind: str  # f64 i64 bool utf8 strs f64s i64s struct map_str map_f64s
+    kind: str  # f64 i64 bool utf8 strs f64s i64s struct map_str map_f64 map_f64s
     nullable: bool = False
     of: str | None = None  # the nested type for kind "struct"
     item_nullable: bool = False  # strs whose items may be None (JointLimits.position_kind)
@@ -65,6 +67,19 @@ SCHEMAS: dict[str, tuple[Field, ...]] = {
         _f("fault", "i64s", True),
         _f("seq", "i64"),
         _f("header", "struct", of="std/Header"),
+        # robot_msgs 0.18 (2026-11-28; CONTRACT §15 A62): a simulator's truth, None on real hardware.
+        _f("truth", "struct", True, of="control/GroundTruth"),
+    ),
+    # Not a §7.2 type of its own: nested in ServoState.truth (as JointLimits in JointTrajectory.limits).
+    "control/GroundTruth": (
+        _f("name", "strs"),
+        _f("position", "f64s"),
+        _f("velocity", "f64s", True),
+        _f("effort", "f64s", True),
+        _f("stop_effort", "f64s", True),
+        _f("source", "utf8"),
+        _f("meta", "map_f64"),
+        _f("header", "struct", of="std/Header"),
     ),
     "control/ServoCommand": (
         _f("name", "strs"),
@@ -77,6 +92,9 @@ SCHEMAS: dict[str, tuple[Field, ...]] = {
         _f("state_stamp", "f64", True),
         _f("state_seq", "i64", True),
         _f("header", "struct", of="std/Header"),
+        # robot_msgs 0.8 (2026-11-27) and 0.10 (2026-11-28); CONTRACT §15 A62.
+        _f("mode", "strs", True),
+        _f("d_axis_current", "f64s", True),
     ),
     "trajectory/JointLimits": (
         _f("joint_names", "strs"),
@@ -127,7 +145,7 @@ SCHEMAS: dict[str, tuple[Field, ...]] = {
 }
 
 FORMAT = {"f64": "g", "i64": "l", "bool": "b", "utf8": "u", "strs": "+l", "f64s": "+l", "i64s": "+l",
-          "struct": "+s", "map_str": "+m", "map_f64s": "+m"}
+          "struct": "+s", "map_str": "+m", "map_f64": "+m", "map_f64s": "+m"}
 
 
 # ---------------------------------------------------------------- schema hash (CONTRACT §7.1)
@@ -144,10 +162,14 @@ def _children(field: Field) -> list[Field]:
         return list(SCHEMAS[field.of])
     if field.kind == "map_str":
         return [Field("entries", "_entries_str")]
+    if field.kind == "map_f64":
+        return [Field("entries", "_entries_f64")]
     if field.kind == "map_f64s":
         return [Field("entries", "_entries_f64s")]
     if field.kind == "_entries_str":
         return [Field("key", "utf8"), Field("value", "utf8")]
+    if field.kind == "_entries_f64":
+        return [Field("key", "utf8"), Field("value", "f64")]
     if field.kind == "_entries_f64s":
         return [Field("key", "utf8"), Field("value", "f64s")]
     return []
@@ -192,7 +214,7 @@ def _zero(field: Field) -> Any:
     if field.kind == "struct":
         return {child.name: (None if child.nullable else _zero(child)) for child in SCHEMAS[field.of]}
     return {"f64": 0.0, "i64": 0, "bool": False, "utf8": "", "strs": (), "f64s": np.zeros(0), "i64s": np.zeros(0, np.int64),
-            "map_str": {}, "map_f64s": {}}[field.kind]
+            "map_str": {}, "map_f64": {}, "map_f64s": {}}[field.kind]
 
 
 def _offsets(counts: list[int]) -> bytes:
@@ -242,7 +264,7 @@ def _encode(field: Field, values: list[Any], out: list[bytes]) -> None:
                 else:
                     column.append(value[child.name])
             _encode(child, column, out)
-    elif kind in ("map_str", "map_f64s"):
+    elif kind in ("map_str", "map_f64", "map_f64s"):
         keys: list[Any] = []
         mapped: list[Any] = []
         counts = []
@@ -280,7 +302,7 @@ def nodes(type_name: str, message: dict[str, Any]) -> list[tuple[int, int, int]]
         elif kind == "struct":
             for child in children:
                 walk(child, [None if value is None else value[child.name] for value in values])
-        elif kind in ("map_str", "map_f64s"):
+        elif kind in ("map_str", "map_f64", "map_f64s"):
             entries = [entry for value in values for entry in (value or {}).items()]
             out.append((len(entries), 1, 2))
             key_field, value_field = _children(children[0])
@@ -364,7 +386,7 @@ def _decode(field: Field, length: int, buffers: list[bytes], cursor: list[int]) 
         columns = {child.name: _decode(child, length, buffers, cursor) for child in SCHEMAS[field.of]}
         return [{name: column[index] for name, column in columns.items()} if _valid(validity, index) else None
                 for index in range(length)]
-    if kind in ("map_str", "map_f64s"):
+    if kind in ("map_str", "map_f64", "map_f64s"):
         offsets = np.frombuffer(take(), dtype="<i4", count=length + 1)
         total = int(offsets[-1]) if length else 0
         entries_validity = take()
