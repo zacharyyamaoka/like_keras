@@ -50,7 +50,8 @@ def readme() -> str:
     sections = []
     for index, name in enumerate(EXAMPLES, 1):
         module = importlib.import_module(f"examples.live_io.{name}")
-        title, _, rest = (module.__doc__ or name).strip().partition("\n")
+        title, _, rest = (module.__doc__ or name).strip().partition("\n\n")
+        title = " ".join(title.split())
         see = " ".join(rest.split("What to see:", 1)[1].split()) if "What to see:" in rest else ""
         see = see[:1].upper() + see[1:]
         code = "" if name == "three_ways" else f"```python\n{recipe_of(name)}\n```\n\n"

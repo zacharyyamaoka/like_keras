@@ -172,14 +172,27 @@ SEAM = '''<figure><svg viewBox="0 0 760 300" role="img" aria-label="Where live_i
 <line x1="330" y1="94" x2="210" y2="168" class="flow" marker-end="url(#arrow)"/><line x1="430" y1="94" x2="550" y2="168" class="flow" marker-end="url(#arrow)"/>
 <rect x="40" y="170" width="320" height="110" class="box new"/><text x="200" y="196" class="boxtitle">built: a generator underneath (the default)</text>
 <text x="200" y="218" class="boxtext">the build step wrote yield from at each pause</text>
-<text x="200" y="236" class="boxtext">next(generator): one thread, a pause costs 0.07 µs</text>
+<text x="200" y="236" class="boxtext">next(generator): one thread, a pause costs YIELD_US µs</text>
 <text x="200" y="254" class="boxtext">for a recipe whose pauses it can all see</text>
 <rect x="400" y="170" width="320" height="110" class="box new"/><text x="560" y="196" class="boxtitle">on a thread that takes turns</text>
 <text x="560" y="218" class="boxtext">the recipe's own thread; only one side ever runs</text>
-<text x="560" y="236" class="boxtext">two semaphores: a pause costs 11 µs, with a slow tail</text>
+<text x="560" y="236" class="boxtext">two semaphores: a pause costs THREAD_US µs, more under load</text>
 <text x="560" y="254" class="boxtext">for any Python the build step cannot follow</text>
 </svg><figcaption>The seam that changed. A live_io class's <code>forward</code> is the only new thing a backend runs, and it
-looks like any other forward from outside. Pause costs: the medians of 50,000 pauses, loaded workstation.</figcaption></figure>'''
+looks like any other forward from outside. Pause costs: the medians of 50,000 pauses on the idle runner.</figcaption></figure>'''
+
+
+def pause_costs() -> dict:
+    """One pause, from the kept measurements: idle medians, and the thread's 99.9th percentile under load."""
+    def kept(name: str) -> dict:
+        found = sorted(DOCS.glob(f"measure-{name}-*.json"))
+        return json.loads(found[-1].read_text())["one_pause"] if found else {}
+
+    idle, loaded = kept("github-runner-idle"), kept("github-runner-loaded")
+    if not idle or not loaded:
+        return {"yield": "?", "thread": "?", "thread_idle_tail": "?", "thread_loaded_tail": "?"}
+    return {"yield": f"{idle['yield']['median_us']:.2f}", "thread": f"{idle['thread']['median_us']:.0f}",
+            "thread_idle_tail": f"{idle['thread']['p999_us']:.0f}", "thread_loaded_tail": f"{loaded['thread']['p999_us']:,.0f}"}
 
 
 # ---------------------------------------------------------------- timing, from the kept measurement
@@ -193,6 +206,9 @@ def charts() -> str:
     for path in found:
         data = json.loads(path.read_text())
         key = path.stem
+        for row in data["real_time"]:
+            row["missed_pct"] = 100 * row["missed_total"] / max(1, row["ticks_total"])
+        any_missed = any(row["missed_total"] for row in data["real_time"])
         table = "".join(
             f"<tr><td><span class='swatch' style='background:{COLOURS[row['style']]}'></span>{esc(row['style'])}</td>"
             f"<td>{row['hz']} Hz</td><td>{row['p50_us']:.1f}</td><td>{row['p99_us']:.0f}</td><td>{row['worst_us']:,.0f}</td>"
@@ -213,11 +229,12 @@ def charts() -> str:
 <p class="muted">{esc(data["when"])}. {data["repeats"]} runs of {data["seconds"]:g} s per row, the four ways interleaved. Python
 {esc(data["python"])}. <code>docs/live_io/{esc(path.name)}</code></p>
 <div class="chart" data-key="{key}"><div class="controls">
-<label>Show <select data-role="metric"><option value="p50_us">step, median</option><option value="p99_us">step, 99th percentile</option>
+<label>Show <select data-role="metric">{'<option value="missed_pct" selected>ticks missed</option>' if any_missed else ''}<option value="p50_us">step, median</option><option value="p99_us">step, 99th percentile</option>
 <option value="worst_us">worst step</option><option value="late_p99_us">how late a tick started, 99th percentile</option></select></label>
 <label>Scale <select data-role="scale"><option value="linear">linear</option><option value="log">log</option></select></label>
 </div><div class="bars"></div><div class="legend">{"".join(f"<span><span class='swatch' style='background:{colour}'></span>{esc(SHORT[label])}</span>" for label, colour in COLOURS.items())}</div></div>
 <script type="application/json" id="data-{key}">{json.dumps(data["real_time"])}</script>
+<details><summary>All the numbers for this host</summary>
 <div class="scroll"><table><thead><tr><th>How Ping is written</th><th>Rate</th><th>Step, median (µs)</th><th>Step, 99th pct (µs)</th>
 <th>Worst step (µs)</th><th>Tick late, 99th pct (µs)</th><th>Ticks missed, all runs</th><th>Per run</th></tr></thead><tbody>{table}</tbody></table></div>
 <div class="two"><div><h4>The whole rally on the logical clock, per tick</h4>
@@ -225,8 +242,16 @@ def charts() -> str:
 <p class="muted">No sleeping, 20,000 ticks: Ping, Pong and the runtime together. The machine's load moves this far less than it moves the wall clock.</p></div>
 <div><h4>One pause and resume, alone ({pause["pauses"]:,} of each)</h4>
 <table><thead><tr><th></th><th>Median (µs)</th><th>99th pct</th><th>99.9th pct</th><th>Worst</th></tr></thead><tbody>{pauses}</tbody></table>
-<p class="muted">Every pause timed on its own. The slow ones are what make a tick late.</p></div></div>''')
+<p class="muted">Every pause timed on its own. The slow ones are what make a tick late.</p></div></div></details>''')
     return "".join(out)
+
+
+def reading() -> str:
+    """The README's own sentences about the kept measurements (made from their numbers), as HTML."""
+    from examples.live_io.readme import reading as sentences
+
+    items = [line[2:] for line in sentences(sorted(DOCS.glob("measure-*.json"))).splitlines() if line.startswith("- ")]
+    return "<ul>" + "".join(f"<li>{re.sub(r'[*][*](.+?)[*][*]', r'<b>\\1</b>', rich(item))}</li>" for item in items) + "</ul>"
 
 
 def checks() -> str:
@@ -253,7 +278,7 @@ p{margin:8px 0}.lede{font-size:18px}.muted{color:var(--muted);font-size:14px}.wa
 code{font:13.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:1px 4px;border-radius:4px}
 pre{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:#0f1720;color:#e6edf3;padding:12px 14px;border-radius:8px;overflow:auto;margin:8px 0}
 pre.py{background:var(--soft);color:var(--ink);border:1px solid var(--line)}pre.refusal{background:#fff4f2;color:#5c1410;border:1px solid #f1c6c0;white-space:pre-wrap}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:820px){.two{grid-template-columns:1fr}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.two>div{min-width:0}@media(max-width:820px){.two{grid-template-columns:1fr}}
 table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 th{font-weight:600;color:var(--muted)}.scroll{overflow-x:auto}.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}
 figure{margin:14px 0}figcaption{color:var(--muted);font-size:14px;margin-top:4px}svg{width:100%;height:auto;display:block}
@@ -280,14 +305,14 @@ document.querySelectorAll(".chart").forEach(chart => {
   const bars = chart.querySelector(".bars");
   function draw() {
     const name = metric.value, log = scale.value === "log";
-    const most = Math.max(...rows.map(row => row[name])), least = Math.max(0.5, Math.min(...rows.map(row => row[name])) / 2);
+    const most = Math.max(...rows.map(row => row[name]), 1e-9), least = Math.max(0.01, Math.min(...rows.map(row => row[name])) / 2);
     const share = value => log ? Math.log(Math.max(value, least) / least) / Math.log(most / least) : value / most;
     bars.innerHTML = "";
     for (const hz of [...new Set(rows.map(row => row.hz))]) {
       const group = document.createElement("div"); group.className = "group";
       group.innerHTML = `<div class="rate">${hz} Hz</div>` + rows.filter(row => row.hz === hz).map(row =>
         `<div class="bar"><i style="width:${(share(row[name]) * 78).toFixed(1)}%%;background:${colours[row.style]}"></i>` +
-        `<b>${row[name] >= 100 ? Math.round(row[name]).toLocaleString() : row[name].toFixed(1)} µs</b></div>`).join("");
+        `<b>${name === "missed_pct" ? row[name].toFixed(2) + " %% of ticks" : (row[name] >= 100 ? Math.round(row[name]).toLocaleString() : row[name].toFixed(1)) + " µs"}</b></div>`).join("");
       bars.appendChild(group);
     }
   }
@@ -349,18 +374,20 @@ def page() -> str:
     examples = []
     for name in runner.EXAMPLES:
         module = importlib.import_module(f"examples.live_io.{name}")
-        title, _, rest = module.__doc__.strip().partition("\n")
+        title, _, rest = module.__doc__.strip().partition("\n\n")
+        title = " ".join(title.split())
         see = " ".join(rest.split("What to see:", 1)[1].split()) if "What to see:" in rest else ""
         code = "" if name == "three_ways" else f'<pre class="py">{esc(runner.recipe_of(name))}</pre>'
-        examples.append(f'<details{" open" if name == "camera_trigger" else ""}><summary>{esc(title.rstrip("."))}</summary>'
-                        f'<p>{esc(see[:1].upper() + see[1:])}</p><pre>{esc(runner.RUN)}.{name}</pre>'
-                        f'<div class="two"><div>{code}</div><div><pre>{esc(runner.printed(name))}</pre></div></div></details>')
+        examples.append(f'<details{" open" if name == "camera_trigger" else ""}><summary>{rich(title.rstrip("."))}</summary>'
+                        f'<p>{rich(see[:1].upper() + see[1:])}</p><pre>{esc(runner.RUN)}.{name}</pre>'
+                        f'{code}<h4>It prints</h4><pre>{esc(runner.printed(name))}</pre></details>')
     refused = "".join(f"<h4>{esc(title)}</h4><pre class='refusal'>{esc(text)}</pre>" for title, text in refusals().items())
     said = "".join(f"<tr><td>{esc(what)}</td><td><code>{esc(text)}</code></td></tr>" for what, text in hows())
     calls = "".join(f"<tr><td><code>{esc(call)}</code></td><td>{rich(what)}</td></tr>" for call, what in CALLS)
     rules = "".join(f"<tr><td><b>{rich(title)}</b><br>{rich(text)}</td><td class='muted tests'>{esc(tests)}</td></tr>"
                     for title, text, tests in RULES)
     notes = json.loads((DOCS / "report-notes.json").read_text()) if (DOCS / "report-notes.json").exists() else {}
+    pause = pause_costs()
     surface = "".join(f"<h3>{esc(title)}</h3><ul>{''.join(f'<li>{item}</li>' for item in items)}</ul>"
                       for title, items in notes.get("decision_surface", {}).items())
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -398,11 +425,11 @@ exactly as before; a component without <code>@live_io</code> is unchanged. <b>ha
 <p>The brief asked to weigh a build step that writes the <code>yield</code> in against the spike's turn-taking thread, and to ship
 whichever is correct on every backend. <b>Both are correct on every backend, because both sit above <code>forward</code></b>, and each
 is right where the other is not, so both ship behind one decorator and the recipe's source does not say which.</p>
-{SEAM}
+{SEAM.replace("YIELD_US", pause["yield"]).replace("THREAD_US", pause["thread"])}
 <div class="scroll"><table><thead><tr><th></th><th>Built: a generator underneath</th><th>On a thread that takes turns</th></tr></thead><tbody>
 <tr><td>What it can run</td><td>A recipe whose every pause it can see: on the recipe's own lines, and in the functions <code>self</code> is handed to (followed by reading their source)</td><td>Any Python: a pause inside a lambda, a comprehension, behind <code>functools.partial</code>, in a library that calls back</td></tr>
 <tr><td>When it cannot</td><td>It says so before anything runs and the recipe goes to the thread; with <code>threaded=False</code> it is refused instead, naming the line</td><td>Never; it only costs more</td></tr>
-<tr><td>One pause</td><td>0.07 µs, no slow tail</td><td>11 µs, with a slow tail (99.9th percentile 172 µs, worst 1,028 µs of 50,000)</td></tr>
+<tr><td>One pause</td><td>{pause["yield"]} µs</td><td>{pause["thread"]} µs on an idle machine (99.9th percentile {pause["thread_idle_tail"]} µs); under load its 99.9th percentile is {pause["thread_loaded_tail"]} µs</td></tr>
 <tr><td>Halt</td><td><code>Halted</code> thrown into the generator; nothing to leak</td><td><code>Halted</code> raised on the recipe's thread, then the thread is joined</td></tr>
 <tr><td>Debugging</td><td>One thread; tracebacks and breakpoints on the lines you wrote</td><td>A second thread in the debugger, parked</td></tr>
 </tbody></table></div>
@@ -413,10 +440,7 @@ is right where the other is not, so both ship behind one decorator and the recip
 <p>One endless rally written four ways, Ping and Pong in one group, so Ping hits a ball on every tick. The real-time numbers are
 like_keras's own, read from Ping's <code>metrics</code> port.</p>
 {charts()}
-<p><b>How to read it.</b> A built recipe costs about what your own <code>yield</code> costs. A recipe on a thread costs about 3.5 times
-that per tick, and its slow pauses are what a 1 kHz loop would feel. The missed-tick counts on this host swing from 0 to 183 of 4,000
-per run for the state machine itself, so on this day they rank the machine's load, not the four ways.
-<b>An idle-machine pass has not been taken</b> (see "Left" below).</p>
+<h3>How to read it</h3>{reading()}
 
 <h2>The examples</h2>
 <p>Seven, each one line to run, mocks only. Their recipes and outputs here are the ones in <code>examples/live_io/README.md</code>,

@@ -1,0 +1,36 @@
+{
+ "verdict": "<b>A like_keras step can be written as a recipe, read from the top, and it behaves the same in the eager call, on inproc and on dora, in real time and on the logical clock.</b> It is on like_keras <code>main</code>, as <code>like_keras.live_io</code>, with seven runnable examples. A built recipe costs what a hand-written <code>yield</code> costs and missed no tick on an idle machine; a recipe the build step cannot follow runs on a thread instead, which holds 100 Hz and is not for a 1 kHz loop on a loaded machine.",
+ "decision_surface": {
+  "Done and proved": [
+   "<b>The module.</b> <code>like_keras.live_io</code>: <code>publish</code>, <code>read</code>, <code>wait_for</code> (<code>timeout=</code>, <code>where=</code>), <code>sleep</code>, <code>print</code>, and the back door with <code>.value</code> and <code>yield</code>. It sits above <code>forward</code>, so no backend changed.",
+   "<b>The nine rules,</b> each decided, documented (CONTRACT section 15 A63, the examples' README) and held by tests written before the code: the table above names them.",
+   "<b>Every backend.</b> The same rally gives the same balls at the same logical times on inproc and dora, in one group and in two processes, built and threaded; and the same balls in real time.",
+   "<b>Seven examples,</b> each one line to run, their README generated from real runs and pinned by a test.",
+   "<b>The cost,</b> from like_keras's own <code>metrics</code> port, on an idle machine and under load: the section above."
+  ],
+  "Decided for you (each can be undone)": [
+   "<b>Both ways of running a recipe ship: built by default, a thread when the build step cannot follow.</b> The brief said to ship whichever is correct on every backend; both are, and each covers what the other cannot. Undo: <code>@live_io(threaded=True)</code> on a step forces the thread; deleting <code>src/like_keras/_live_io_build.py</code> and the build branch of <code>_Plan._decide</code> makes it thread-only.",
+   "<b><code>hand_over</code> stays the argument's name</b> (<code>yield</code> cannot name an argument). Undo: rename it in <code>LiveOut.publish</code> and <code>_publish</code>; the build step reads the name in one place (<code>_keeps_going</code>).",
+   "<b>A recipe starts at the first step and runs once; a request that arrives mid-job waits, and only the newest is kept</b> (rule 3). Undo: none needed to get a server, it is a <code>while True:</code> in the recipe.",
+   "<b>A late reply is told apart by <code>where=</code> and an id in the message</b> (rule 7); without <code>where=</code> the next arrival is taken, and a test pins that so it is no surprise. Undo: drop the <code>where</code> parameter.",
+   "<b>A recipe may not have a queue input, and may not call <code>print</code>, <code>open</code>, <code>time.sleep</code> or the wall clock</b> (rules 2 and 6). Undo: remove a name from <code>REFUSED</code> in <code>_live_io_build.py</code>; the queue rule needs the backends to step a recipe every tick.",
+   "<b>No top-level name.</b> It is <code>from like_keras.live_io import live_io</code>; the public-name count is 54 before and after. Undo: add <code>live_io</code> to <code>like_keras.__all__</code> with an amendment.",
+   "<b>A small CI job, <code>measure-live-io</code>,</b> times the four ways on a GitHub runner whenever the recipe machinery changes. It is how the idle-machine numbers were taken. Undo: delete <code>.github/workflows/measure-live-io.yml</code>.",
+   "<b>Landed on <code>main</code> and pushed</b> (the repository is already public). Undo: <code>git revert f137d03^..HEAD</code> on main, as A63 says."
+  ],
+  "Left": [
+   "<b>The fallback gate's suite was not run.</b> It needs two 8-shard cloud dispatches (about 3 hours). Its byte and dependency checks pass, and the other three gates are green; by the scoreboard's own rule the total reads 0 until that suite runs, as it does for main.",
+   "<b>Waiting for the first of several ports</b> (a status or a cancel). Today: a short timeout in a loop.",
+   "<b>A queue input on a recipe,</b> and <b>C++ from a recipe.</b> The first needs the backends to step a recipe on every tick (the dora backend belongs to its own box); the rules are what would let a tool do the second.",
+   "<b>Not from this work, seen on the way:</b> CI's <code>test</code> job has been red on <code>main</code> since the robot_msgs re-pin (PyPI's robot_msgs is older than 0.18, so nine test files fail to import there). And a rally on one thread needs a second Ping class (<code>PingLagged</code>), because <code>lagged=True</code> is refused across groups."
+  ],
+  "Needs you": [
+   "Nothing blocks. Two picks you may want to overrule: the name <code>hand_over</code>, and keeping <code>live_io</code> out of the top-level names."
+  ],
+  "Deliberately not done": [
+   "<b>No mid-step delivery:</b> delivery stays one frame per sender step.",
+   "<b>No change to <code>kpi/</code> or to the dora backend.</b>",
+   "<b>No audit.</b> Worth a <code>/llm-judge</code> if you want one: the build step rewrites source, which is the part most worth a second pair of eyes."
+  ]
+ }
+}

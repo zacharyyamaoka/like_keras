@@ -1,0 +1,18 @@
+{
+ "where": "Run on 2026-12-02 on the workstation (bam-GPU, load average about 30), every dora case under a private dora in its own network namespace (kpi/run.py). Python 3.12.3 unless said. Lane box/live-io against main 54b4352.",
+ "rows": [
+  {"what": "tests/test_live_io.py: the calls, the nine rules, the ping-pong facts in one group and in two, each behaviour both built and threaded", "result": "124 passed", "green": true, "note": "written before the code (commit f137d03); also 124 passed on Python 3.11 with nothing but numpy installed"},
+  {"what": "tests/test_live_io_backends.py: the same rally on inproc and on dora, one group and two processes, lockstep (exact times) and real time, built and threaded; ten lockstep runs identical", "result": "13 passed", "green": true, "note": "no case skipped: the dora cases ran"},
+  {"what": "tests/test_live_io_examples.py: every example runs, its README output is a real run, and every example recipe is built, not threaded", "result": "9 passed", "green": true, "note": ""},
+  {"what": "Every lane test (tests/, 593 cases)", "result": "576 passed, 17 skipped, 0 failed", "green": true, "note": "the skips are the suite's own timing-tier and environment skips, none in the live_io files"},
+  {"what": "kpi/conformance: CONTRACT section 5 on every backend", "result": "34 passed, 4 skipped", "green": true, "note": "same counts as main"},
+  {"what": "kpi/contract: the equivalence gate", "result": "16 passed", "green": true, "note": "same as main"},
+  {"what": "kpi/twin: ten seeded lockstep runs give identical output", "result": "5 passed, 2 skipped", "green": true, "note": "the two skips are its wall-clock twins, timing tier only; same as main"},
+  {"what": "The other nine scoreboard suites (consumer, churn, golden, polyglot, facilities, attach, blackbox, miswire, validgraphs)", "result": "220 passed, 17 skipped", "green": true, "note": "each suite's counts equal main's"},
+  {"what": "Scoreboard, default tier (kpi/score.py --skip-fallback-suite)", "result": "vector and gates identical to main", "green": true, "note": "[0.4, 0, 1, 0.2243, 1, 1, 0, 1, 1, 1, 1, 1]; equivalence, real-time hot path and lean core green; 61.467 if every gate were green, on both"},
+  {"what": "The fallback-untouched gate's suite", "result": "NOT RUN", "green": false, "note": "it needs two 8-shard cloud dispatches (about 3 h); so the scoreboard total reads 0 by its own rule, for main too. The gate's byte and dependency checks pass."},
+  {"what": "Public names (kpi/surface.py --api)", "result": "54 before, 54 after", "green": true, "note": "live_io is a module, not a top-level name"},
+  {"what": "First-party lines (criterion 7, already scoring 0)", "result": "10,862 to 11,741", "green": true, "note": "like_keras.live_io and its build step add 879 lines; the criterion's zero point is 5,000, so its score does not move"},
+  {"what": "kpi/", "result": "untouched", "green": true, "note": "git diff main -- kpi is empty"}
+ ]
+}

@@ -132,6 +132,39 @@ NOT_YET = '''
 '''
 
 
+def reading(found: list[pathlib.Path]) -> str:
+    """What the kept measurements say, in sentences made from their own numbers."""
+    def row(data: dict, style: str, hz: int) -> dict:
+        return next(one for one in data["real_time"] if one["style"].startswith(style) and one["hz"] == hz)
+
+    def missed(data: dict, style: str, hz: int) -> str:
+        one = row(data, style, hz)
+        return f"{one['missed_total']:,} of {one['ticks_total']:,}"
+
+    named = {path.name.split("-2026")[0]: json.loads(path.read_text()) for path in found}
+    idle, loaded = named.get("measure-github-runner-idle"), named.get("measure-github-runner-loaded")
+    if idle is None or loaded is None:
+        return "Never compare numbers taken on two hosts.\n"
+    machine, own, built, thread = "a state machine", "your own yield", "a recipe, built", "a recipe, on a thread"
+    return "\n".join([
+        "Read it as:\n",
+        f"- **A built recipe costs about what your own `yield` costs.** On the idle runner a step at 1 kHz takes "
+        f"{row(idle, built, 1000)['p50_us']:.1f} µs built, {row(idle, own, 1000)['p50_us']:.1f} µs with your own "
+        f"`yield` and {row(idle, machine, 1000)['p50_us']:.1f} µs as a state machine. A recipe on a thread takes "
+        f"{row(idle, thread, 1000)['p50_us']:.0f} µs: each pause is a hand-over between two threads.",
+        f"- **On an idle machine nothing misses a tick,** in any of the four ways, at 100 Hz or 1 kHz.",
+        f"- **Under load a built recipe misses what the state machine misses.** At 1 kHz beside six busy processes: "
+        f"{missed(loaded, machine, 1000)} for the state machine, {missed(loaded, own, 1000)} with your own `yield`, "
+        f"{missed(loaded, built, 1000)} built. That is the machine's load, not the style.",
+        f"- **Under load a recipe on a thread misses more:** {missed(loaded, thread, 1000)} at 1 kHz, and its step's "
+        f"99th percentile is {row(loaded, thread, 1000)['p99_us']:,.0f} µs against "
+        f"{row(loaded, built, 1000)['p99_us']:.0f} µs built. At 100 Hz it missed {missed(loaded, thread, 100)}.",
+        "- **So:** write the recipe. At task rates (10 to 100 Hz) either way of running it holds. A step that must hold "
+        "1 kHz is built (`@live_io(threaded=False)` makes that a check), or is a state machine, or is C++.",
+        "- Never compare numbers taken on two hosts: each block above is one host.\n",
+    ])
+
+
 def cost_table() -> str:
     """The timing section, from the newest measurement in docs/live_io/ (examples/live_io/measure.py wrote it)."""
     found = sorted(DOCS.glob("measure-*.json"))
@@ -152,7 +185,7 @@ def cost_table() -> str:
                      "Ticks missed |\n|---|---|---|---|---|---|")
         for row in data["real_time"]:
             share = 100 * row["missed_total"] / max(1, row["ticks_total"])
-            lines.append(f"| {row['style']} | {row['hz']} Hz | {row['p50_us']:.0f} µs | {row['p99_us']:.0f} µs | "
+            lines.append(f"| {row['style']} | {row['hz']} Hz | {row['p50_us']:.1f} µs | {row['p99_us']:.0f} µs | "
                          f"{row['worst_us']:.0f} µs | {row['missed_total']} of {row['ticks_total']} ({share:.2f} %) |")
         lines.append("\n| The whole rally on the logical clock, per tick | CPU time |\n|---|---|")
         lines += [f"| {label} | {cost['cpu_us_per_tick']:.1f} µs |" for label, cost in data["logical_clock"].items()]
@@ -164,10 +197,7 @@ def cost_table() -> str:
             lines.append(f"| {label} | {one['median_us']:.2f} µs | {one['p99_us']:.1f} µs | {one['p999_us']:.1f} µs | "
                          f"{one['worst_us']:.0f} µs |")
         lines.append("")
-    lines.append("Read it as: a built recipe costs about what your own `yield` costs. A recipe on a thread costs a "
-                 "thread hand-over per pause, and its slow pauses are what miss ticks, so a step that must hold 1 kHz "
-                 "is built (`threaded=False` makes that a check), or is a state machine, or is C++. Never compare "
-                 "numbers taken on two hosts.\n")
+    lines.append(reading(found))
     return "\n".join(lines)
 
 

@@ -822,6 +822,59 @@ def test_a_subclass_may_replace_a_helper(capsys, threaded):
     assert [text for _, text in said(capsys)][:2] == ["lobbing ball 1", "got ball 2 back"]
 
 
+def send(port, ball):
+    port.publish(ball)
+
+
+def hits_through_a_helper_that_is_handed_the_port(self):
+    send(self.o.ball_out, Ball(1))
+    self.print(f"got {self.wait_for(self.i.ball_back, timeout=1.0)} back")
+
+
+def test_a_helper_may_be_handed_an_output_port(capsys, groups, threaded):
+    lines, ping = play(hits_through_a_helper_that_is_handed_the_port, capsys, groups, threaded)
+    assert lines == [(pytest.approx(0.1 * groups), "got ball 2 back")]
+    assert how(ping).runs_as == ("thread" if threaded else "generator")
+
+
+class Radio:
+    """Not a port: something a component holds whose methods happen to share a live call's name."""
+
+    def __init__(self):
+        self.said = []
+
+    def publish(self, text):
+        self.said.append(text)
+        return len(self.said)
+
+    def sleep(self, seconds):
+        self.said.append(f"slept {seconds}")
+
+
+def uses_something_else_that_publishes(self):
+    count = self.radio.publish("hello")
+    self.radio.sleep(3)
+    self.print(f"the radio said {count} thing, then {self.radio.said[-1]}")
+    self.o.ball_out.publish(Ball(1), hand_over=False)
+
+
+def test_another_objects_publish_and_sleep_are_ordinary_calls(capsys, threaded):
+    """The build step rewrites `.publish(`, `.sleep(` and `.wait_for(` on any receiver, and what it wrote checks
+    the receiver when it runs: only the component and its own output ports pause."""
+    def activate(self):
+        self.radio = Radio()
+
+    lines, ping = play(uses_something_else_that_publishes, capsys, 1, threaded, activate=activate)
+    assert lines == [(0.0, "the radio said 1 thing, then slept 3")]
+    assert how(ping).runs_as == ("thread" if threaded else "generator")
+
+
+def test_a_value_set_on_the_last_line_still_leaves(threaded):
+    ping = ping_class(uses_something_else_that_publishes, threaded=threaded, radio=Radio())()
+    assert ping() == Ball(1), "the recipe ended in this step, and what it published in it is sent"
+    assert ping() is None
+
+
 # ------------------------------------------------------------------ how a recipe is run
 
 

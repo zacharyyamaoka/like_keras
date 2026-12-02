@@ -221,7 +221,7 @@ t=0.400 s  studio.photographer  trigger 2
 t=0.800 s  studio.photographer  the camera did not answer: giving up
 ```
 
-## 3. Calibrate a servo: send a config, wait for the acknowledgement, step through a few angles with a sleep
+## 3. Calibrate a servo: send a config, wait for the acknowledgement, step through a few angles with a sleep between them
 
 The recipe is the procedure as a technician would write it down. `sleep` is on the component's clock, so on the logical clock the whole calibration takes no wall time and gives the same numbers every run.
 
@@ -275,7 +275,7 @@ t=0.000 s  bench.calibrator  sending the config (kp 10, limit 90 deg)
 t=0.550 s  bench.calibrator  not configured: no answer within 0.5 s
 ```
 
-## 4. A pick step: send a trajectory to a (mock) joint trajectory controller, wait for its status, and report a
+## 4. A pick step: send a trajectory to a (mock) joint trajectory controller, wait for its status, and report a timeout as a failure
 
 The controller publishes its status every step, as a level ("running", "running", "done"), which is how a status survives a lost message. So the wait is not for the next status but for the one that says this trajectory ended: `where=` names it. Silence past the timeout is a FAILURE, said out loud on the `outcome` port.
 
@@ -413,7 +413,7 @@ t=1.950 s  bench.sweep  sweep done
 how(Sweep): runs as a generator: the build step wrote the pauses in; pauses at helpers_that_wait.py:51, helpers_that_wait.py:22, helpers_that_wait.py:23, helpers_that_wait.py:36, helpers_that_wait.py:31, helpers_that_wait.py:38, helpers_that_wait.py:53; followed move_to, dwell, visit
 ```
 
-## 7. The same rally three ways, side by side: a recipe, stock Python with `.value` and `yield`, and today's state
+## 7. The same rally three ways, side by side: a recipe, stock Python with `.value` and `yield`, and today's state machine
 
 All three print the same lines at the same times, in one group and in two. The recipe is the one to write. The other two are the back door: the `yield` version when you want to place every pause yourself, the state machine (a plain `forward`, today's API) when a step must cost as little as a step can. `examples/live_io/measure.py` times all three.
 
@@ -477,18 +477,68 @@ One endless rally written four ways, Ping and Pong in one group, so Ping hits a 
 env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m examples.live_io.measure
 ```
 
-**bam-GPU, 24 cores, load average 28.3 to 30.7** (2026-12-02 10:06:21 MST; 5 runs of 4 s each, interleaved; `docs/live_io/measure-workstation-loaded-2026-12-02.json`).
+**A GitHub runner (ubuntu-latest), idle: 4 cores, load average 0.3 to 0.3** (2026-12-02 17:18:54 UTC; 5 runs of 4 s each, interleaved; `docs/live_io/measure-github-runner-idle-2026-12-02.json`).
 
 | How Ping is written | Rate | Step, median | Step, 99th percentile | Worst step | Ticks missed |
 |---|---|---|---|---|---|
-| a state machine (today's API) | 100 Hz | 7 µs | 15 µs | 540 µs | 6 of 2002 (0.30 %) |
-| a state machine (today's API) | 1000 Hz | 3 µs | 9 µs | 530 µs | 429 of 20006 (2.14 %) |
-| your own yield (the back door) | 100 Hz | 23 µs | 45 µs | 252 µs | 7 of 2005 (0.35 %) |
-| your own yield (the back door) | 1000 Hz | 9 µs | 30 µs | 3981 µs | 321 of 20003 (1.60 %) |
-| a recipe, built (a generator underneath) | 100 Hz | 32 µs | 94 µs | 27033 µs | 8 of 2004 (0.40 %) |
-| a recipe, built (a generator underneath) | 1000 Hz | 10 µs | 27 µs | 1566 µs | 174 of 20005 (0.87 %) |
-| a recipe, on a thread | 100 Hz | 68 µs | 250 µs | 65023 µs | 23 of 2002 (1.15 %) |
-| a recipe, on a thread | 1000 Hz | 36 µs | 112 µs | 9521 µs | 34 of 20003 (0.17 %) |
+| a state machine (today's API) | 100 Hz | 2.3 µs | 4 µs | 20 µs | 0 of 2005 (0.00 %) |
+| a state machine (today's API) | 1000 Hz | 0.7 µs | 1 µs | 7 µs | 0 of 20005 (0.00 %) |
+| your own yield (the back door) | 100 Hz | 7.9 µs | 12 µs | 186 µs | 0 of 2003 (0.00 %) |
+| your own yield (the back door) | 1000 Hz | 2.1 µs | 4 µs | 39 µs | 0 of 20005 (0.00 %) |
+| a recipe, built (a generator underneath) | 100 Hz | 9.5 µs | 15 µs | 179 µs | 0 of 2003 (0.00 %) |
+| a recipe, built (a generator underneath) | 1000 Hz | 2.7 µs | 4 µs | 34 µs | 0 of 20005 (0.00 %) |
+| a recipe, on a thread | 100 Hz | 51.8 µs | 62 µs | 727 µs | 0 of 2004 (0.00 %) |
+| a recipe, on a thread | 1000 Hz | 22.6 µs | 32 µs | 323 µs | 0 of 20000 (0.00 %) |
+
+| The whole rally on the logical clock, per tick | CPU time |
+|---|---|
+| a state machine (today's API) | 4.8 µs |
+| your own yield (the back door) | 6.2 µs |
+| a recipe, built (a generator underneath) | 6.8 µs |
+| a recipe, on a thread | 23.5 µs |
+
+| One pause and resume, alone (50000 of each) | Median | 99th percentile | 99.9th percentile | Worst |
+|---|---|---|---|---|
+| a generator's `yield` | 0.06 µs | 0.1 µs | 0.1 µs | 16 µs |
+| a hand-over between two threads | 15.79 µs | 22.3 µs | 26.9 µs | 51 µs |
+
+**The same GitHub runner, under load: 4 cores, 6 busy processes beside it, load average 0.3 to 7.0** (2026-12-02 17:21:57 UTC; 5 runs of 4 s each, interleaved; `docs/live_io/measure-github-runner-loaded-2026-12-02.json`).
+
+| How Ping is written | Rate | Step, median | Step, 99th percentile | Worst step | Ticks missed |
+|---|---|---|---|---|---|
+| a state machine (today's API) | 100 Hz | 0.9 µs | 3 µs | 5 µs | 0 of 2002 (0.00 %) |
+| a state machine (today's API) | 1000 Hz | 0.9 µs | 1 µs | 5 µs | 331 of 20003 (1.65 %) |
+| your own yield (the back door) | 100 Hz | 3.0 µs | 13 µs | 260 µs | 0 of 2003 (0.00 %) |
+| your own yield (the back door) | 1000 Hz | 3.0 µs | 4 µs | 71 µs | 377 of 20003 (1.88 %) |
+| a recipe, built (a generator underneath) | 100 Hz | 3.8 µs | 11 µs | 216 µs | 0 of 2001 (0.00 %) |
+| a recipe, built (a generator underneath) | 1000 Hz | 3.6 µs | 6 µs | 39 µs | 383 of 20001 (1.91 %) |
+| a recipe, on a thread | 100 Hz | 18.2 µs | 704 µs | 8954 µs | 1 of 2001 (0.05 %) |
+| a recipe, on a thread | 1000 Hz | 17.9 µs | 1113 µs | 5963 µs | 2055 of 20001 (10.27 %) |
+
+| The whole rally on the logical clock, per tick | CPU time |
+|---|---|
+| a state machine (today's API) | 7.0 µs |
+| your own yield (the back door) | 9.1 µs |
+| a recipe, built (a generator underneath) | 9.8 µs |
+| a recipe, on a thread | 26.8 µs |
+
+| One pause and resume, alone (50000 of each) | Median | 99th percentile | 99.9th percentile | Worst |
+|---|---|---|---|---|
+| a generator's `yield` | 0.09 µs | 0.1 µs | 0.1 µs | 2016 µs |
+| a hand-over between two threads | 13.51 µs | 29.2 µs | 2899.3 µs | 3112 µs |
+
+**The workstation (bam-GPU), loaded by other work: 24 cores, load average 28.3 to 30.7** (2026-12-02 10:06:21 MST; 5 runs of 4 s each, interleaved; `docs/live_io/measure-workstation-loaded-2026-12-02.json`).
+
+| How Ping is written | Rate | Step, median | Step, 99th percentile | Worst step | Ticks missed |
+|---|---|---|---|---|---|
+| a state machine (today's API) | 100 Hz | 6.9 µs | 15 µs | 540 µs | 6 of 2002 (0.30 %) |
+| a state machine (today's API) | 1000 Hz | 2.8 µs | 9 µs | 530 µs | 429 of 20006 (2.14 %) |
+| your own yield (the back door) | 100 Hz | 22.8 µs | 45 µs | 252 µs | 7 of 2005 (0.35 %) |
+| your own yield (the back door) | 1000 Hz | 9.1 µs | 30 µs | 3981 µs | 321 of 20003 (1.60 %) |
+| a recipe, built (a generator underneath) | 100 Hz | 32.3 µs | 94 µs | 27033 µs | 8 of 2004 (0.40 %) |
+| a recipe, built (a generator underneath) | 1000 Hz | 10.2 µs | 27 µs | 1566 µs | 174 of 20005 (0.87 %) |
+| a recipe, on a thread | 100 Hz | 68.0 µs | 250 µs | 65023 µs | 23 of 2002 (1.15 %) |
+| a recipe, on a thread | 1000 Hz | 36.0 µs | 112 µs | 9521 µs | 34 of 20003 (0.17 %) |
 
 | The whole rally on the logical clock, per tick | CPU time |
 |---|---|
@@ -502,7 +552,14 @@ env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras python -B -m
 | a generator's `yield` | 0.07 µs | 0.1 µs | 0.2 µs | 11 µs |
 | a hand-over between two threads | 11.31 µs | 34.1 µs | 172.5 µs | 1028 µs |
 
-Read it as: a built recipe costs about what your own `yield` costs. A recipe on a thread costs a thread hand-over per pause, and its slow pauses are what miss ticks, so a step that must hold 1 kHz is built (`threaded=False` makes that a check), or is a state machine, or is C++. Never compare numbers taken on two hosts.
+Read it as:
+
+- **A built recipe costs about what your own `yield` costs.** On the idle runner a step at 1 kHz takes 2.7 µs built, 2.1 µs with your own `yield` and 0.7 µs as a state machine. A recipe on a thread takes 23 µs: each pause is a hand-over between two threads.
+- **On an idle machine nothing misses a tick,** in any of the four ways, at 100 Hz or 1 kHz.
+- **Under load a built recipe misses what the state machine misses.** At 1 kHz beside six busy processes: 331 of 20,003 for the state machine, 377 of 20,003 with your own `yield`, 383 of 20,001 built. That is the machine's load, not the style.
+- **Under load a recipe on a thread misses more:** 2,055 of 20,001 at 1 kHz, and its step's 99th percentile is 1,113 µs against 6 µs built. At 100 Hz it missed 1 of 2,001.
+- **So:** write the recipe. At task rates (10 to 100 Hz) either way of running it holds. A step that must hold 1 kHz is built (`@live_io(threaded=False)` makes that a check), or is a state machine, or is C++.
+- Never compare numbers taken on two hosts: each block above is one host.
 
 ## Not in this version
 
