@@ -13,7 +13,7 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEP = re.compile(r"\bdep\b")
-LEGACY_CEILING = 910  # src/ + examples/ + tests/ + docs/ (.py, .md) on 2026-12-04; lower it whenever you rename some
+LEGACY_CEILING = 899  # src/ + examples/ + tests/ + docs/ (.py, .md) on 2026-12-04; lower it whenever you rename some
 
 
 def count(paths) -> int:
