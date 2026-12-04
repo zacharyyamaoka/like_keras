@@ -76,7 +76,36 @@ def test_invalid_opening_reply_stops_before_commands(rack, reply, error):
     rack.response = reply
     with pytest.raises(BackendUnavailable, match=error):
         RealBackend(TABLE, RealConfig())
-    assert rack.transports[-1].commands == ["query"]
+    # a silent board gets the one retry (fdcanusb 0.1-20261006 drops the first reply after idle); a bad reply does not
+    assert rack.transports[-1].commands == (["query", "query"] if reply is None else ["query"])
+    assert_released(rack)
+
+
+def test_first_reply_dropped_after_idle_opens_on_the_retry(rack, monkeypatch):
+    """fdcanusb 0.1-20261006 drops the replies to the first frame after >= 1 s of USB quiet (fw can_manager.cc:352):
+    opening the port is that case, so a silent first query is retried once, and no command is sent before it."""
+    transport_cycle = None
+    rack.response = None
+    backend = None
+
+    def answer_from_second(transport):
+        original = transport.cycle
+
+        async def cycle(commands):
+            replies = await original(commands)
+            rack.response = REGISTERS  # silent once, then the board answers
+            return replies
+        transport.cycle = cycle
+
+    class Watch(list):
+        def append(self, transport):
+            answer_from_second(transport)
+            super().append(transport)
+
+    rack.transports = Watch()
+    backend = RealBackend(TABLE, RealConfig())
+    assert rack.transports[-1].commands == ["query", "query"]
+    backend.close(hold=False)
     assert_released(rack)
 
 

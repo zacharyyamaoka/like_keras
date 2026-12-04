@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import glob
 import math
 import tempfile
 import time
@@ -336,7 +337,12 @@ class RealBackend:
         self._moteus = moteus
         self._loop = None
         self._transport = None
-        port = f"/dev/serial/by-id/usb-mjbots_fdcanusb_{config.adapter}-if00"
+        # WHY -if0*: fdcanusb firmware 0.1-20261006 (2026-12-04) moved the tty from -if00 to -if01; exactly one must match
+        ports = sorted(glob.glob(f"/dev/serial/by-id/usb-mjbots_fdcanusb_{config.adapter}-if0*"))
+        if len(ports) != 1:
+            self._lock.close()
+            raise BackendUnavailable(f"fdcanusb {config.adapter}: expected one serial port, found {ports or 'none'}")
+        port = ports[0]
 
         async def connect():  # WHY inside the loop: moteus.Fdcanusb starts its reader task when it is built (bus.py)
             self._transport = moteus.Fdcanusb(port)
@@ -346,7 +352,9 @@ class RealBackend:
             self._loop = asyncio.new_event_loop()
             self._controller = self._loop.run_until_complete(connect())
             self._seq = 0
-            state = self._read()
+            # WHY a second try: fdcanusb 0.1-20261006 drops the replies to the first frame after >= 1 s of USB quiet
+            # (fw can_manager.cc:352); the first read after opening the port is that case
+            state = self._read(retry_if_silent=True)
             if int(state.fault[0]):
                 raise BackendUnavailable(f"CAN {config.can_id} reports fault {int(state.fault[0])}: refusing to take over")
             self.home_rad = float(state.position[0])
@@ -369,8 +377,10 @@ class RealBackend:
             self._release_after_error(error)
             raise
 
-    def _read(self) -> ServoState:
+    def _read(self, retry_if_silent: bool = False) -> ServoState:
         replies = self._cycle(self._controller.make_query())
+        if not replies and retry_if_silent:  # only NO reply is retried; a bad reply still stops after one query
+            replies = self._cycle(self._controller.make_query())
         values = replies[0].values if replies else {}
         position, velocity, torque, temperature, fault = (
             self._required_register(values, name) for name in ("POSITION", "VELOCITY", "TORQUE", "TEMPERATURE", "FAULT")
