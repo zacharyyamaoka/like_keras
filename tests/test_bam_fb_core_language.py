@@ -37,9 +37,13 @@ def leaves(language: str) -> dict[str, dict]:
 
 
 def jtc_row(language: str) -> dict:
+    return part_row(language, "jtc")
+
+
+def part_row(language: str, part: str) -> dict:
     controller = Controller(language=language)
     controller.activate()
-    (row,) = [row for row in controller.language.rows() if row["part"] == "jtc"]
+    (row,) = [row for row in controller.language.rows() if row["part"] == part]
     return row
 
 
@@ -65,6 +69,24 @@ def test_asked_cpp_every_node_is_asked_and_says_what_ran():
 def test_asked_cpp_the_jtc_part_runs_the_twin_wherever_its_row_counts():
     would = Language.of("cpp").choose("jtc", JointTrajectoryController)
     row = jtc_row("cpp")
+    assert row["asked"] == "cpp"
+    if would.language == "cpp":
+        assert row["ran"] == "cpp", row
+        assert row["parity"], "a C++ part counts only with a parity test"
+    else:
+        assert row["ran"] == "python" and row["why"].strip(), row
+
+
+def test_asked_python_the_jcc_part_runs_python():
+    row = part_row("python", "jcc")
+    assert (row["asked"], row["ran"]) == ("python", "python")
+
+
+def test_asked_cpp_the_jcc_part_runs_the_twin_wherever_its_row_counts():
+    from robot_msgs.control import JointCommandController
+
+    would = Language.of("cpp").choose("jcc", JointCommandController)
+    row = part_row("cpp", "jcc")
     assert row["asked"] == "cpp"
     if would.language == "cpp":
         assert row["ran"] == "cpp", row
