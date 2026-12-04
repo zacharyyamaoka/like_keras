@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Rerun graph</title><style>
+:root{--bg:#fbfbfa;--fg:#1d1d1f;--muted:#666;--line:#d6d6d6;--card:#fff;--accent:#c98a00;--sink:#2f6f4f}
+@media (prefers-color-scheme:dark){:root{--bg:#151516;--fg:#ececec;--muted:#a0a0a0;--line:#3a3a3c;--card:#1e1e20;--accent:#ffbe28;--sink:#6fc39a}}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:24px 16px}
+h1{font-size:24px;margin:0 0 6px} h2{font-size:18px;margin:32px 0 8px} .muted,.note{color:var(--muted)}
+video,img{max-width:100%;border:1px solid var(--line);border-radius:6px;display:block}
+pre{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%} td,th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;overflow-wrap:anywhere} code{overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px} figure{margin:0} figcaption{color:var(--muted);font-size:13px}
+svg{width:100%;height:auto;color:var(--fg)} .box{fill:var(--card);stroke:var(--line)} .dim{opacity:.5}
+.sink{fill:var(--card);stroke:var(--sink);stroke-width:2} .wire{stroke:currentColor;fill:none} .dash{stroke-dasharray:4 4}
+.tap{stroke:var(--accent);fill:none;stroke-width:2} svg .note{fill:var(--muted)} code{font-size:13px}
+</style></head><body>
+<h1>Live component graph in Rerun, through the data recorder</h1>
+<p><b>A running like_keras system draws itself in Rerun: boxes, ports lighting up with count and rate as messages fire.</b>
+Inline or attached, the same lines; no component, script or example imports rerun. </p>
+<video src="media/live-rerun-graph-2026-12-04/hero.mp4" poster="media/live-rerun-graph-2026-12-04/shot-08s.png" autoplay muted loop playsinline controls>
+<img src="media/live-rerun-graph-2026-12-04/hero.gif" alt="the live graph, recorded"></video>
+<p class="muted">Hero: 16 s of the real web viewer (headless Chromium, software-rendered) on the pendulum TWIN. The amber
+ports carry the 100 Hz loop; <code>trajectory</code> lights for a second each time the planner sends a plan. Box labels
+say <i>warn Overrun</i> when the machine is loaded (load average ~44 while recording): that is the box's own health
+record, shown truthfully. <a href="media/live-rerun-graph-2026-12-04/hero.gif">GIF</a> · <a href="media/live-rerun-graph-2026-12-04/viewer.webm">full recording</a></p>
+<h2>Run it</h2><pre>bash /home/bam/like_keras/examples/pendulum/live_graph.sh</pre>
+<p class="muted">Prints <code>{"ready": true, "web": "http://127.0.0.1:9096/?url=..."}</code>; open that address. Twin only: no CAN bus,
+camera or serial port. <code>--mcap run.mcap</code> records the same messages; <code>examples.pendulum.viewer --address
+unix:/run/user/1000/like_keras/pendulum_live.sock</code> attaches a second, read-only view.</p>
+<h2>The seam</h2><svg viewBox="0 0 900 330" role="img" aria-label="sources and compute emit on ports; the data recorder is the one sink; MCAP and Rerun are backends behind it">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g font-size="13" fill="currentColor">
+<text x="20" y="24" font-weight="600">sources</text><text x="250" y="24" font-weight="600">compute</text>
+<text x="500" y="24" font-weight="600">sink (one, wired from outside)</text><text x="745" y="24" font-weight="600">backends</text>
+<rect x="20" y="45" width="170" height="44" rx="6" class="box"/><text x="32" y="72">bus (twin) · 100 Hz</text>
+<rect x="250" y="45" width="170" height="44" rx="6" class="box"/><text x="262" y="72">jtc · guard · 100 Hz</text>
+<rect x="250" y="110" width="170" height="44" rx="6" class="box"/><text x="262" y="137">planner · 20 Hz</text>
+<path d="M190,67H250" class="wire" marker-end="url(#a)"/><path d="M335,110V89" class="wire" marker-end="url(#a)"/>
+<text x="20" y="190" class="note">every Out, log, health, metrics:</text><text x="20" y="207" class="note">run.subscribe(leaf, port, sink)</text>
+<path d="M105,89V170H500" class="tap" marker-end="url(#a)"/><path d="M335,154V170" class="tap"/>
+<rect x="500" y="140" width="200" height="64" rx="8" class="sink"/><text x="512" y="166" font-weight="600">DataRecorder</text>
+<text x="512" y="186">deployment.recorder slot</text>
+<rect x="745" y="95" width="135" height="44" rx="6" class="box"/><text x="757" y="122">Mcap(path)</text>
+<rect x="745" y="155" width="135" height="44" rx="6" class="box"/><text x="757" y="182">Rerun(web_port)</text>
+<rect x="745" y="215" width="135" height="44" rx="6" class="box dim"/><text x="757" y="242">next: Groot2, …</text>
+<path d="M700,160L745,120" class="wire" marker-end="url(#a)"/><path d="M700,172H745" class="wire" marker-end="url(#a)"/>
+<path d="M700,186L745,232" class="wire dash" marker-end="url(#a)"/>
+<text x="20" y="262" class="note">attached instead: a viewer process = System(lk.attach(address)) + its own Deployment(recorder=DataRecorder(...)):</text>
+<text x="20" y="280" class="note">the graph is fetched read-only from the attach socket (DESCRIBE, no lease), the exposed Outs light up.</text>
+<text x="20" y="310" class="note">rerun is imported only in like_keras/rerun_view.py, when a Rerun backend opens. No component or script imports it.</text>
+</g></svg>
+<pre>from like_keras.data_recorder import DataRecorder, Mcap, Rerun
+
+deployment = lk.Deployment(system, recorder=DataRecorder(Mcap("run.mcap"), Rerun(web_port=9096)))
+deployment.place(system.pendulum, hz=100)
+deployment.start()</pre>
+<h2>Screens</h2><div class="grid"><figure><img src="media/live-rerun-graph-2026-12-04/shot-08s.png" alt="live graph at 10.1 s" loading="lazy"><figcaption>10.1 s after the page opened</figcaption></figure><figure><img src="media/live-rerun-graph-2026-12-04/shot-13s.png" alt="live graph at 14.9 s" loading="lazy"><figcaption>14.9 s after the page opened</figcaption></figure><figure><img src="media/live-rerun-graph-2026-12-04/shot-18s.png" alt="live graph at 20.0 s" loading="lazy"><figcaption>20.0 s after the page opened</figcaption></figure><figure><img src="media/live-rerun-graph-2026-12-04/shot-25s.png" alt="live graph at 27.9 s" loading="lazy"><figcaption>27.9 s after the page opened</figcaption></figure>
+<figure><img src="media/live-rerun-graph-2026-12-04/attached.png" alt="attached viewer" loading="lazy"><figcaption>Attached
+(<code>examples/pendulum/viewer.py</code> on the live socket): the same graph, fetched read-only; <code>state</code> and
+<code>safe</code> (exposed as <code>command</code>) light up, the internal ports say <i>not seen from here</i>.</figcaption></figure></div>
+<h2>What reached the MCAP backend in this run</h2>
+<p class="muted">Read back from <code>live.mcap</code> with <code>like_keras.record.read</code>; rate = messages over the span
+of their stamps. The Rerun backend gets the same stream (pinned by <code>tests/test_data_recorder.py</code>, read back with
+<code>rerun rrd print</code>).</p>
+<table><tr><th>port</th><th>messages</th><th>per second</th></tr><tr><td><code>pendulum_live.pendulum.bus.state</code></td><td>4,941</td><td>95.3</td></tr><tr><td><code>pendulum_live.pendulum.jtc.command</code></td><td>4,941</td><td>95.3</td></tr><tr><td><code>pendulum_live.pendulum.guard.safe</code></td><td>4,941</td><td>95.3</td></tr><tr><td><code>pendulum_live.pendulum.bus.health</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.pendulum.bus.metrics</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.pendulum.jtc.health</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.pendulum.jtc.metrics</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.pendulum.guard.health</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.pendulum.guard.metrics</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.planner.health</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.planner.metrics</code></td><td>52</td><td>1.0</td></tr><tr><td><code>pendulum_live.planner.log</code></td><td>8</td><td>0.1</td></tr><tr><td><code>pendulum_live.planner.trajectory</code></td><td>8</td><td>0.1</td></tr><tr><td><code>pendulum_live.pendulum.guard.log</code></td><td>3</td><td>0.0</td></tr><tr><td><code>pendulum_live.pendulum.bus.log</code></td><td>1</td><td>–</td></tr></table>
+<h2>Decided for you</h2><ul>
+<li>The recorder is <b>subscribed</b> to the run through the existing <code>run.subscribe</code> seam, not wired with
+ports and not placed: it never appears in <code>describe()</code> (the datasheet hash is unchanged). Undo: revert the commit.</li>
+<li>It records <b>every</b> Out of every box (log, health, metrics too), not only edges between threads, so a one-thread
+loop still lights up. <code>deployment.record(path)</code> keeps its old selection.</li>
+<li>Under <b>dora</b> the recorder slot is refused with a fix: attach from a viewer of its own. Rates and fading use the
+run's clock; angles are shown in degrees (joint-named <code>position</code>/<code>velocity</code>).</li>
+<li>The old viewer's 2D pendulum drawing is <b>dropped</b>: it was domain Rerun code inside an example. The generic plots
+(measured <code>bus.state</code> over commanded <code>guard.safe</code>) replace it.</li>
+<li>Components in a column, ports beside them (right going down, left coming back up): text never overlaps.</li></ul>
+<h2>Not done</h2><ul>
+<li>Attached, only exposed ports are seen; internal ports of the remote deployment say so instead of showing 0. Remote
+box health over the attach socket's facility stream is not drawn yet.</li>
+<li>The BT tree inside the graph (robot_bt's <code>bt/...</code>) is not fed live; the entity paths match so it composes
+once a BT component emits its ticks on a port.</li>
+<li>A dora-placed deployment cannot hold the recorder itself (see above).</li></ul>
+<h2>Tests</h2><pre>tests/test_data_recorder.py, main .venv (rerun absent):    7 passed, 1 skipped (the Rerun read-back needs rerun)
+tests/test_data_recorder.py, pendulum venv (rerun 0.44):   8 passed (Rerun rows read back with `rerun rrd print`)
+pytest -q tests (branch):         21 failed, 574 passed, 67 skipped in 134.92s (0:02:14)
+pytest -q kpi   (branch):         21 failed, 151 passed, 126 skipped in 132.53s (0:02:12)
+pytest -q kpi   (origin/main):    22 failed, 150 passed, 126 skipped in 124.23s (0:02:04)
+Every failure on the branch also fails on origin/main in a worktree on this machine (no C++ build/ in a fresh
+worktree, the production dora on 127.0.0.1:6012, load average ~44); test_usecases flakes rotate between runs on both.
+kpi/deps.py lean-core gate: pass (import like_keras loads no rerun, numpy, robot_msgs).
+</pre>
+</body></html>

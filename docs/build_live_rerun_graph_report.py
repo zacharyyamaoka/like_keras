@@ -12,7 +12,6 @@ import argparse
 import collections
 import html
 import json
-import os
 import pathlib
 
 from like_keras import record
@@ -49,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sha", default="")
     arguments = parser.parse_args(argv)
     media, out = pathlib.Path(arguments.media), pathlib.Path(arguments.out)
-    rel = os.path.relpath(media, out.parent)
+    rel = f"media/{media.name}"  # WHY fixed: the page lives in reports/, its media in the gitignored reports/media/
     run = json.loads((media / "run.json").read_text())
     channels, messages = record.read(media / "live.mcap")
     counts = collections.Counter(channels[channel][0] for channel, _, _ in messages)
@@ -73,8 +72,8 @@ def main(argv: list[str] | None = None) -> int:
 body{{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:24px 16px}}
 h1{{font-size:24px;margin:0 0 6px}} h2{{font-size:18px;margin:32px 0 8px}} .muted,.note{{color:var(--muted)}}
 video,img{{max-width:100%;border:1px solid var(--line);border-radius:6px;display:block}}
-pre{{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px;overflow-x:auto;white-space:pre-wrap}}
-table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left}}
+pre{{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}}
+table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;overflow-wrap:anywhere}} code{{overflow-wrap:anywhere}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}} figure{{margin:0}} figcaption{{color:var(--muted);font-size:13px}}
 svg{{width:100%;height:auto;color:var(--fg)}} .box{{fill:var(--card);stroke:var(--line)}} .dim{{opacity:.5}}
 .sink{{fill:var(--card);stroke:var(--sink);stroke-width:2}} .wire{{stroke:currentColor;fill:none}} .dash{{stroke-dasharray:4 4}}
