@@ -1,0 +1,4 @@
+# Feedback ledger (newest first)
+
+- **2026-12-04 · Bad · naming + recorder seam** — Name a Deployment `deployment`, never `dep`, in new code, examples, docs and chat (Zach: "I don't know what dep stands for make that more informative"); existing `dep.` in CONTRACT.md and docstrings is legacy to rename when touched. Components, main code and scripts never call `rr.log` or import a viewer/storage technology: they emit on ports (`self.log`, health, metrics, Outs) or hand values to the data recorder component, and Rerun, MCAP and Groot2 are swappable backends behind that sink (Zach: "We don't want to depend on specfici tehcnologoy in our main code").
+  <sub>rate note (Zach's vault): `rate - Dec 4 2026, 4.37.14AM.md` · [open](obsidian://advanced-uri?vault=zach_brain&filepath=Settings%2FFeedback%2Frate%2Frate%20-%20Dec%204%202026%2C%204.37.14AM.md&openmode=true)</sub>
