@@ -99,10 +99,10 @@ def test_the_mirror_set_is_the_launchers_environment_import_path_plan_and_shippe
 def test_ship_is_listed_in_the_datasheet(tmp_path):
     s = lk.System("ship_sheet")
     s.add(Where(), "where")
-    dep = lk.Deployment(s, transport="dora")
-    dep.place(s.where, computer="cell-x", process="where", hz=5)
-    dep.ship(tmp_path)
-    assert dep.describe()["shipped"] == [str(tmp_path)]
+    deployment = lk.Deployment(s, transport="dora")
+    deployment.place(s.where, computer="cell-x", process="where", hz=5)
+    deployment.ship(tmp_path)
+    assert deployment.describe()["shipped"] == [str(tmp_path)]
 
 
 # ------------------------------------------------------------------------------------------- the refusal
@@ -112,18 +112,18 @@ def test_a_placed_computer_that_is_not_connected_is_refused_before_anything_star
     request.getfixturevalue("private_dora")
     name = f"refuse_computer_{os.getpid()}"
     s = two_computer_system(name, tmp_path / "log.jsonl")
-    dep = lk.Deployment(s, transport="dora")
-    dep.place(s.where, computer="lk-no-such-computer", process="where", hz=10)
-    dep.place(s.log_here, process="log")
+    deployment = lk.Deployment(s, transport="dora")
+    deployment.place(s.where, computer="lk-no-such-computer", process="where", hz=10)
+    deployment.place(s.log_here, process="log")
     begun = time.monotonic()
     try:
         with pytest.raises(RuntimeError, match="lk-no-such-computer") as raised:
-            dep.start()
+            deployment.start()
         assert "Fix" in str(raised.value)
         assert time.monotonic() - begun < computers.CONNECT_S + 10.0
         assert not (tmp_path / "log.jsonl").exists() or not (tmp_path / "log.jsonl").read_text(), "a node ran"
     finally:
-        dep.stop()
+        deployment.stop()
 
 
 # ------------------------------------------------------------------------------------------- two computers
@@ -160,15 +160,15 @@ def test_one_start_runs_each_process_on_its_computer_and_stop_ends_both(tmp_path
     name = f"two_computers_{os.getpid()}"
     log = tmp_path / "log.jsonl"
     s = two_computer_system(name, log)
-    dep = lk.Deployment(s, transport="dora")
-    dep.place(s.where, computer=REMOTE, process="where", hz=20)
-    dep.place(s.log_here, process="log")
+    deployment = lk.Deployment(s, transport="dora")
+    deployment.place(s.where, computer=REMOTE, process="where", hz=20)
+    deployment.place(s.log_here, process="log")
     try:
-        dep.start()
+        deployment.start()
         assert remote_nodes(name), "nothing of this dataflow runs on the other computer"
         time.sleep(2.0)
     finally:
-        dep.stop()
+        deployment.stop()
     rows = [json.loads(line) for line in log.read_text().splitlines()]
     assert len(rows) >= 10, f"{len(rows)} headers crossed in 2 s at 20 Hz"
     assert {row["frame_id"] for row in rows} == {remote_hostname()}, "`where` did not step on the other computer"
@@ -183,12 +183,12 @@ def test_moving_a_process_between_computers_is_one_placement_line(tmp_path, lan_
         name = f"moved_{os.getpid()}_{'here' if computer is None else 'there'}"
         log = tmp_path / f"{name}.jsonl"
         s = two_computer_system(name, log)
-        dep = lk.Deployment(s, transport="dora")
-        dep.place(s.where, computer=computer, process="where", hz=20)  # the one line that moves it
-        dep.place(s.log_here, process="log")
+        deployment = lk.Deployment(s, transport="dora")
+        deployment.place(s.where, computer=computer, process="where", hz=20)  # the one line that moves it
+        deployment.place(s.log_here, process="log")
         try:
-            dep.start(until=1.5)
+            deployment.start(until=1.5)
         finally:
-            dep.stop()
+            deployment.stop()
         seen = {json.loads(line)["frame_id"] for line in log.read_text().splitlines()}
         assert seen == {expected or remote_hostname()}

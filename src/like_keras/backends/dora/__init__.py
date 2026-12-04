@@ -208,14 +208,14 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0, interface: str = 
     needs on a machine with no dora running (a laptop, CI, a private network namespace).
 
         with dora.up():
-            dep.start(until=10)
+            deployment.start(until=10)
 
     `machine_id` names the daemon, as a distributed set-up does. Across computers (CONTRACT §15 A68) the coordinator
     binds `interface` (e.g. "0.0.0.0") so other computers' daemons can join, and this daemon's data listener binds
     `listen`, this computer's address they reach (dora derives loopback from a local coordinator):
 
         with dora.up(machine_id="workstation", interface="0.0.0.0", listen="192.168.1.65"):
-            dep.start(until=10)
+            deployment.start(until=10)
  Refused when a coordinator already answers: use it.
     Both die with the thread that called this (the kernel signals them), so call it from the thread that lives as long
     as the run; a launcher that is killed leaves nothing behind."""
