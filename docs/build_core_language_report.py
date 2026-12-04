@@ -38,7 +38,7 @@ SEAM = """<svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="im
 <rect class="b" x="240" y="20" width="220" height="50"/><text x="252" y="42">lk.Deployment(language=)</text><text x="252" y="60">every node (A68)</text>
 <rect class="b" x="240" y="160" width="220" height="50"/><text x="252" y="182">Controller(language=)</text><text x="252" y="200">parts inside a node</text>
 <rect class="b" x="520" y="90" width="230" height="50"/><text x="532" y="112">robot_msgs.language</text><text x="532" y="130">reads each package's robot-sdk.toml</text>
-<rect class="b hot" x="520" y="170" width="230" height="45"/><text x="532" y="197">JointTrajectoryControllerCpp ✓</text>
+<rect class="b hot" x="520" y="170" width="230" height="45"/><text x="532" y="190">JointTrajectoryControllerCpp ✓</text><text x="532" y="207">JointCommandControllerCpp ✓</text>
 <line x1="180" y1="108" x2="238" y2="50"/><line x1="180" y1="125" x2="238" y2="180"/>
 <line x1="460" y1="45" x2="518" y2="105"/><line x1="460" y1="185" x2="518" y2="125"/><line x1="635" y1="140" x2="635" y2="168"/>
 </svg>"""
@@ -47,7 +47,8 @@ SEAM = """<svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="im
 def main() -> None:
     ab = json.loads((EVIDENCE / "ab.json").read_text())
     py, cpp = ready("core-python.out"), ready("core-cpp.out")
-    jtc_cpp = next(r for r in ab["cpp"]["rows"] if "jtc_type" in r)["jtc_type"]
+    types = next(r for r in ab["cpp"]["rows"] if "jtc_type" in r)
+    jtc_cpp, jcc_cpp = types["jtc_type"], types.get("jcc_type", "?")
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Core Language Switch</title><style>
 :root{{--bg:#fbfaf7;--fg:#1d1d1b;--muted:#6b6a65;--card:#fff;--line:#c9c6bd;--accent:#2f6fde;--ok:#1f7a3d;--py:#8a6d1f}}
@@ -61,15 +62,16 @@ pre{{background:var(--card);border:1px solid var(--line);padding:10px;border-rad
 .k{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}} .k div{{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}}
 .k b{{display:block;font-size:22px}}
 </style></head><body>
-<h1>Five-bar core: Python ↔ C++ in one line</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>6cf5054</code> · robot_controllers <code>c978bb9</code></p>
+<h1>Five-bar core: Python ↔ C++ in one line</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code></p>
 <p class="verdict"><b>One line switches the mini PC core, and the C++ answers bit for bit.</b> <code>LANGUAGE = "cpp"</code> in
-<code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today the
-part that has a C++ twin is the joint trajectory controller (JTC). It runs C++, and a 600-tick lockstep pick is
-bit-identical to the Python run. The other 6 nodes have no C++ side yet. They stay Python, and each one's row says so.</p>
+<code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today two
+parts inside the controller node have C++ twins: the joint trajectory controller (JTC) and the joint command controller
+(jcc). Both run C++, and a 600-tick lockstep pick is bit-identical to the Python run. The 6 nodes have no C++ side yet.
+They stay Python, and each one's row says so.</p>
 <div class="k"><div><b>{cpp['ran_cpp']} of {cpp['of']}</b>ran C++ on the core, asked cpp</div>
 <div><b>{'identical' if ab['bit_identical'] else 'DIFFERENT'}</b>{ab['ticks']} lockstep ticks, Python vs C++ JTC</div>
 <div><b>{ab['python']['wall_s']} s / {ab['cpp']['wall_s']} s</b>wall, Python / C++ (the loop's Python dominates)</div>
-<div><b>501 ns</b>C++ JTC tick alone; 11 µs through ctypes</div></div>
+<div><b>0.5 / 1.6 µs</b>C++ tick alone, JTC / jcc (Python jcc: 65–98 µs)</div></div>
 <h2>The seam</h2>{SEAM}
 <p>One word, two levels. Node level: <code>lk.Deployment(system, language=)</code> (like_keras CONTRACT §15 A68) swaps a whole
 component for its C++ side. Part level: the Controller builds its JTC through <code>robot_msgs.language</code>. Which C++ side
@@ -80,18 +82,20 @@ Python and says why.</p>
 <h2>The real core, asked python</h2>{rows_table(py)}
 <h2>A/B: the same pick, both languages</h2>
 <p><code>example.trace_wired({ab['ticks']})</code>: inproc lockstep at 100 Hz on the MuJoCo twin. Every joint position the arm kept is compared.
-Python ran <code>JointTrajectoryController</code>; C++ ran <code>{html.escape(jtc_cpp)}</code>.
+Python ran the Python JTC and jcc; C++ ran <code>{html.escape(jtc_cpp)}</code> and <code>{html.escape(jcc_cpp)}</code>.
 Result: <b>{'bit-identical' if ab['bit_identical'] else 'different'}</b>, and the arm moved. The robot_controllers parity suite
-(1,812 tests) holds the twin equal on every call, including the tolerance windows, dwell exits and <code>prediction()</code> added on main this week.</p>
+(1,812 tests) and robot_msgs' jcc parity tests hold the twins equal on every call. The jcc tests rerun 16 existing test files on both sides in lockstep, plus 100 fuzz seeds, and changing the C++ on purpose turns them red.</p>
 <pre>{html.escape(json.dumps({k: ab[k] for k in ('ticks', 'bit_identical', 'moved')}))}
-cpp row: {html.escape(next(r for r in ab['cpp']['rows'] if 'part' in r)['why'])}</pre>
+{html.escape(chr(10).join(r['part'] + ' ran ' + r['ran'] + ': ' + r['why'] for r in ab['cpp']['rows'] if 'part' in r))}</pre>
 <h2>What is done, what is next</h2>
 <ul>
 <li><b>Done:</b> the language line on robot_msgs main (0.21.0, 2,549 tests). The like_keras node-level line (A68) and the core's
-<code>LANGUAGE</code> line with tests. The C++ JTC twin brought back to parity with main's Python law (amendment 14) and landed.</li>
+<code>LANGUAGE</code> line with tests. The C++ JTC twin brought back to parity with main's Python law (amendment 14). The C++ JointCommandController (robot_msgs 0.22.0). All landed.</li>
 <li><b>Next, for more of the core in C++:</b> the other nodes need C++ sides: the hardware/servo bus, the tick source, the
 ControllerManager/JointCommandController (robot_msgs), and the recorder. The highest payoff is the whole 100 Hz controller
-node as one C++ component (<code>lk.native</code>), so a tick never crosses ctypes (11 µs → about 0.5 µs).</li>
+node as one C++ component (<code>lk.native</code>). Measured why: the C++ jcc tick takes 1.6 µs, but through its Python wrapper it takes 47–108 µs. Building the
+Python <code>ServoCommand</code> takes about 45 µs a tick, so the speed only shows once the whole tick stays in C++. A separate C++ ControllerManager in robot_msgs was ruled out: it can't
+include the JTC header (robot_controllers depends on robot_msgs, not the other way round).</li>
 <li><b>Not landed:</b> robot_bt's C++ engine switch (<code>scripts/engine-switch</code>, conflicts with main in its C++ runner). The
 behaviour tree sits outside the core, so the core doesn't need it.</li>
 <li><b>robot_sdk_cpp_agent</b> (port the whole SDK as pure C++, scored on zero differences): its scoring tool is frozen, but
