@@ -18,6 +18,7 @@ import threading
 
 from robot_msgs.control import JointCommandSequence, ServoState
 from robot_msgs.geometry import Point, Pose, Vector3
+from robot_msgs.std import DiagnosticRecord
 from robot_msgs.trajectory import JointTrajectory
 from robot_msgs.vision import BoundingBox3D, Detection3D
 
@@ -35,6 +36,7 @@ class OneShot(lk.Component):
     """Plans once from the first fresh state, sends it, then sets DONE when the arm has settled."""
 
     state = lk.In(ServoState, stale=0.1)
+    proxy_health = lk.In(DiagnosticRecord, optional=True)  # the attach proxy's health: code LeaseHeld = our write was refused
     jcs = lk.Out(JointCommandSequence)
     jtc = lk.Out(JointTrajectory)  # forward returns (jcs, jtc): several Outs are a tuple in declaration order
 
@@ -47,9 +49,15 @@ class OneShot(lk.Component):
     def activate(self):
         self._sent, self._still_since = None, None
 
-    def forward(self, state):
-        if self._sent is not None:  # done = the arm settled (no joint over 0.5 deg/s for 0.5 s), at least 0.5 s after sending
-            if state is None or self.now() < self._sent_at + 0.5:
+    def forward(self, state, proxy_health=None):
+        if self._sent is not None:
+            if proxy_health is not None and proxy_health.code == "LeaseHeld":  # WHY: a refused plan must not read as done
+                RESULT.update(plan=self._sent, refused=proxy_health.message or "LeaseHeld")
+                DONE.set()
+                return None
+            # done = the arm settled (no joint over 0.5 deg/s for 0.5 s), at least 1.2 s after sending:
+            # WHY 1.2 s: health is published at 1 Hz, so a LeaseHeld refusal can take up to ~1 s to arrive
+            if state is None or self.now() < self._sent_at + 1.2:
                 return None
             moving = max(abs(float(v)) for v in state.velocity) > math.radians(0.5)
             self._still_since = None if moving else (self._still_since or self.now())
@@ -88,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     s = lk.System(f"script_{arguments.kind}")
     core = s.add(lk.attach(arguments.address), "core")
-    shot = s.add(OneShot(kind=arguments.kind, x=arguments.x, y=arguments.y), "shot", state=core.state)
+    shot = s.add(OneShot(kind=arguments.kind, x=arguments.x, y=arguments.y), "shot", state=core.state, proxy_health=core.health)
     s.wire(core, jtc=shot.jtc, jcs=shot.jcs)
     dep = lk.Deployment(s)
     dep.place(s.core, hz=100)  # the proxy: sends what is new, publishes what arrived
@@ -101,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"error": "no result", "kind": arguments.kind}), flush=True)
             return 1
         print(json.dumps({"kind": arguments.kind, **RESULT}), flush=True)
+        if "refused" in RESULT:
+            return 2
     finally:
         dep.stop()  # leaving: the lease lapses, the core retracts what this script wrote
     return 0
