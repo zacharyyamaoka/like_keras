@@ -11,19 +11,21 @@ pre{background:var(--card);border:1px solid var(--line);padding:10px;border-radi
 .k{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px} .k div{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}
 .k b{display:block;font-size:22px}
 </style></head><body>
-<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code></p>
-<p class="verdict"><b>One line switches the like_keras five-bar core to C++, and the C++ answers bit for bit. That core is not what the mini PC runs today (see the next section).</b> <code>LANGUAGE = "cpp"</code> in
-<code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today two
-parts inside the controller node have C++ twins: the joint trajectory controller (JTC) and the joint command controller
-(jcc). Both run C++, and a 600-tick lockstep pick is bit-identical to the Python run. The 6 nodes have no C++ side yet.
-They stay Python, and each one's row says so.</p>
-<div class="k"><div><b>2 of 8</b>ran C++ on the core, asked cpp</div>
-<div><b>identical</b>600 lockstep ticks, Python vs C++ JTC</div>
-<div><b>2.454 s / 2.322 s</b>wall, Python / C++ (the loop's Python dominates)</div>
-<div><b>0.5 / 1.6 µs</b>C++ tick alone, JTC / jcc (Python jcc: 65–98 µs)</div></div>
-<h2>The mini PC's pick: where planning time goes</h2>
-<p class="verdict" style="border-left-color:var(--py)"><b>C++ in the stable robot-sdk packages cannot move the mini PC's pick
-time today: 0.0 % of a pick's planning runs in them.</b> The box runs bam_rack_twin's <code>pick_loop_v1</code>
+<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code> · robot_reach <code>9e05dbc</code></p>
+<h2>Headline: the mini PC's pick, Python vs C++</h2>
+<p class="verdict"><b>The arm's IK in C++ halves a pick's planning: 0.66 s → 0.31 s, bit-equal plans.</b> The C++ IK solve
+takes 17 µs against 614 µs in Python. It is the box's own program
+(bam_rack_twin <code>pick_loop_v1</code>, twin, the <code>armhold-next26</code> pin, box flags) in a scratch copy, with one hook line that
+points <code>full_arm_pan.solve</code> at robot_reach's <code>five_bar_pan</code>. <code>ROBOT_LANGUAGE=cpp</code> picks its C++ twin.
+Measured on the workstation, not yet on the N95: the box's numbers come once the arm lane takes the hook.</p>
+<table><tr><th>stage</th><th>Python</th><th>C++</th><th></th><th>Python, 4 cores</th><th>C++, 4 cores</th><th></th></tr><tr><td>planning per pick (what the box logs)</td><td>0.664 s</td><td class='cpp'>0.308 s</td><td>2.2×</td><td>0.671 s</td><td class='cpp'>0.341 s</td><td>2.0×</td></tr><tr><td>arm IK per look</td><td>0.382 s</td><td class='cpp'>0.065 s</td><td>5.9×</td><td>0.398 s</td><td class='cpp'>0.056 s</td><td>7.1×</td></tr><tr><td>grasp plan (IK + legs + checks)</td><td>0.472 s</td><td class='cpp'>0.263 s</td><td>1.8×</td><td>0.577 s</td><td class='cpp'>0.222 s</td><td>2.6×</td></tr><tr><td>leg tapes</td><td>0.157 s</td><td>0.193 s</td><td>0.8×</td><td>0.174 s</td><td>0.174 s</td><td>1.0×</td></tr><tr><td>detect (heightmap)</td><td>0.260 s</td><td>0.420 s</td><td>0.6×</td><td>0.326 s</td><td>0.286 s</td><td>1.1×</td></tr><tr><td>camera trigger</td><td>0.470 s</td><td>0.755 s</td><td>0.6×</td><td>0.525 s</td><td>0.512 s</td><td>1.0×</td></tr></table>
+<p class="muted">Interleaved runs on a loaded host (load 56–93 on 24 CPUs). Detect and the camera trigger don't touch the IK, so their swings
+are noise. The per-look rows use only looks that needed ~810 IK calls; a missed cycle walks ~4,240 and would swamp the median. Equality:
+2438 of 2438 <code>fp.solve</code> calls in a C++ twin pick matched the pinned IK in every field, and 3 of 3 plans,
+replanned in-process with each IK, are bit-equal (47,877 values). Plus 5,000 recorded solves and 20,000 random targets: 0 differ.
+robot_reach <code>9e05dbc</code>.</p><h2>Why the IK: where the pick's planning time went before</h2>
+<p class="verdict" style="border-left-color:var(--py)"><b>Before the IK moved, 0.0 % of a pick's planning ran in
+the stable robot-sdk packages, so their C++ could not move the pick time.</b> The box runs bam_rack_twin's <code>pick_loop_v1</code>
 (the <code>armhold-next26</code> pin, <code>ARM_MODE=twin</code>), not the like_keras core above. 93 % of its planning is
 bam_rack_twin's own code. The largest pieces are the arm's IK (<code>full_arm_pan</code>, ~810 solves a pick) and the camera trigger's
 silhouette checks.</p>
@@ -33,8 +35,18 @@ standing in for the N95. The host was at load ~50, so read the numbers as ±30 %
 <h3>Share of the plan step by package</h3><table><tr><th>package</th><th>share</th><th></th></tr><tr><td><code>bam_rack_twin</code></td><td>93.3 %</td><td><div style='background:var(--accent);height:10px;width:280px'></div></td></tr><tr><td><code>bam_fivebar</code></td><td>3.6 %</td><td><div style='background:var(--accent);height:10px;width:11px'></div></td></tr><tr><td><code>bam_fb_test_rig</code></td><td>1.2 %</td><td><div style='background:var(--accent);height:10px;width:3px'></div></td></tr><tr><td><code>bam_cad_descriptions</code></td><td>0.9 %</td><td><div style='background:var(--accent);height:10px;width:3px'></div></td></tr><tr><td><code>five_bar</code></td><td>0.6 %</td><td><div style='background:var(--accent);height:10px;width:2px'></div></td></tr><tr><td><code>spans.py</code></td><td>0.4 %</td><td><div style='background:var(--accent);height:10px;width:1px'></div></td></tr></table>
 <p><b>Faster without C++:</b> the env sets <code>BAM_PICK_LEARNED_GRASP=off</code>, but the code reads "off" as a model name and runs a
 failing scorer every look (+3.2 s a pick where rgb_grasp_loop is installed). I've sent this to the mini PC session.
-<b>The C++ that would pay:</b> the arm's IK (~0.4 s a pick on the workstation), once it lives in a stable package (robot_reach) rather than
-bam_rack_twin.</p><h2>The seam</h2><svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="the language line's seam">
+<b>The C++ that pays:</b> the arm's IK (~0.4 s a pick on the workstation), now in robot_reach (the headline above).</p>
+<h2>The like_keras core's switch</h2>
+<p class="verdict"><b>One line switches the like_keras five-bar core to C++, and the C++ answers bit for bit. That core is not what the mini PC runs today (see the next section).</b> <code>LANGUAGE = "cpp"</code> in
+<code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today two
+parts inside the controller node have C++ twins: the joint trajectory controller (JTC) and the joint command controller
+(jcc). Both run C++, and a 600-tick lockstep pick is bit-identical to the Python run. The 6 nodes have no C++ side yet.
+They stay Python, and each one's row says so.</p>
+<div class="k"><div><b>2 of 8</b>ran C++ on the core, asked cpp</div>
+<div><b>identical</b>600 lockstep ticks, Python vs C++ JTC</div>
+<div><b>2.454 s / 2.322 s</b>wall, Python / C++ (the loop's Python dominates)</div>
+<div><b>0.5 / 1.6 µs</b>C++ tick alone, JTC / jcc (Python jcc: 65–98 µs)</div></div>
+<h2>The seam</h2><svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="the language line's seam">
 <style>text{font:13px system-ui;fill:var(--fg)} .b{fill:var(--card);stroke:var(--line);rx:8}
 .hot{stroke:var(--accent);stroke-width:2} line{stroke:var(--line);stroke-width:1.5;marker-end:url(#a)}</style>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--line)"/></marker></defs>

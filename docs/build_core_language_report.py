@@ -44,6 +44,44 @@ SEAM = """<svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="im
 </svg>"""
 
 
+def ik_section() -> str:
+    """The headline: the mini PC's own pick (bam_rack_twin pick_loop_v1, twin) with its arm IK in Python vs robot_reach's C++ twin,
+    per stage, from ik_ab_evidence.json (scratch copy of the box's pin + the one-line hook; workstation, all cores and taskset 0-3)."""
+    path = EVIDENCE / "ik_ab_evidence.json"
+    if not path.is_file():
+        return ""
+    d = json.loads(path.read_text())
+    st, mb, eq = d["per_stage"], d["microbench_us_per_call"], d["bit_equality"]
+    stages = [("plan_wall_s (every cycle, every run)", "planning per pick (what the box logs)", 1.0),
+              ("ik_s_per_look (normal-look runs, median)", "arm IK per look", 1.0),
+              ("plan_grasp_s (normal-look runs, median)", "grasp plan (IK + legs + checks)", 1.0),
+              ("legs_s (normal-look runs, median)", "leg tapes", 1.0),
+              ("detect_s (normal-look runs, median)", "detect (heightmap)", 1.0),
+              ("camera_trigger_s (normal-look runs, median)", "camera trigger", 1.0)]
+    def cell(key, base, new):
+        b, c = st[base].get(key), st[new].get(key)
+        if b is None or c is None:
+            return "<td>–</td><td>–</td><td></td>"
+        ratio = f"{b / c:.1f}×" if c else ""
+        hot = " class='cpp'" if key.startswith(("plan_wall", "ik_", "plan_grasp")) else ""
+        return f"<td>{b:.3f} s</td><td{hot}>{c:.3f} s</td><td>{ratio}</td>"
+    rows = "".join(f"<tr><td>{label}</td>{cell(key, 'base all', 'cpp all')}{cell(key, 'base c4', 'cpp c4')}</tr>" for key, label, _ in stages)
+    shadow = next(v for k, v in eq.items() if k.startswith("solve_shadow"))
+    pw_b, pw_c = st["base all"]["plan_wall_s (every cycle, every run)"], st["cpp all"]["plan_wall_s (every cycle, every run)"]
+    return f"""<h2>Headline: the mini PC's pick, Python vs C++</h2>
+<p class="verdict"><b>The arm's IK in C++ halves a pick's planning: {pw_b:.2f} s → {pw_c:.2f} s, bit-equal plans.</b> The C++ IK solve
+takes {mb['all_cores']['cpp_solve_wrapper_us']:.0f} µs against {mb['all_cores']['python_solve_us']:.0f} µs in Python. It is the box's own program
+(bam_rack_twin <code>pick_loop_v1</code>, twin, the <code>armhold-next26</code> pin, box flags) in a scratch copy, with one hook line that
+points <code>full_arm_pan.solve</code> at robot_reach's <code>five_bar_pan</code>. <code>ROBOT_LANGUAGE=cpp</code> picks its C++ twin.
+Measured on the workstation, not yet on the N95: the box's numbers come once the arm lane takes the hook.</p>
+<table><tr><th>stage</th><th>Python</th><th>C++</th><th></th><th>Python, 4 cores</th><th>C++, 4 cores</th><th></th></tr>{rows}</table>
+<p class="muted">Interleaved runs on a loaded host (load 56–93 on 24 CPUs). Detect and the camera trigger don't touch the IK, so their swings
+are noise. The per-look rows use only looks that needed ~810 IK calls; a missed cycle walks ~4,240 and would swamp the median. Equality:
+{shadow['calls']} of {shadow['calls']} <code>fp.solve</code> calls in a C++ twin pick matched the pinned IK in every field, and 3 of 3 plans,
+replanned in-process with each IK, are bit-equal (47,877 values). Plus 5,000 recorded solves and 20,000 random targets: 0 differ.
+robot_reach <code>9e05dbc</code>.</p>"""
+
+
 def planning_section() -> str:
     """The box's own pick program (bam_rack_twin pick_loop_v1, twin, armhold-next26 pin): per-stage wall time and the share of planning
     per package, from minipc_planning_stages.json (workstation, all cores and taskset 0-3, BAM_PICK_LEARNED_GRASP unset)."""
@@ -63,9 +101,9 @@ def planning_section() -> str:
         f"<td><div style='background:var(--accent);height:10px;width:{max(1, round(300 * v))}px'></div></td></tr>"
         for name, v in sorted(pkg.items(), key=lambda kv: -kv[1]))
     in_stable = sum(v for k, v in pkg.items() if k in stable)
-    return f"""<h2>The mini PC's pick: where planning time goes</h2>
-<p class="verdict" style="border-left-color:var(--py)"><b>C++ in the stable robot-sdk packages cannot move the mini PC's pick
-time today: {100 * in_stable:.1f} % of a pick's planning runs in them.</b> The box runs bam_rack_twin's <code>pick_loop_v1</code>
+    return f"""<h2>Why the IK: where the pick's planning time went before</h2>
+<p class="verdict" style="border-left-color:var(--py)"><b>Before the IK moved, {100 * in_stable:.1f} % of a pick's planning ran in
+the stable robot-sdk packages, so their C++ could not move the pick time.</b> The box runs bam_rack_twin's <code>pick_loop_v1</code>
 (the <code>armhold-next26</code> pin, <code>ARM_MODE=twin</code>), not the like_keras core above. 93 % of its planning is
 bam_rack_twin's own code. The largest pieces are the arm's IK (<code>full_arm_pan</code>, ~810 solves a pick) and the camera trigger's
 silhouette checks.</p>
@@ -75,8 +113,7 @@ standing in for the N95. The host was at load ~50, so read the numbers as ±30 %
 <h3>Share of the plan step by package</h3><table><tr><th>package</th><th>share</th><th></th></tr>{bars}</table>
 <p><b>Faster without C++:</b> the env sets <code>BAM_PICK_LEARNED_GRASP=off</code>, but the code reads "off" as a model name and runs a
 failing scorer every look (+3.2 s a pick where rgb_grasp_loop is installed). I've sent this to the mini PC session.
-<b>The C++ that would pay:</b> the arm's IK (~0.4 s a pick on the workstation), once it lives in a stable package (robot_reach) rather than
-bam_rack_twin.</p>"""
+<b>The C++ that pays:</b> the arm's IK (~0.4 s a pick on the workstation), now in robot_reach (the headline above).</p>"""
 
 
 def main() -> None:
@@ -97,7 +134,9 @@ pre{{background:var(--card);border:1px solid var(--line);padding:10px;border-rad
 .k{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}} .k div{{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}}
 .k b{{display:block;font-size:22px}}
 </style></head><body>
-<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code></p>
+<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code> · robot_reach <code>9e05dbc</code></p>
+{ik_section()}{planning_section()}
+<h2>The like_keras core's switch</h2>
 <p class="verdict"><b>One line switches the like_keras five-bar core to C++, and the C++ answers bit for bit. That core is not what the mini PC runs today (see the next section).</b> <code>LANGUAGE = "cpp"</code> in
 <code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today two
 parts inside the controller node have C++ twins: the joint trajectory controller (JTC) and the joint command controller
@@ -107,7 +146,7 @@ They stay Python, and each one's row says so.</p>
 <div><b>{'identical' if ab['bit_identical'] else 'DIFFERENT'}</b>{ab['ticks']} lockstep ticks, Python vs C++ JTC</div>
 <div><b>{ab['python']['wall_s']} s / {ab['cpp']['wall_s']} s</b>wall, Python / C++ (the loop's Python dominates)</div>
 <div><b>0.5 / 1.6 µs</b>C++ tick alone, JTC / jcc (Python jcc: 65–98 µs)</div></div>
-{planning_section()}<h2>The seam</h2>{SEAM}
+<h2>The seam</h2>{SEAM}
 <p>One word, two levels. Node level: <code>lk.Deployment(system, language=)</code> (like_keras CONTRACT §15 A68) swaps a whole
 component for its C++ side. Part level: the Controller builds its JTC through <code>robot_msgs.language</code>. Which C++ side
 counts is never written in the core. It comes from each package's own <code>[[implementations]]</code> row in
