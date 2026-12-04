@@ -313,6 +313,8 @@ class Deployment(System):
                 failures.append(f"{path(child)}: a System outside the robot (added at {child._lk.site}). Fix: in v0 "
                                 "a component outside a Deployment is a leaf; add its components one by one")
                 continue
+            if getattr(child, "_lk_sink", False):  # the data recorder: subscribed to the run, never planned (_sink)
+                continue
             leaves.append(child)
             if child._lk_language == "python" and type(child).forward is Component.forward:
                 failures.append(problem("no_forward", child=path(child), at=child._lk.site))
@@ -407,6 +409,8 @@ class Deployment(System):
         _ending.starting += main
         try:
             plan = self._plan()
+            if (sink := self._sink()) is not None:
+                sink._lk_open(plan.datasheet)  # the graph it draws, before the run's first message
             self._running_plan = plan
             for leaf in [*leaves_of(self._system), *leaves_of(self)]:  # get/set Config, State go through the run (A56)
                 leaf._lk.live = self.live
@@ -556,6 +560,13 @@ class Deployment(System):
             (file, self._recorded(found, crossing, [self._moved(port) for port in ports], at, failures))
             for file, ports, at in self._recordings
         ]
+        if (sink := self._sink()) is not None:
+            if backend is not inproc:
+                failures.append(f"{path(self._system)}: the data recorder in the recorder slot runs in this process "
+                                f"(inproc), not under {backend.NAME} (Deployment at {self._at}). Fix: attach to the running "
+                                "deployment from a viewer of its own: lk.Deployment(lk.System(...) with lk.attach(address), "
+                                "recorder=DataRecorder(...))")
+            recordings.append((sink, _every_out(found)))
         if failures:
             raise ValueError(
                 f"{path(self._system)}: {len(failures)} problem(s) found before start (CONTRACT §4.3):\n"
@@ -564,6 +575,12 @@ class Deployment(System):
         plan = Plan(self._system, groups, found, crossing, recordings, self._realtime)
         plan.datasheet = _datasheet(plan, backend, None if self._binds is None else self._bound_by, self._world())
         return plan
+
+    def _sink(self):
+        """The data recorder in the recorder slot (like_keras.data_recorder), or None. WHY subscribed, not wired: it
+        records every port of the run, as a bag recorder does, and no box names it (the ROS bag design)."""
+        recorder = slot.system_slots(self).get("recorder")
+        return recorder if getattr(recorder, "_lk_sink", False) else None
 
     def _world(self) -> dict[str, Any]:
         """The scene for the datasheet, only when given: without it the sheet (and its hash) is v0's. Never the
@@ -641,6 +658,18 @@ class Deployment(System):
             for edge in (edge for edge, crosses in crossing.items() if crosses):
                 add(PortRef(edge.src, edge.src_port), f"{path(edge.src)}.{edge.src_port}", False)
         return list(chosen.values())
+
+
+def _every_out(found: Graph) -> list[tuple[Component, str, str]]:
+    """(leaf, Out port, topic) for every message-typed Out of every leaf, its log, health and metrics included: what
+    the data recorder subscribes (every edge, same thread or not, and every exposed Out)."""
+    channels = []
+    for leaf in found.leaves:
+        for name in (*type(leaf)._lk_outs, *FACILITY_PORTS):
+            kind = type(leaf)._lk_ports[name].type
+            if is_message(kind):
+                channels.append((leaf, name, f"{path(leaf)}.{name}"))
+    return channels
 
 
 # ---------------------------------------------------------------- the address and the transport (CONTRACT §15 A64)

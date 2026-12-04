@@ -796,7 +796,7 @@ class Run:
 
         self.recorders = []
         for file, channels in plan.recordings:
-            self.recorders.append(Recorder(file))
+            self.recorders.append(file if hasattr(file, "channel") else Recorder(file))  # a DataRecorder: itself
             for leaf, port, topic in channels:
                 kind = message_type(type(leaf)._lk_ports[port].type)
                 self.subscribe(leaf, port, self.recorders[-1].channel(topic, kind))
