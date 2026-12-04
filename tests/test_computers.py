@@ -195,3 +195,25 @@ def test_moving_a_process_between_computers_is_one_placement_line(tmp_path, lan_
             deployment.stop()
         seen = {json.loads(line)["frame_id"] for line in log.read_text().splitlines()}
         assert seen == {expected or remote_hostname()}
+
+
+# ------------------------------------------------------------------------------------------- one computer's slice
+
+
+def test_a_slice_is_one_computers_processes_as_a_dataflow_of_their_own(tmp_path):
+    """`deployment.slice(computer)`: filter, don't fork. The slice runs alone (`dora run`): no deploy key, no input or
+    lk_hello peer from another computer, and slicing a computer with nothing on it is refused."""
+    name = f"slice_{os.getpid()}"
+    s = two_computer_system(name, tmp_path / "log.jsonl")
+    deployment = lk.Deployment(s, transport="dora")
+    deployment.place(s.where, computer="cell-x", process="where", hz=20)
+    deployment.place(s.log_here, process="log")
+    there = json.loads(pathlib.Path(deployment.slice("cell-x")).read_text())["nodes"]
+    assert [node["id"] for node in there] == ["where"]
+    assert "deploy" not in there[0]
+    assert not [key for key in there[0]["inputs"] if key.startswith("lk_hello")], "a peer on another computer"
+    here = json.loads(pathlib.Path(deployment.slice(None)).read_text())["nodes"]
+    assert [node["id"] for node in here] == ["log"]
+    assert not [spec for spec in here[0]["inputs"].values() if spec["source"].startswith("where/")]
+    with pytest.raises(ValueError, match="nothing is placed on computer 'win-z'"):
+        deployment.slice("win-z")
