@@ -119,7 +119,7 @@ def test_list_ports_within_1s(node):
     for port, type_name in TYPES.items():
         assert port in listing.stdout and type_name in listing.stdout, f"{port} ({type_name}) not listed"
         assert f"{lkf.schema_hash(type_name):016x}" in listing.stdout, f"{port}'s schema hash not listed"
-    assert "latest" in listing.stdout and "0.5.0" in listing.stdout, "policy or dora version not listed"
+    assert "latest" in listing.stdout and "1.2.0" in listing.stdout, "policy or dora version not listed"
 
 
 def test_attach_receive_and_write(node, tmp_path):

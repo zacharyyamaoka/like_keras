@@ -21,12 +21,13 @@ import like_keras as lk
 from kpi.conformance.parts import Counter
 from like_keras.backends import dora
 
-# WHY: dora 0.5.0's own order, uv then pip, before it answers anything (binaries/cli/src/lib.rs:62-88)
-LIKE_DORA_0_5_0 = """#!/bin/sh
+# WHY: dora 0.5.0's own order, uv then pip, before it answers anything (binaries/cli/src/lib.rs:62-88). dora 1.2.0
+# no longer shells out (~0.02 s); the fake keeps 0.5's habit at the pinned version, so the helpers stay hidden.
+LIKE_DORA_0_5_0 = f"""#!/bin/sh
 uv pip show dora-rs >/dev/null 2>&1 || pip show dora-rs >/dev/null 2>&1
 echo "$@" >> "$(dirname "$0")/calls"
 case "$1" in
-  --version) echo "dora-cli 0.5.0" ;;
+  --version) echo "dora-cli {dora.VERSION}" ;;
   list) echo "UUID Name Status" ;;
   *) echo "fake dora: no coordinator here"; exit 1 ;;
 esac
@@ -72,7 +73,7 @@ def test_start_reaches_dora_start_within_2s_when_uv_and_pip_are_slow(tmp_path, m
 
 def test_a_hanging_cli_is_still_refused_as_a_hang_within_2s(tmp_path, monkeypatch):
     """The CLI keeps the rest of PATH: a dora that really hangs (`sleep` found) is refused for not answering, not
-    for an unreadable version (kpi/churn T11 accepts either, since both name 0.5.0)."""
+    for an unreadable version (kpi/churn T11 accepts either, since both name the pinned version)."""
     on_path(monkeypatch, tmp_path, {"dora": "#!/bin/sh\nsleep 30\n"})
     started = time.monotonic()
     with pytest.raises(RuntimeError, match=r"did not answer within 2\.0 s") as refused:

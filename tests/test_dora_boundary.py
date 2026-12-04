@@ -43,7 +43,7 @@ from kpi.support.lk import kpi_cpus, native_library, python, subprocess_env
 from tests.rtkit_load import GRANT, judged
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DORA_CXX = pathlib.Path(os.environ.get("LK_DORA_CXX_DIR", ROOT / "build" / "dora-cxx-0.5.0"))
+DORA_CXX = pathlib.Path(os.environ.get("LK_DORA_CXX_DIR", pathlib.Path.home() / ".cache" / "like_keras" / "dora-cxx-1.2.0"))
 REALTIME = (os.SCHED_FIFO, os.SCHED_RR)
 RAISED_WITHIN_S, STOP_AFTER_S = 15.0, 4.0
 LOOKS_PASSED_S = 6.0  # past the elevator's looks at the daemon (0 s, 1 s and 3 s after the boundary is raised)

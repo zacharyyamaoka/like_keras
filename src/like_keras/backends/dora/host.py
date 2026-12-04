@@ -36,6 +36,9 @@ HELLO_TIMEOUT_S = 2.0  # CONTRACT §6.4/§9.2: a peer that never says hello is a
 # would restart it (restart_policy: always) before the launcher's `dora stop`; longer than the launcher's whole drain
 LINGER_S = 15.0
 FOREVER = 1 << 62  # a promise of no more frames, in ns
+LIVE_PARAM = "lk_live"  # the dora parameter a live change is announced on (backends/dora/live.py)
+HANDOFF_POLL_S = 0.002  # replace: how often the new incarnation looks for its migrated State
+HANDOFF_S = 30.0
 
 
 def ns(seconds: float) -> int:
@@ -173,6 +176,7 @@ class Link:
     def __init__(self, document: dict, name: str) -> None:
         self.document, self.name, self.closed = document, name, False
         self.node_spec = document["nodes"][name]
+        self.id = self.node_spec.get("id", name)  # its dora node id: `<process>.r<n>` once replaced live (live.py)
         self.peers = set(self.node_spec["peers"])
         self.nonce = uuid.uuid4().hex
         self.seen: dict[str, str] = {}  # peer -> the nonce of its hello this node verified
@@ -180,6 +184,7 @@ class Link:
         self.ready, self.stopping = threading.Event(), threading.Event()
         self.ended = threading.Event()  # dora's Stop, or no input left: restarts are disabled from here on
         self.handler, self.buffered = None, []  # frames before the process is built wait here, in order
+        self.on_live, self.live_asked = None, []  # CONTRACT §15 A56: `dora param set <node> lk_live` (live.py)
         self.lock = threading.RLock()
         import faulthandler
 
@@ -209,11 +214,7 @@ class Link:
         for output, kind in self.node_spec["outputs"].items():
             self.declared[output] = message_type(kind)
             self.ports[output] = f"{codec.schema_hash(message_type(kind)):016x}"
-        self.expected = {}  # (peer, its output id) -> the hash this node computes for the type it reads there
-        for input_id, spec in self.node_spec["inputs"].items():
-            self.expected[(spec["source"].split("/")[0], input_id)] = (
-                f"{codec.schema_hash(message_type(spec['type'])):016x}"
-            )
+        self.expected = expected(self.node_spec)  # (peer node, its output id) -> the hash this node reads there
         self.say_hello()
         self.started = time.monotonic()
         self.rx = threading.Thread(target=self._receive, name=f"lk-rx-{name}", daemon=True)
@@ -223,12 +224,18 @@ class Link:
 
     def say_hello(self) -> None:
         print(f"lk_hello sent ({self.nonce[:8]}; seen {sorted(self.seen)})", file=sys.stderr)
-        hello = {**self.versions, "node": self.name, "nonce": self.nonce, "ports": self.ports, "seen": self.seen}
+        hello = {**self.versions, "node": self.id, "nonce": self.nonce, "ports": self.ports, "seen": self.seen}
         self.node.send_output(HELLO, json.dumps(hello).encode())
 
     def wait_ready(self) -> None:
-        """Hold data until every peer's hello verified and named this node (2 s, else exit 3)."""
-        if not self.ready.wait(max(0.0, HELLO_TIMEOUT_S - (time.monotonic() - self.started))):
+        """Hold data until every peer's hello verified and named this node (2 s, else exit 3).
+        WHY said again every 0.2 s (dora 1.x): a node added or replaced live starts before its peers are wired to it
+        (`dora node connect` follows `dora node add`; a replace drops what arrives in its swap window), so its first
+        hello may reach no one. A peer answers every hello that does not name its own nonce yet (_hello)."""
+        deadline = self.started + HELLO_TIMEOUT_S
+        while not self.ready.wait(min(0.2, max(0.0, deadline - time.monotonic()))) and time.monotonic() < deadline:
+            self.say_hello()
+        if not self.ready.is_set():
             missing = sorted(self.peers - self.acked)
             mine = f"like_keras {self.versions['like_keras']}, dora {self.versions['dora']}"
             fail(
@@ -251,8 +258,14 @@ class Link:
                     f"{key} {self.versions[key]}: every node of a deployment runs the same versions",
                     3,
                 )
+        # WHY a port the peer does not send yet is no mismatch (A56, live.py): a node added live hears a running
+        # peer's hello before that peer has applied the change that makes it send the port; it says hello again then
+        live = self.document.get("generation", 0) > 0 or self.node_spec.get("handoff") is not None
         for (source, output), ours in self.expected.items():
-            if source == peer and theirs["ports"].get(output) != ours:
+            theirs_hash = theirs["ports"].get(output)
+            if theirs_hash is None and live:
+                continue
+            if source == peer and theirs_hash != ours:
                 fail(
                     self.document,
                     self.name,
@@ -262,14 +275,14 @@ class Link:
                 )
         print(
             f"lk_hello from {peer} ({theirs['nonce'][:8]}; names this node: "
-            f"{theirs.get('seen', {}).get(self.name) == self.nonce})",
+            f"{theirs.get('seen', {}).get(self.id) == self.nonce})",
             file=sys.stderr,
         )
         changed = self.seen.get(peer) != theirs["nonce"]
         self.seen[peer] = theirs["nonce"]
-        if theirs.get("seen", {}).get(self.name) == self.nonce:
+        if theirs.get("seen", {}).get(self.id) == self.nonce:
             self.acked.add(peer)
-        if changed:
+        if changed or theirs.get("seen", {}).get(self.id) != self.nonce:  # new to us, or it lacks our nonce
             self.say_hello()
         if self.acked >= self.peers:
             self.ready.set()
@@ -293,10 +306,25 @@ class Link:
                             self.buffered.append((ident, event["value"], event["metadata"]))
                         else:
                             self.handler(ident, event["value"], event["metadata"])
+            elif kind == "PARAM_UPDATE" and event.get("id") == LIVE_PARAM:
+                asked = dict(event["value"])
+                with self.lock:
+                    if self.on_live is None:
+                        self.live_asked.append(asked)
+                        continue
+                self.on_live(asked)
             elif kind in ("STOP", "ALL_INPUTS_CLOSED"):
                 self.ended.set()
                 self.stopping.set()
                 return
+
+    def live_with(self, apply) -> None:
+        """From now on a live change (`lk_live`: {"generation": n} of plan.json, or {"generation": n, "handoff": true})
+        goes to `apply(asked)`, on the RX thread; one asked while the process was being built is applied now."""
+        with self.lock:
+            asked, self.live_asked, self.on_live = self.live_asked, [], apply
+        for one in asked:
+            apply(one)
 
     def receive_with(self, handler) -> None:
         """From now on frames go to `handler(input id, array, metadata)`, those buffered first."""
@@ -405,6 +433,21 @@ class _Input:
         self.reads = any(how != "trigger" for _, how, _ in slots)
 
 
+def expected(node: dict) -> dict[tuple[str, str], str]:
+    """(peer node id, its output id) -> the schema hash this node computes for the type it reads there. WHY keyed
+    by the output id, not the input id: an input read from a node replaced live is `<output>/<node id>` (emit)."""
+    from like_keras import codec
+    from like_keras.component import message_type
+
+    return {tuple(spec["source"].split("/", 1)): f"{codec.schema_hash(message_type(spec['type'])):016x}"
+            for spec in node["inputs"].values()}
+
+
+def path_of(component) -> str:
+    """The dotted path a host's component was rebuilt under (`rebuild` names it with its full path)."""
+    return component._lk.name
+
+
 class Host:
     def __init__(self, document: dict, process: str, link: Link) -> None:
         from like_keras import deployment
@@ -447,33 +490,161 @@ class Host:
             datasheet={},
         )
         self.run = run = inproc.Run(plan)
-        group_of = {id(leaf): group for group, where in zip(run.groups, placed) for leaf in where.order}
-        self.inputs: dict[str, _Input] = {}
-        for input_id, spec in node["inputs"].items():
-            slots = []
-            for leaf, port in spec["deliver"]:
-                consumer = group_of[id(leaves[leaf])]
-                slot = run._slot(leaves[leaf], port, consumer, None)
-                how = "latest" if isinstance(slot, inproc.Latest) else "trigger" if consumer.hz is None else "queue"
-                if how == "trigger" and self.lockstep:
-                    slot.wake = None  # WHY: under lockstep the step is scheduled when the frame arrives (_absorb)
-                slots.append((slot, how, consumer))
-            self.inputs[input_id] = _Input(spec, slots)
-        readers = collections.Counter()
-        for other in document["nodes"].values():
-            for input_id, spec in other["inputs"].items():
-                readers[input_id] = max(readers[input_id], spec["queue"])
-        self.outbox = {output: collections.deque(maxlen=max(1, readers[output])) for output in node["outputs"]}
+        self.leaves = leaves
+        self.group_of = {id(leaf): group for group, where in zip(run.groups, placed) for leaf in where.order}
+        self.inputs: dict[str, _Input] = {input_id: self._input(spec) for input_id, spec in node["inputs"].items()}
         self.frames: list = []  # lockstep: (output, value) sent in the event being stepped
         self.promised = dict.fromkeys(node["outputs"], -1)
         self.wake, self.drained = threading.Event(), threading.Event()
+        self.outbox: dict[str, collections.deque] = {}
+        self.sinks: dict[str, object] = {}  # output id -> its sink on run.subscribe (a live change takes it off)
         for output in node["outputs"]:  # run.subscribe: a log port's sinks reach the component's logger too
-            leaf, port = output.rsplit(".", 1)
-            run.subscribe(leaves[leaf], port, self._sink(output))
+            self._send(output, document)
         self.backlog: list = []
         self.incoming = collections.deque()  # lockstep: (input id, ns, horizon ns, value or None), from RX
         self.arrived = threading.Event()
+        self.handoff()
         link.receive_with(self._frame)
+        if not self.lockstep:
+            link.live_with(self.apply_live)
+
+    def _input(self, spec: dict) -> _Input:
+        """One dora input: the slot of each (leaf, port) it delivers to, made or found in the inproc run."""
+        from like_keras.backends import inproc
+
+        slots = []
+        for leaf, port in spec["deliver"]:
+            consumer = self.group_of[id(self.leaves[leaf])]
+            slot = self.run._slot(self.leaves[leaf], port, consumer, None)
+            how = "latest" if isinstance(slot, inproc.Latest) else "trigger" if consumer.hz is None else "queue"
+            if how == "trigger" and self.lockstep:
+                slot.wake = None  # WHY: under lockstep the step is scheduled when the frame arrives (_absorb)
+            slots.append((slot, how, consumer))
+        return _Input(spec, slots)
+
+    def _send(self, output: str, document: dict) -> None:
+        """Start sending `output` (one of this process's out ports) to dora: its outbox and its sink."""
+        depth = max([1, *(spec["queue"] for other in document["nodes"].values()
+                          for spec in other["inputs"].values() if spec["source"].split("/", 1)[1] == output)])
+        self.outbox = {**self.outbox, output: collections.deque(maxlen=depth)}  # WHY a new dict: TX iterates it
+        leaf, port = output.rsplit(".", 1)
+        self.sinks[output] = self._sink(output)
+        self.run.subscribe(self.leaves[leaf], port, self.sinks[output])
+
+    # ------------------------------------------------------------ live changes (CONTRACT §15 A56, backends/dora/live.py)
+
+    def apply_live(self, asked: dict) -> None:
+        """plan.json's generation `asked["generation"]`, this process's part of it, applied between two of its steps
+        (every group's lock held, as inproc's change does), then acknowledged (markers/live.<process>.<generation>);
+        a part it cannot apply is refused (markers/liverefused...) and nothing here changes. `handoff`: this process
+        is being replaced (hand_off). On the RX thread."""
+        generation = int(asked["generation"])
+        if asked.get("handoff"):
+            self.hand_off(generation)
+            return
+        document = self.document
+        try:
+            document = json.loads((pathlib.Path(self.document["directory"]) / "plan.json").read_text())
+            if document.get("generation", 0) != generation:
+                raise RuntimeError(f"plan.json is generation {document.get('generation', 0)}, not {generation}")
+            before, after = self.document["nodes"][self.process], document["nodes"][self.process]
+            if before["groups"] != after["groups"]:
+                raise RuntimeError("its components or groups changed: a running dora process changes whole")
+            with self.run._paused(), self.link.lock:
+                self._rewire(before, after, document)
+        except Exception as error:  # noqa: BLE001 - refused: say why, the launcher undoes the change
+            mark(document, "liverefused", f"{self.process}.{generation}", f"{self.process}: {type(error).__name__}: "
+                                                                          f"{error}")
+            return
+        self.document = self.link.document = document
+        print(f"like_keras {self.process}: live change {generation} applied", file=sys.stderr, flush=True)
+        self.link.say_hello()  # a reader added live verifies what it reads from this process's hello
+        mark(document, "live", f"{self.process}.{generation}")
+
+    def _rewire(self, before: dict, after: dict, document: dict) -> None:
+        """Move this process's dora inputs and outputs from `before` to `after` (called paused)."""
+        from like_keras import codec
+        from like_keras.component import message_type
+
+        delivered = {tuple(target) for spec in after["inputs"].values() for target in spec["deliver"]}
+        for spec in before["inputs"].values():  # a (leaf, port) no other process writes any more: unbound, as inproc
+            for leaf, port in map(tuple, spec["deliver"]):
+                if (leaf, port) in delivered:
+                    continue
+                component = self.leaves[leaf]
+                slot = self.run.slots.pop((id(component), port), None)
+                box = self.run.boxes.get(id(component))
+                if slot is not None and box is not None:
+                    box.queues[:] = [entry for entry in box.queues if entry[1] is not slot]
+                    box.latest[:] = [entry for entry in box.latest if entry[1] is not slot]
+                    box.fresh.pop(port, None)
+        self.inputs = {input_id: self.inputs[input_id] if before["inputs"].get(input_id) == spec else self._input(spec)
+                       for input_id, spec in after["inputs"].items()}
+        for output in [output for output in before["outputs"] if output not in after["outputs"]]:
+            leaf, port = output.rsplit(".", 1)
+            box = self.run._box(self.leaves[leaf])
+            box.sinks[port].remove(self.sinks.pop(output))
+            self.outbox = {name: box for name, box in self.outbox.items() if name != output}
+            self.link.declared.pop(output, None)
+            self.link.ports.pop(output, None)
+        for output, kind in after["outputs"].items():
+            if output not in before["outputs"]:
+                self._send(output, document)
+                self.link.declared[output] = message_type(kind)
+                self.link.ports[output] = f"{codec.schema_hash(message_type(kind)):016x}"
+        self.link.node_spec, self.link.peers = after, set(after["peers"])
+        self.link.expected = expected(after)
+
+    def handoff(self) -> None:
+        """The new incarnation of a replaced process (backends/dora/live.py): it activates its components while the old
+        one still steps (make), says so (markers/made.<process>.<n>), then waits for the old one's final State,
+        migrated by the launcher (markers/restore.<process>.<n>), and only then takes its first step (the switch)."""
+        markers, process = pathlib.Path(self.document["markers"]), self.process
+        generation = self.document["nodes"][process].get("handoff")
+        if generation is None or not self.run.groups or self.lockstep:
+            return
+        last_up = self.run.groups[-1]  # inproc's start() activates every group in order, then starts any step
+        activate = last_up.activate
+
+        def activate_then_take_over(now: float) -> None:
+            import pickle
+
+            activate(now)
+            mark(self.document, "made", f"{process}.{generation}", str(os.getpid()))
+            restore = markers / f"restore.{process}.{generation}"
+            deadline = time.monotonic() + HANDOFF_S
+            while not restore.exists():
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"replace: no migrated State in {HANDOFF_S:.0f} s ({restore})")
+                time.sleep(HANDOFF_POLL_S)
+            for leaf, state in pickle.loads(restore.read_bytes()).items():
+                if state is not None and leaf in self.leaves:
+                    self.leaves[leaf].__dict__["state"] = state
+            print(f"like_keras {process}: took over from the replaced incarnation (State {generation})",
+                  file=sys.stderr, flush=True)
+
+        last_up.activate = activate_then_take_over
+
+    def hand_off(self, generation: int) -> None:
+        """The old incarnation of a replaced process: between two steps (every group's lock held), write every
+        component's State (markers/state.<process>.<n>) and step no more. Its components stay active until the
+        launcher removes this node (`dora node remove`), then deactivate as at any stop. On the RX thread."""
+        import pickle
+
+        from like_keras.backends.inproc import Group
+
+        target = pathlib.Path(self.document["markers"]) / f"state.{self.process}.{generation}"
+        with self.run._paused():
+            states = {path_of(box.component): box.component.__dict__.get("state") for box in self.run.boxes.values()}
+            for group in self.run.groups:
+                if isinstance(group, Group):  # WHY boxes emptied too: a thread waiting on the lock steps nothing
+                    group.handed, group.boxes, group.dead = group.boxes, [], True
+            temporary = target.with_suffix(".tmp")
+            temporary.write_bytes(pickle.dumps(states))
+            os.replace(temporary, target)
+        print(f"like_keras {self.process}: handed over (State {generation}); stepping no more", file=sys.stderr,
+              flush=True)
+        mark(self.document, "live", f"{self.process}.{generation}")
 
     def _sink(self, output: str):
         if self.lockstep:
@@ -566,6 +737,9 @@ class Host:
         sender = threading.Thread(target=self._transmit, name=f"lk-tx-{self.process}", daemon=True)
         sender.start()
         self.link.stopping.wait()
+        for group in self.run.groups:  # handed over (a replace): its components deactivate as at any stop
+            if hasattr(group, "handed"):
+                group.boxes = group.handed
         self.run.stop()  # deactivate in reverse order: what they log goes out on the log port at once
         # WHY one more round (CONTRACT §15 A37): the offline health and the last metrics reach live readers and the
         # recording, as a native node's final drain does (A28)

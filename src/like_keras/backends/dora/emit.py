@@ -1,9 +1,8 @@
-"""The plan as a dora 0.5.0 dataflow (CONTRACT §9.2): build/like_keras/<system>/{dataflow.yml, plan.json}.
+"""The plan as a dora 1.2.0 dataflow (CONTRACT §9.2): build/like_keras/<system>/{dataflow.yml, plan.json}.
 
 Emission rules: nodes only, never operators; `path`, `args` and `env` at node level, never `custom:`;
 `restart_policy: always` on every node; `queue_size` = the input's queue (1 for latest); ids are the dotted component
-path and port; `_unstable_deploy: {machine: <host>}` only when host= is set (the 0.5 spelling: a 1.x rename lands in
-this file only); `lk_hello` wired to every peer; a gateway node when the System exposes ports or records.
+path and port; `deploy: {machine: <host>}` only when host= is set (dora 0.5 spelt it `_unstable_deploy`); `lk_hello` wired to every peer; a gateway node when the System exposes ports or records.
 
 One node per process (its id is the process name) and the gateway. An output `<leaf path>.<port>` goes once to
 each node that reads it; a node fans it out to its own readers. plan.json says, per node, what it builds, reads and
@@ -52,22 +51,35 @@ def write(plan, until: float | None) -> tuple[pathlib.Path, dict]:
     from like_keras.backends import dora
 
     here = dora.local_machine()  # this machine's daemon, when it has a name: un-hosted nodes and the gateway go there
-    document = plan_document(plan, until, directory, here)
+    document = relabel(plan_document(plan, until, directory, here), {})
     document["markers"] = str(directory / "markers" / uuid.uuid4().hex[:12])
     os.mkdir(document["markers"])
     if GATEWAY in {group.process for group in plan.groups}:
         raise ValueError(f"process {GATEWAY!r} is the dora backend's gateway node: name the process something else")
     plan_path = directory / "plan.json"
     plan_path.write_text(json.dumps(document, indent=1, default=str))
-    nodes = []
     for name, node in document["nodes"].items():
-        entry = {"id": name, "restart_policy": "always", "outputs": [HELLO, *node["outputs"]]}
         if node["role"] == "native":
             host = native_host()
             if not os.access(host, os.X_OK):  # WHY here: dora only says "failed to prepare node <id>" (CI, 2026-11-23)
                 raise FileNotFoundError(f"lk-dora-host is not built ({host}): run cpp/hosts/build_dora_cxx.sh")
-            entry["path"], entry["args"] = host, f"{plan_path} {name}"
             (directory / f"{name}.host").write_text(host_lines(document, name))
+    nodes = list(entries(document, plan_path).values())
+    # WHY JSON: it is YAML 1.2, so dora reads it, and json writes it exactly (no YAML library in like_keras)
+    (directory / "dataflow.yml").write_text(json.dumps({"nodes": nodes}, indent=1) + "\n")
+    return directory, document
+
+
+def entries(document: dict, plan_path: pathlib.Path) -> dict[str, dict]:
+    """Each node's dora YAML entry, by node id: the dataflow's nodes, and what a live change adds or replaces."""
+    found = {}
+    for name, node in document["nodes"].items():
+        # WHY every out port declared (CONTRACT §15 A56): dora fixes a node's outputs when it spawns, so a reader added
+        # live can read any port of a running process only if it was declared then. Only the ones read are sent.
+        entry = {"id": node.get("id", name), "restart_policy": "always",
+                 "outputs": [HELLO, *node.get("declared", node["outputs"])]}
+        if node["role"] == "native":
+            entry["path"], entry["args"] = native_host(), f"{plan_path} {name}"
         else:  # WHY /usr/bin/env: dora resolves `path` through symlinks, and the venv's python is one (no venv then)
             module = "gateway" if node["role"] == "gateway" else "host"
             entry["path"] = "/usr/bin/env"
@@ -75,20 +87,44 @@ def write(plan, until: float | None) -> tuple[pathlib.Path, dict]:
                 "" if module == "gateway" else f" {name}"
             )
             entry["env"] = {"PYTHONPATH": os.pathsep.join(python_path())}
-        if node.get("host") or here:
-            entry["_unstable_deploy"] = {"machine": node.get("host") or here}
-        queue = (lambda size: size) if plan.realtime else (lambda size: LOCKSTEP_QUEUE)
+        if node.get("host") or document.get("here"):
+            entry["deploy"] = {"machine": node.get("host") or document["here"]}
+        # WHY backpressure under lockstep (dora 1.x): a frame dora drops is a step the receiver never sees, and a
+        # sender with no inputs runs to `until` before its readers start. dora 1.x's direct Zenoh path drops at the
+        # receiver's shared ingress channel before the input's queue applies (docs/yaml-spec.md, queue_policy), so
+        # only `backpressure` (the daemon path, the sender held when the reader is full) delivers every frame.
+        lossless = {} if document["realtime"] else {"queue_policy": "backpressure"}
         entry["inputs"] = {
             **{f"{HELLO}.{peer}": {"source": f"{peer}/{HELLO}", "queue_size": 16} for peer in node["peers"]},
             **{
-                name: {"source": spec["source"], "queue_size": queue(spec["queue"])}
+                name: {"source": spec["source"],
+                       "queue_size": spec["queue"] if document["realtime"] else LOCKSTEP_QUEUE, **lossless}
                 for name, spec in node["inputs"].items()
             },
         }
-        nodes.append(entry)
-    # WHY JSON: it is YAML 1.2, so dora reads it, and json writes it exactly (no YAML library in like_keras)
-    (directory / "dataflow.yml").write_text(json.dumps({"nodes": nodes}, indent=1) + "\n")
-    return directory, document
+        found[name] = entry
+    return found
+
+
+def relabel(document: dict, ids: dict[str, str]) -> dict:
+    """Give each process of a fresh plan document its dora node id (`ids`, by process; else the process name) and
+    key each input by what it reads: `<output>` from a node named as its process, else `<output>/<node id>`.
+    WHY (backends/dora/live.py): a process replaced live runs as a new dora node beside the old one until the switch
+    (make before break), and its readers read both for that moment, so an input's id names the node it comes from.
+    `peers` become node ids too (lk_hello is wired by node id)."""
+    def id_of(process: str) -> str:
+        return ids.get(process, process)
+
+    for name, node in document["nodes"].items():
+        node["id"] = id_of(name)
+        node["peers"] = sorted(id_of(peer) for peer in node["peers"])
+        inputs = {}
+        for spec in node["inputs"].values():
+            writer, output = spec["source"].split("/", 1)
+            key = output if id_of(writer) == writer else f"{output}/{id_of(writer)}"
+            inputs[key] = {**spec, "source": f"{id_of(writer)}/{output}"}
+        node["inputs"] = inputs
+    return document
 
 
 def plan_document(plan, until: float | None, directory: pathlib.Path, here: str | None = None) -> dict:
@@ -195,6 +231,10 @@ def plan_document(plan, until: float | None, directory: pathlib.Path, here: str 
         recordings.append({"file": os.path.abspath(file), "channels": rows})
     for node in nodes.values():
         node["peers"] = sorted(node["peers"])
+        ours = [leaf for group in node["groups"] for leaf in group["order"]]
+        node["declared"] = sorted({*node["outputs"], *(f"{leaf}.{port}" for leaf in ours
+                                                      for port, spec in sheet["components"][leaf]["ports"].items()
+                                                      if spec["dir"] == "out")})
     types = {kind for node in nodes.values() for kind in node["outputs"].values()}
     types |= {spec["type"] for node in nodes.values() for spec in node["inputs"].values()}
     components = {}
@@ -209,6 +249,7 @@ def plan_document(plan, until: float | None, directory: pathlib.Path, here: str 
     return {
         "system": system,
         "directory": str(directory),
+        "here": here,
         "realtime": plan.realtime,
         "until": until,
         "versions": {"like_keras": sheet["like_keras"], "abi": sheet["abi"], "dora": dora.VERSION},
@@ -312,10 +353,12 @@ def stop_order(document: dict) -> list[list[str]]:
     another component's node reads, upstream first; in a cycle its native nodes first (A30), then the rest. Nodes
     only the gateway reads (readers, sinks) and the gateway itself are left to dora's Stop."""
     nodes = document["nodes"]
+    process_of = {node.get("id", name): name for name, node in nodes.items()}  # dora node id -> process
     local = {name for name, node in nodes.items() if node["role"] != "gateway" and not node["host"]}
     feeds: dict[str, set[str]] = {name: set() for name in nodes}  # node -> the local nodes it reads
     for reader, node in nodes.items():
-        feeds[reader] |= {spec["source"].split("/")[0] for spec in node["inputs"].values()} & local - {reader}
+        sources = {process_of.get(spec["source"].split("/")[0]) for spec in node["inputs"].values()}
+        feeds[reader] |= sources & local - {reader}
     left = {name for name in local if any(name in feeds[reader] for reader in nodes if reader != GATEWAY)}
     waves = []
     while left:

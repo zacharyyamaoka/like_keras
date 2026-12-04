@@ -1,15 +1,17 @@
-"""A private dora 0.5.0 coordinator + daemon for the dora suites, started and stopped by PID.
+"""A private dora 1.2.0 coordinator + daemon for the dora suites, started and stopped by PID.
 
 WHY private, and only in a private network namespace: the production coordinator and daemon (systemd units
-dora-coordinator, dora-daemon-ubuntu) run the OBSBOT and netbelt dataflows on 127.0.0.1:6012/53290/53291. A kpi
-dataflow must never reach them, and dora 0.5.0 has no way to move the daemon's dynamic-node port. So the suites run
-under `bwrap --unshare-net` (kpi/score.py and kpi/run.py do it), where 127.0.0.1 is a fresh loopback; this fixture
-REFUSES to start when anything already answers on 127.0.0.1:6012 (the shared namespace). The wrapper also unshares
-the PID namespace, so nothing the suite starts can outlive it.
+dora-coordinator, dora-daemon-ubuntu) run the OBSBOT and netbelt dataflows on 127.0.0.1:6012/53290/53291 (dora
+0.5.0), and a dora 1.x coordinator takes 6013 and its daemon 53291 by default. A kpi dataflow must never reach them.
+So the suites run under `bwrap --unshare-net` (kpi/score.py and kpi/run.py do it), where 127.0.0.1 is a fresh
+loopback; this fixture REFUSES to start when anything already answers on 127.0.0.1:6012 or 6013 (the shared
+namespace). The wrapper also unshares the PID namespace, so nothing the suite starts can outlive it. The coordinator
+keeps its state in memory (`--store memory`): dora 1.x otherwise persists it under ~/.dora.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import shutil
@@ -22,15 +24,15 @@ import pytest
 
 from kpi.support.lk import REPO, subprocess_env
 
-CONTROL_PORT = 6012
-DAEMON_PORT = 53290
-VERSION = "0.5.0"
+CONTROL_PORT = 6013  # dora 1.x: the one WebSocket port of the coordinator, for the CLI and the daemons
+PRODUCTION_PORT = 6012  # the always-on dora 0.5.0 on the workstation
+VERSION = "1.2.0"
 
 
 def dora_cli() -> str:
     found = shutil.which("dora") or str(REPO / ".venv" / "bin" / "dora")
     if not os.path.exists(found):
-        pytest.skip("the dora 0.5.0 CLI is not on PATH (the test extra installs dora-rs-cli==0.5.0)")
+        pytest.skip(f"the dora {VERSION} CLI is not on PATH (the test extra installs dora-rs-cli=={VERSION})")
     return found
 
 
@@ -41,7 +43,7 @@ def listening(port: int) -> bool:
 
 
 def shared_namespace() -> bool:
-    return listening(CONTROL_PORT)
+    return listening(CONTROL_PORT) or listening(PRODUCTION_PORT)
 
 
 class PrivateDora:
@@ -53,15 +55,15 @@ class PrivateDora:
 
     def start(self) -> PrivateDora:
         if shared_namespace():
-            pytest.skip("refused: 127.0.0.1:6012 answers, so this is the shared network namespace with the production "
+            pytest.skip("refused: 127.0.0.1:6012 or 6013 answers, so this is the shared network namespace with the production "
                         "dora coordinator; run the suite through kpi/run.py or kpi/score.py (bwrap --unshare-net)")
         self.workdir.mkdir(parents=True, exist_ok=True)
         env = subprocess_env()
         log = open(self.workdir / "dora-private.log", "ab")
         self.coordinator = subprocess.Popen(
-            [self.cli, "coordinator", "--interface", "127.0.0.1", "--control-interface", "127.0.0.1", "--quiet"],
+            [self.cli, "coordinator", "--interface", "127.0.0.1", "--store", "memory", "--quiet"],
             cwd=self.workdir, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        self._wait(lambda: listening(CONTROL_PORT) and listening(DAEMON_PORT), "the private coordinator")
+        self._wait(lambda: listening(CONTROL_PORT), "the private coordinator")
         self.daemon = subprocess.Popen(
             [self.cli, "daemon", "--coordinator-addr", "127.0.0.1", "--quiet"],
             cwd=self.workdir, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -70,11 +72,14 @@ class PrivateDora:
 
     def _daemon_connected(self) -> bool:
         try:
-            result = subprocess.run([self.cli, "check"], cwd=self.workdir, env=subprocess_env(), capture_output=True,
-                                    text=True, timeout=3)
+            result = subprocess.run([self.cli, "status", "--format", "json"], cwd=self.workdir, env=subprocess_env(),
+                                    capture_output=True, text=True, timeout=3)
         except subprocess.TimeoutExpired:
             return False
-        return result.returncode == 0 and "Daemon: Running" in result.stdout
+        try:
+            return json.loads(result.stdout)["daemon"]["status"] == "running"
+        except (ValueError, KeyError, TypeError):
+            return False
 
     @staticmethod
     def _wait(ready, what: str, timeout_s: float = 60.0) -> None:  # WHY 60 s: lanes share cores 22-23 at nice 19

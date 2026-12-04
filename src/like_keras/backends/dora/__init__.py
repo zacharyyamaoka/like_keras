@@ -1,4 +1,4 @@
-"""The dora backend (CONTRACT §9.2): every process a dora 0.5.0 node, the dataflow generated from the plan.
+"""The dora backend (CONTRACT §9.2): every process a dora 1.2.0 node, the dataflow generated from the plan.
 
 `start()` writes build/like_keras/<system>/{dataflow.yml, plan.json}, refuses a dora CLI of another version within
 2 s, and runs `dora start --detach`; the launching process runs no components. Python processes run
@@ -23,21 +23,20 @@ import time
 from like_keras.backends import address  # noqa: F401  (the attach socket describe() prints)
 
 NAME = "dora"
-VERSION = "0.5.0"  # CONTRACT §2.2: the one place the dora version is written
+VERSION = "1.2.0"  # CONTRACT §2.2: the one place the dora version is written
 # processes: every process is a dora node of its own, so every component is rebuilt there as module:qualname(**params);
 # no mixed_process: a native .so runs in lk-dora-host, a process of its own (CONTRACT §4.3 check 3).
-CAPABILITIES = ("latest", "queue", "lagged", "host", "lockstep", "processes")
-# CONTRACT §15 A56: no "live" capability; Deployment.live quotes this when it refuses a change to a running dataflow
-LIVE_REFUSAL = "dora 0.5 has no dynamic topology; dora 1.x lane pending"
+# live (CONTRACT §15 A56): a running dataflow changes by whole processes, through dora 1.x's own dynamic topology
+# (`dora node add / remove / replace / connect`); what it can and cannot change is in backends/dora/live.py.
+CAPABILITIES = ("latest", "queue", "lagged", "host", "lockstep", "processes", "live")
 SKEW_TIMEOUT_S = 2.0  # T11: a refusal within 2 s, never a hang
 START_S = 30.0  # start(): how long every node gets to be stepping (interpreter start-up on loaded cores included)
 DRAIN_S = 10.0  # stop(): how long the signalled nodes get, in all, to deactivate and send their last records
-# WHY hidden: dora 0.5.0 builds its version string each time it parses its arguments (binaries/cli/src/lib.rs:23,
-# 62-88), so every call (--version, list, start, stop) first runs `uv pip show dora-rs`, then `pip show dora-rs`,
-# off PATH. Outside a .venv that is pip's start-up, 0.8-2.6 s on the powered rig, and the skew check refused healthy
-# starts 27 of 50 times (M3 verifier r1). like_keras reads only the `dora-cli X` line, so the CLI runs with these two
-# shadowed by `false` and the rest of PATH kept: the same line in a median 0.03-0.06 s, and a CLI that really hangs
-# still hangs, so T11's 2 s refusal still covers it (tests/test_dora_cli.py).
+# WHY hidden: dora 0.5.0 built its version string each time it parsed its arguments, running `uv pip show dora-rs`
+# then `pip show dora-rs` off PATH (0.8-2.6 s on the powered rig; the skew check refused healthy starts 27 of 50
+# times, M3 verifier r1). dora 1.2.0 answers `--version` in ~0.02 s without them; they stay shadowed by `false`
+# (the rest of PATH kept) so a CLI that shells out to either never pays for it, and a CLI that really hangs still
+# hangs, so T11's 2 s refusal still covers it (tests/test_dora_cli.py).
 HIDDEN_HELPERS = ("uv", "pip")
 
 
@@ -77,7 +76,12 @@ def call(*arguments: str, timeout: float, cwd: str | None = None) -> tuple[int, 
     return process.returncode, output
 
 
-DAEMON_PORT = "53290"  # the coordinator port a dora daemon connects to unless told otherwise (dora 0.5.0)
+COORDINATOR_PORT = "6013"  # dora 1.x: the one WebSocket port the CLI and every daemon reach the coordinator on
+
+
+def coordinator_port() -> str:
+    """The coordinator port this process's dora CLI talks to: DORA_COORDINATOR_PORT, else dora's default."""
+    return os.environ.get("DORA_COORDINATOR_PORT") or COORDINATOR_PORT
 
 
 def local_machine(proc: str = "/proc") -> str | None:
@@ -87,7 +91,7 @@ def local_machine(proc: str = "/proc") -> str | None:
     there"): a daemon started with --machine-id, as the always-on one on the workstation (`ubuntu`), only takes the
     nodes deployed to that id, so dora refused every like_keras dataflow with "failed to resolve daemon for machine
     None". A process placed without host= runs on this machine, whatever its daemon is called, and so does the
-    gateway. WHY from the daemon's command line: dora 0.5.0 has no command that lists the connected daemons. A
+    gateway. WHY from the daemon's command line: dora's CLI names no daemon's machine id in `dora status`. A
     daemon of another coordinator port, or in another network namespace, is not ours."""
 
     def namespace(pid: str) -> str | None:
@@ -114,7 +118,7 @@ def local_machine(proc: str = "/proc") -> str | None:
                 options[part.split("=", 1)[0]] = part.split("=", 1)[1]
             elif part.startswith("--") and index + 1 < len(argv) and not argv[index + 1].startswith("--"):
                 options[part] = argv[index + 1]
-        if options.get("--coordinator-port", DAEMON_PORT) != DAEMON_PORT:
+        if options.get("--coordinator-port", COORDINATOR_PORT) != coordinator_port():
             continue
         if "--machine-id" in options:
             named.add(options["--machine-id"])
@@ -164,12 +168,25 @@ def _die_with_parent() -> None:
 
 
 def answering() -> tuple[bool, bool]:
-    """(a coordinator answers on 127.0.0.1:6012, a daemon is connected to it), from `dora check`."""
+    """(a coordinator answers on 127.0.0.1:<coordinator_port()>, a daemon is connected to it), from `dora status`."""
+    import json
+
     try:
-        _, output = call("check", timeout=5)
-    except (subprocess.TimeoutExpired, OSError):
+        _, output = call("status", "--format", "json", timeout=5)
+        found = json.loads(output[output.index("{"):output.rindex("}") + 1])
+    except (subprocess.TimeoutExpired, OSError, ValueError):
         return False, False
-    return "Coordinator: Running" in output, "Daemon: Running" in output
+    return (found.get("coordinator", {}).get("status") == "running",
+            found.get("daemon", {}).get("status") == "running")
+
+
+def free_port() -> int:
+    """A TCP port nothing on this loopback listens on now (the OS picks it)."""
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
@@ -183,15 +200,19 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
     Both die with the thread that called this (the kernel signals them), so call it from the thread that lives as long
     as the run; a launcher that is killed leaves nothing behind."""
     if answering()[0]:
-        raise RuntimeError("a dora coordinator already answers on 127.0.0.1:6012: deployments start on it as it is")
+        raise RuntimeError(f"a dora coordinator already answers on 127.0.0.1:{coordinator_port()}: deployments "
+                           "start on it as it is")
     check_version()
     # WHY a short folder of its own: the daemon's unix sockets sit under its working directory (108 bytes at most)
     workdir = tempfile.mkdtemp(prefix="lk-dora-")
     log = open(os.path.join(workdir, "dora.log"), "ab")  # noqa: SIM115 - the two processes keep it
     spawn = {"cwd": workdir, "stdout": log, "stderr": subprocess.STDOUT, "start_new_session": True,
              "preexec_fn": _die_with_parent}
+    # WHY --store memory: dora 1.x persists a coordinator's state to ~/.dora/coordinator.redb by default, and this one
+    # lives as long as the run that started it
     coordinator = subprocess.Popen(
-        [cli(), "coordinator", "--interface", "127.0.0.1", "--control-interface", "127.0.0.1", "--quiet"], **spawn
+        [cli(), "coordinator", "--interface", "127.0.0.1", "--port", coordinator_port(), "--store", "memory",
+         "--quiet"], **spawn
     )
     started = Up(coordinator, None, workdir)
     deadline = time.monotonic() + timeout_s
@@ -201,7 +222,11 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
                 raise RuntimeError(f"the dora coordinator did not come up (its output: {workdir}/dora.log)")
             time.sleep(0.1)
         named = ["--machine-id", machine_id] if machine_id else []
-        started.daemon = subprocess.Popen([cli(), "daemon", "--coordinator-addr", "127.0.0.1", "--quiet", *named], **spawn)
+        # WHY a free local-listen port: dora's default, 53291, is the always-on dora's own on the workstation, and a
+        # 1.x daemon whose port is taken refuses every `dora node add` / `replace` (a live change) naming it
+        started.daemon = subprocess.Popen(
+            [cli(), "daemon", "--coordinator-addr", "127.0.0.1", "--coordinator-port", coordinator_port(),
+             "--local-listen-port", str(free_port()), "--quiet", *named], **spawn)
         while not answering()[1]:
             if started.daemon.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"the dora daemon did not come up (its output: {workdir}/dora.log)")
@@ -230,6 +255,19 @@ def check_version() -> None:
         )
 
 
+def rows(listing: str) -> list[dict]:
+    """`dora list --format json` / `dora node list --format json`: one JSON object per line."""
+    import json
+
+    found = []
+    for line in listing.splitlines():
+        try:
+            found.append(json.loads(line))
+        except ValueError:
+            continue
+    return [row for row in found if isinstance(row, dict)]
+
+
 class Run:
     """A started dataflow, seen from the launching process: it runs no components (CONTRACT §9.2)."""
 
@@ -241,15 +279,15 @@ class Run:
 
         check_version()
         self.directory, document = self.directory, self.document = emit.write(self.plan, until)
-        code, listing = call("list", timeout=30)
+        code, listing = call("list", "--format", "json", timeout=30)
         if code != 0 and not answering()[0]:
             raise RuntimeError(
-                "no dora coordinator answers on 127.0.0.1:6012, so there is nothing to start the dataflow on. Fix: "
-                "run `dora up` once (a coordinator and a daemon, left running), or wrap the run in "
+                f"no dora coordinator answers on 127.0.0.1:{coordinator_port()}, so there is nothing to start the "
+                "dataflow on. Fix: run `dora up` once (a coordinator and a daemon, left running), or wrap the run in "
                 "`with like_keras.backends.dora.up():`"
             )
-        if code == 0 and any(line.split()[1:3] == [self.name, "Running"] for line in listing.splitlines()[1:]):
-            raise RuntimeError(f"a dataflow named {self.name!r} is running already: stop it (dora stop --name ...)")
+        if code == 0 and any(row.get("name") == self.name and row.get("status") == "Running" for row in rows(listing)):
+            raise RuntimeError(f"a dataflow named {self.name!r} is running already: stop it (dora stop {self.name})")
         code, output = call(
             "start", "dataflow.yml", "--name", self.name, "--detach", timeout=120, cwd=str(self.directory)
         )
@@ -283,6 +321,22 @@ class Run:
         except BaseException:
             self.stop()  # the Deployment never saw this run: stop the dataflow here, never leave it running
             raise
+
+    def stepping_here(self) -> bool:
+        """Never: the launching process runs no components (CONTRACT §9.2)."""
+        return False
+
+    def change(self, fn, plan=None, added=(), removed=(), replaced=(), read: bool = False, keep=()):
+        """The live seam (like_keras.backends, CONTRACT §15 A56), on dora's dynamic topology: backends/dora/live.py.
+        `keep` (A67, a replaced component kept warm for a rollback) is refused: on dora the replaced process is
+        removed at the switch."""
+        from like_keras.backends import LiveChangeUnsupported
+        from like_keras.backends.dora import live
+
+        if keep:
+            raise LiveChangeUnsupported(f"dora {VERSION}: keep_warm_s (A67) is not live on dora yet: the replaced "
+                                        "process is removed at the switch. Fix: replace with keep_warm_s=0.0")
+        return live.change(self, fn, plan, list(added), list(removed), list(replaced), read)
 
     def stop(self) -> None:
         uuid, self.uuid = self.uuid, None
