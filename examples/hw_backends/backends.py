@@ -36,6 +36,7 @@ import numpy as np
 from robot_msgs.control import BackendUnavailable, HardwareDeployment, HardwareInterface, JointTable, ServoCommand, ServoState
 from robot_msgs.std import Header
 
+from examples.fdcanusb_idle_wake import install_idle_wake
 from examples.hw_backends.description import ADAPTER, CAN_ID, ROBOT, TABLE, TWIN_JOINT, PendulumDescription, robot_fingerprint
 
 TAU = 2.0 * math.pi
@@ -346,6 +347,7 @@ class RealBackend:
 
         async def connect():  # WHY inside the loop: moteus.Fdcanusb starts its reader task when it is built (bus.py)
             self._transport = moteus.Fdcanusb(port)
+            install_idle_wake(self._transport)  # WHY: fdcanusb drops the first reply after >1 s idle (examples/fdcanusb_idle_wake.py)
             return moteus.Controller(id=config.can_id, transport=self._transport)
 
         try:

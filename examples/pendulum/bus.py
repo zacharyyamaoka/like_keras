@@ -23,6 +23,8 @@ from robot_msgs.std import Header
 
 import like_keras as lk
 
+from examples.fdcanusb_idle_wake import install_idle_wake
+
 TAU = 2.0 * math.pi
 RACK_ADAPTER = "272813EF"
 FIRST_REPLY_S = 0.25  # s to wait for the first query's reply before the one retry
@@ -152,6 +154,7 @@ class PendulumBus(lk.Component):
         port = ports[0]
         async def connect():  # WHY inside the loop: moteus.Fdcanusb starts its reader task when it is built
             transport = moteus.Fdcanusb(port)
+            install_idle_wake(transport)  # WHY: fdcanusb drops the first reply after >1 s idle (examples/fdcanusb_idle_wake.py)
             controller = moteus.Controller(id=self.params.can_id, transport=transport)
             # WHY a second try: fdcanusb 0.1-20261006 drops the replies to the first frame after >= 1 s with no USB
             # traffic (fw can_manager.cc:352, firmware session 2026-12-04: 0/30 vs 40/40); opening the port is that case
