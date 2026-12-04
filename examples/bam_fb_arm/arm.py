@@ -440,9 +440,9 @@ class Controller(lk.Component):
     plan types end in one JointCommandResult. Reports each plan as a robot_msgs SequenceRun with the states it read.
 
     `language` is the language line (robot_msgs.language) for the parts built inside this node: "python", "cpp", or a
-    mapping by part name ({"*": "cpp", "jtc": "python"}). Asked "cpp", the JTC is robot_controllers' C++ twin when its
-    row in robot_controllers' robot-sdk.toml counts (a parity test, a compiler here); otherwise the Python JTC runs and
-    `language_report` says why. WHY inside the node and not only on the Deployment: the C++ that exists today is the
+    mapping by part name ({"*": "cpp", "jtc": "python"}). Asked "cpp", the JTC is robot_controllers' C++ twin and the
+    jcc robot_msgs' JointCommandControllerCpp, each when its row in its package's robot-sdk.toml counts (a parity test,
+    a compiler here); otherwise that part's Python runs and `language_report` says why. WHY inside the node and not only on the Deployment: the C++ that exists today is the
     controller law, a part of this node, not a whole node (Zach, 2026-11-25: "at the level you do that one line switch
     it needs to be switchable")."""
 
@@ -457,7 +457,9 @@ class Controller(lk.Component):
         ready = np.asarray(twin.ready())
         placeholder = JointTrajectory(t=np.array([0.0, 1.0]), joint_names=JOINTS, positions=np.stack([ready, ready]))
         self.language = Language.of(self.params.language)
-        self.jcc = JointCommandController(JOINTS)
+        # WHY through the line like the jtc: robot_msgs' JointCommandControllerCpp (C++ owns the tick-path state, the same
+        # outside, a JointCommandController subclass the manager recognizes) runs when its row counts (2026-12-04)
+        self.jcc = self.language.build("jcc", JointCommandController, JOINTS)
         self.manager = ControllerManager(JOINTS)
         self.manager.add("jcc", self.jcc, joints=JOINTS, priority=10)
         self.manager.add("jtc", self.language.build("jtc", JointTrajectoryController, placeholder), joints=JOINTS, priority=5)
