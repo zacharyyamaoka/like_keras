@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -26,7 +27,7 @@ from dataclasses import dataclass, field
 from types import ModuleType
 from typing import Any, Self
 
-from like_keras import backends, slot
+from like_keras import backends, implementations, slot
 from like_keras.backends import LiveChangeUnsupported, inproc
 from like_keras.component import (
     ABI,
@@ -43,6 +44,7 @@ from like_keras.component import (
     is_message,
     message_type,
     migrate_state,
+    native,
     path,
     site,
     type_name,
@@ -180,6 +182,8 @@ class Deployment(System):
         recorder: Component | None = None,
         transport: str | None = None,
         one_process: bool | None = None,
+        language: str | Mapping[str, str] | Any | None = None,
+        strict: bool = False,
     ) -> None:
         """`Deployment(robot=Robot(hw=..., mind=...), scene=..., recorder=...)` (A60), or the old form
         `Deployment(system)`: any System (or one component) in the robot slot under its own name.
@@ -194,6 +198,11 @@ class Deployment(System):
         class key binds every node of that class, a node path (`"arm"`, `"arm.io"`) one node and wins; a value is a
         template, so each Deployment builds its own instance (a System value is used as given).
 
+        `language` (A68) asks each node for its Python reference or its C++ side: "python" | "cpp" | a mapping by
+        node path (`{"*": "cpp", "arm.io": "python"}`, nearest dotted ancestor wins) | an object with
+        `choose(node_path, "module:qualname")` (robot_msgs' `Language`). `bind` wins. A node asked for C++ that keeps
+        its Python reference says why in describe(); `strict=True` makes each such node a problem of describe()/start().
+
         `scene` (A55) is the world this robot is put in, any value (a SceneDescription comes later): stored as
         `self.scene` and in the datasheet; nothing pushes it into components (hand it to the mind as Config).
         A scenario is not given here: it changes while the deployment stays the same, so it goes in through
@@ -203,6 +212,7 @@ class Deployment(System):
             raise TypeError(f"Deployment(...) takes one robot (at {at}): Deployment(robot=Robot(hw=..., mind=...)), or "
                             "the old form Deployment(system); not both, not neither")
         backend = _carrier(backend, transport, one_process, at)
+        line = _line(language)  # A68: a word outside python|cpp is refused here, before anything is adopted
         self.__dict__["_lk_legacy"] = system
         given = {"scene": scene, "recorder": recorder, **({} if robot is None else {"robot": robot})}
         super().__init__("deployment", **given)  # A58: a System; A60: the robot is its child, in a slot
@@ -219,6 +229,11 @@ class Deployment(System):
         # and in a test; which implementation runs is this deployment's one line. `cell.arm` reads the bound one.
         self._binds = None if bind is None else dict(bind)
         self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._binds or {}, self._at)
+        # A68: the language line, after bind (bind wins per node); for None and "python" nothing changes, hash included
+        swaps, self._asked, refused = _choose(system, line, strict, self._bound, self._at)
+        self._swaps += swaps
+        self._bound.update({id(node): implementation for _, _, node, implementation in swaps})
+        self._bind_failures += refused
         _apply(system, self._swaps)
         self._declare()
 
@@ -573,7 +588,8 @@ class Deployment(System):
                 + "\n".join(f"- {failure}" for failure in failures)
             )
         plan = Plan(self._system, groups, found, crossing, recordings, self._realtime)
-        plan.datasheet = _datasheet(plan, backend, None if self._binds is None else self._bound_by, self._world())
+        plan.datasheet = _datasheet(plan, backend, None if self._binds is None else self._bound_by, self._world(),
+                                    self._asked)
         return plan
 
     def _sink(self):
@@ -792,6 +808,92 @@ def _resolve(top: System, bind: dict, at: str):
     return swaps, bound, rows, failures
 
 
+def _line(language) -> str | dict[str, str] | Any | None:
+    """The language line as given, every word checked (A68): None and "python" ask nothing of anyone."""
+    if language is None or isinstance(language, str):
+        return None if language is None or implementations.word(language) == "python" else language
+    if isinstance(language, Mapping):
+        return {key: implementations.word(value) for key, value in language.items()}
+    if callable(getattr(language, "choose", None)):
+        return language
+    raise ValueError(f"language={language!r}: a language is a word ({', '.join(map(repr, implementations.WORDS))}), "
+                     "a mapping from node path to word, or an object with choose(node_path, \"module:qualname\")")
+
+
+def _choose(top: System, line, strict: bool, bound: dict, at: str):
+    """What the language line runs in place of which node: (swaps, {id(leaf): datasheet rows}, failures). A leaf is a
+    part; a box's language is its leaves'. A node bind= bound, and everything under it, is not asked (bind wins)."""
+    swaps, rows, failures = [], {}, []
+    if line is None:
+        return swaps, rows, failures
+    nodes = list(_nodes(top))
+    if isinstance(line, dict):  # a key that names no node is refused, as bind["typo"] is: never a silent python
+        known = sorted(node_path for _, _, node_path, _ in nodes)
+        failures += [problem("language_path", key=key, system=path(top), nodes=", ".join(known), at=at)
+                     for key in sorted(line.keys() - {"*"} - set(known))]
+    installed = None if hasattr(line, "choose") else implementations.finders()  # WHY per Deployment: nothing cached
+    skipped: list[str] = []
+    for system, name, node_path, node in nodes:
+        if id(node) in bound or any(node_path.startswith(f"{done}.") for done in skipped):
+            skipped.append(node_path)
+            continue
+        if isinstance(node, System):
+            continue
+        reference = _impl(node)
+        if installed is None:
+            choice = line.choose(node_path, reference)
+            asked, target, why = choice.asked, choice.target if choice.language != "python" else "", choice.why
+            arguments = dict(getattr(choice, "arguments", None) or {})
+        else:
+            asked, arguments = implementations.asked(line, node_path), {}
+            if asked == "python":
+                continue
+            target, why = implementations.find(reference, asked, installed)
+        if asked == "python" and not target:
+            continue  # WHY no row: asked python changes nothing on the sheet (A68)
+        implementation = None
+        if target:
+            implementation, misfit = _language_side(target, node, arguments)
+            wrong = misfit or _misfit(node, implementation)
+            if wrong:
+                implementation, why = None, f"{target} does not fit {node_path}: {'; '.join(wrong)}"
+        if implementation is None:
+            rows[id(node)] = {"asked": asked, "why": why}
+            if strict:  # WHY (Zach, 2026-12-02): strict refuses to start rather than run what was not asked
+                failures.append(problem("language_not_run", node=path(node), asked=asked, why=why, at=at))
+            continue
+        swaps.append((system, name, node, implementation))
+        row = {"role": reference, "bound_by": f"language={asked}", "asked": asked, "why": why}
+        rows.update({id(leaf): row for leaf in leaves_of(implementation)})
+    return swaps, rows, failures
+
+
+def _language_side(target: str, node: Component, arguments: Mapping[str, Any]) -> tuple[Component | None, list[str]]:
+    """The component a row's target builds in `node`'s place, with the declared node's params (and the row's
+    arguments): a compiled block by its .so path, a Component class, or a zero-argument function returning one.
+    (None, why) when the target cannot take the node's params or is none of those."""
+    params = {**node._lk_params(), **arguments}
+    if os.path.isabs(target) and target.endswith(".so"):
+        return native(target, config=params), []
+    module, _, qualname = target.partition(":")
+    found: Any = importlib.import_module(module)
+    for part in qualname.split("."):
+        found = getattr(found, part)
+    if isinstance(found, type) and issubclass(found, Component):
+        given = {key: getattr(node.params, key, value) for key, value in params.items()}  # nested params as objects
+        takes = {field.name for field in dataclasses.fields(found.Params)} if dataclasses.is_dataclass(found.Params) \
+            else set()
+        if extra := sorted(given.keys() - takes):
+            return None, [f"its params take no {', '.join(extra)} (the node's params are {sorted(given)})"]
+        return found(**given), []
+    if callable(found) and not isinstance(found, type):
+        made = found(**arguments)
+        if isinstance(made, Component):
+            return made, []
+        return None, [f"{target}() returned a {type(made).__name__}, not a component"]
+    return None, ["it is no Component class, no function returning a component and no .so path"]
+
+
 def _impl(component: Component) -> str:
     return getattr(type(component), "_lk_impl", f"{type(component).__module__}:{type(component).__qualname__}")
 
@@ -812,6 +914,16 @@ def _implementation(value, how: str, system: System, node: Component, node_path:
     else:
         failures.append(problem("bind_value", how=how, got=type(value).__name__, at=at))
         return None
+    wrong = _misfit(node, implementation)
+    if wrong:
+        shown = f"System {implementation._lk.name}" if isinstance(implementation, System) else _impl(implementation)
+        failures.append(problem("bind_ports", how=how, impl=shown, node=node_path, wrong="; ".join(wrong), at=at))
+        return None
+    return implementation
+
+
+def _misfit(node: Component, implementation: Component) -> list[str]:
+    """How `implementation`'s ports differ from `node`'s (name, direction, type, schema hash); [] when it fits."""
     want, got = _ports(node), _ports(implementation)
     wrong = []
     for name, port in want.items():
@@ -829,11 +941,7 @@ def _implementation(value, how: str, system: System, node: Component, node_path:
     for name, port in got.items():
         if name not in want and not port.output and not port.optional:
             wrong.append(f"its input {name!r} ({_side(port)}) is not a port of the node, so nothing could feed it")
-    if wrong:
-        shown = f"System {implementation._lk.name}" if isinstance(implementation, System) else _impl(implementation)
-        failures.append(problem("bind_ports", how=how, impl=shown, node=node_path, wrong="; ".join(wrong), at=at))
-        return None
-    return implementation
+    return wrong
 
 
 def _ports(component: Component) -> dict[str, Any]:
@@ -1577,6 +1685,7 @@ def _datasheet(
     backend: ModuleType,
     bound: dict[int, dict[str, str]] | None = None,
     world: dict[str, Any] | None = None,
+    asked: dict[int, dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     group_of = {id(leaf): group for group in plan.groups for leaf in group.leaves}
 
@@ -1613,6 +1722,7 @@ def _datasheet(
         sheet = {"impl": impl, "language": leaf._lk_language, "params": params, "ports": ports}
         if bound is not None:  # P5: what was bound here and by which key; v0's sheet (no bind=) is unchanged
             sheet.update(bound.get(id(leaf), {"bound_by": "default"}))
+        sheet.update((asked or {}).get(id(leaf), {}))  # A68: asked, why (and a swapped node's role, bound_by)
         return sheet
 
     ignored = [group for group in plan.groups if group.language == "python" and (group.fifo or group.cpus)]

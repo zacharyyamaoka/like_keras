@@ -62,6 +62,7 @@ carries messages between processes is the transport.
 ```python
 cell = system()
 deployment = lk.Deployment(cell, transport="dora")   # one_process=True instead: the same loops as threads of one process
+# lk.Deployment(cell, transport="dora", language="cpp")   # each node's C++ side where one counts (A68); {"*": "cpp", "planner": "python"} per node
 deployment.place(cell.supervisor, process="supervisor", hz=1)
 deployment.place(cell.camera, process="camera", hz=30)
 deployment.place(cell.detector, process="perception")
