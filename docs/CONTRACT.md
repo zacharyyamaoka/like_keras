@@ -47,13 +47,13 @@ nice -n 19 cmake --build /home/bam/like_keras/build -j 8
 
 | Extra / tool | Pin | Used by | Never used by |
 |---|---|---|---|
-| `like_keras[dora]` | `dora-rs==0.5.0`, `pyarrow` (as resolved in `uv.lock`) | `backends/dora/` only | core, components, `inproc` |
-| dora CLI | `dora-cli 0.5.0` on `PATH` | `backends/dora/emit.py` (`dora start/stop`), the skew check | everything else |
-| dora cxx node API | git tag `v0.5.0`, crate path `apis/c++/node`, built once by `cpp/hosts/build_dora_cxx.sh` into `~/.cache/like_keras/dora-cxx-0.5.0/` (~0.7 GB, shared by all lanes; the root disk is 96 % full) | `cpp/hosts/dora_host.cpp` only | component `.so` files (they never link dora) |
+| `like_keras[dora]` | `dora-rs==1.2.0`, `dora-rs-cli==1.2.0`, `pyarrow` (as resolved in `uv.lock`) | `backends/dora/` only | core, components, `inproc` |
+| dora CLI | `dora-cli 1.2.0` on `PATH` (coordinator on one WebSocket port, 6013) | `backends/dora/` (`dora start/stop/status/list`; live changes: `dora node add/remove/connect`, `dora param set`), the skew check | everything else |
+| dora cxx node API | git tag `v1.2.0`, crate path `apis/c++/node`, built once by `cpp/hosts/build_dora_cxx.sh` into `~/.cache/like_keras/dora-cxx-1.2.0/` (~0.7 GB, shared by all lanes; 3 min at `JOBS=4`) | `cpp/hosts/dora_host.cpp` only | component `.so` files (they never link dora) |
 | `like_keras[test]` | pytest, pyperf | `kpi/` | runtime |
 | gtest 1.14, Google Benchmark 1.8.3 | system packages (installed) | `kpi/alloc_probe`, `kpi/bench_chain` | runtime |
 
-`like_keras.backends.dora.VERSION = "0.5.0"` is the one place the dora version is written. User code never names it; `describe()` and `lk ls` print it.
+`like_keras.backends.dora.VERSION = "1.2.0"` is the one place the dora version is written (moved from 0.5.0 on 2026-12-04 for dora 1.x's dynamic topology: live graph changes across processes, `backends/dora/live.py`; a 1.x node cannot talk to a 0.5 daemon, so the always-on 0.5 dora on the workstation runs no like_keras dataflow until it is upgraded too). User code never names it; `describe()` and `lk ls` print it.
 
 ### 2.3 Cross-repo barrier: what `robot_msgs` gains (lands before M1)
 
