@@ -437,17 +437,32 @@ class Policy(lk.System):
 class Controller(lk.Component):
     """robot_msgs ControllerManager with a JointCommandController ("jcc") and robot_controllers' JointTrajectoryController
     ("jtc"): the one writer to the servos. A trajectory is played as a jcc goal `follow(trajectory, via="jtc")`, so both
-    plan types end in one JointCommandResult. Reports each plan as a robot_msgs SequenceRun with the states it read."""
+    plan types end in one JointCommandResult. Reports each plan as a robot_msgs SequenceRun with the states it read.
+
+    `language` is the language line (robot_msgs.language) for the parts built inside this node: "python", "cpp", or a
+    mapping by part name ({"*": "cpp", "jtc": "python"}). Asked "cpp", the JTC is robot_controllers' C++ twin when its
+    row in robot_controllers' robot-sdk.toml counts (a parity test, a compiler here); otherwise the Python JTC runs and
+    `language_report` says why. WHY inside the node and not only on the Deployment: the C++ that exists today is the
+    controller law, a part of this node, not a whole node (Zach, 2026-11-25: "at the level you do that one line switch
+    it needs to be switchable")."""
+
+    @dataclasses.dataclass(frozen=True)
+    class Params:
+        language: str = "python"
 
     def activate(self) -> None:
         from robot_controllers.controllers.joint_trajectory import JointTrajectoryController
+        from robot_msgs.language import Language
 
         ready = np.asarray(twin.ready())
         placeholder = JointTrajectory(t=np.array([0.0, 1.0]), joint_names=JOINTS, positions=np.stack([ready, ready]))
+        self.language = Language.of(self.params.language)
         self.jcc = JointCommandController(JOINTS)
         self.manager = ControllerManager(JOINTS)
         self.manager.add("jcc", self.jcc, joints=JOINTS, priority=10)
-        self.manager.add("jtc", JointTrajectoryController(placeholder), joints=JOINTS, priority=5)
+        self.manager.add("jtc", self.language.build("jtc", JointTrajectoryController, placeholder), joints=JOINTS, priority=5)
+        # WHY kept, not logged: core.py's ready line reads it, and a log in activate() would differ inline vs wired
+        self.language_report = self.language.report()
         self.goal, self.plan, self.recorded = None, "", []
 
     def start(self, sequence: JointCommandSequence) -> None:
