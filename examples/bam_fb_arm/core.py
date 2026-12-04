@@ -37,11 +37,11 @@ def always_on(bind: str = "twin") -> lk.Deployment:
         # so attached clients judge 'done' from `state` settling; registering it is robot_msgs' job, not this wrapper's
         s.expose(controller.jcs, controller.jtc, hw_out.state)
     keepers = [recorder]
-    dep = lk.Deployment(s)
-    dep.place(*(x for x in lk.system.leaves_of(s) if x not in keepers), process="bam-fb-core", hz=100)
+    deployment = lk.Deployment(s)
+    deployment.place(*(x for x in lk.system.leaves_of(s) if x not in keepers), process="bam-fb-core", hz=100)
     for keeper in keepers:
-        dep.place(keeper, process="bam-fb-core")
-    return dep
+        deployment.place(keeper, process="bam-fb-core")
+    return deployment
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,16 +49,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bind", choices=sorted(BINDINGS), default="twin")
     parser.add_argument("--record", default="", help="an .mcap path: every exposed port, for the run's evidence")
     arguments = parser.parse_args(argv)
-    dep = always_on(arguments.bind)
+    deployment = always_on(arguments.bind)
     if arguments.record:
-        dep.record(arguments.record)
-    sheet = dep.describe()
-    dep.start()
+        deployment.record(arguments.record)
+    sheet = deployment.describe()
+    deployment.start()
     print(json.dumps({"ready": True, "bind": arguments.bind, "attach": sheet.get("attach")}), flush=True)
     try:
         signal.sigwait({signal.SIGTERM, signal.SIGINT})
     finally:
-        dep.stop()
+        deployment.stop()
     return 0
 
 

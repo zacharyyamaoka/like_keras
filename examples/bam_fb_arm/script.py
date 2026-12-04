@@ -98,10 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     core = s.add(lk.attach(arguments.address), "core")
     shot = s.add(OneShot(kind=arguments.kind, x=arguments.x, y=arguments.y), "shot", state=core.state, proxy_health=core.health)
     s.wire(core, jtc=shot.jtc, jcs=shot.jcs)
-    dep = lk.Deployment(s)
-    dep.place(s.core, hz=100)  # the proxy: sends what is new, publishes what arrived
-    dep.place(s.shot, hz=50)
-    dep.start()
+    deployment = lk.Deployment(s)
+    deployment.place(s.core, hz=100)  # the proxy: sends what is new, publishes what arrived
+    deployment.place(s.shot, hz=50)
+    deployment.start()
     try:
         if arguments.kind == "hang":
             threading.Event().wait()  # never leaves: SIGKILL it to watch the lease lapse
@@ -112,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         if "refused" in RESULT:
             return 2
     finally:
-        dep.stop()  # leaving: the lease lapses, the core retracts what this script wrote
+        deployment.stop()  # leaving: the lease lapses, the core retracts what this script wrote
     return 0
 
 
