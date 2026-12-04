@@ -44,6 +44,41 @@ SEAM = """<svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="im
 </svg>"""
 
 
+def planning_section() -> str:
+    """The box's own pick program (bam_rack_twin pick_loop_v1, twin, armhold-next26 pin): per-stage wall time and the share of planning
+    per package, from minipc_planning_stages.json (workstation, all cores and taskset 0-3, BAM_PICK_LEARNED_GRASP unset)."""
+    path = EVIDENCE / "minipc_planning_stages.json"
+    if not path.is_file():
+        return ""
+    d = json.loads(path.read_text())
+    runs, share = d["runs"], d["package_share_owner_attribution"]
+    rows = "".join(
+        f"<tr><td>{html.escape(stage)}</td><td>{runs['all_cores'][stage]['median']:.2f} s</td>"
+        f"<td>{runs['taskset_0-3'].get(stage, {}).get('median', float('nan')):.2f} s</td></tr>"
+        for stage in runs["all_cores"])
+    pkg = share["all_cores"]["plan_look (detect + plan)"]
+    stable = ("robot_msgs", "robot_models", "robot_reach", "robot_collision", "robot_trajectories", "robot_controllers", "sim2real")
+    bars = "".join(
+        f"<tr><td><code>{html.escape(name.split('/')[-1] if name.startswith('other:') else name)}</code></td><td>{100 * v:.1f} %</td>"
+        f"<td><div style='background:var(--accent);height:10px;width:{max(1, round(300 * v))}px'></div></td></tr>"
+        for name, v in sorted(pkg.items(), key=lambda kv: -kv[1]))
+    in_stable = sum(v for k, v in pkg.items() if k in stable)
+    return f"""<h2>The mini PC's pick: where planning time goes</h2>
+<p class="verdict" style="border-left-color:var(--py)"><b>C++ in the stable robot-sdk packages cannot move the mini PC's pick
+time today: {100 * in_stable:.1f} % of a pick's planning runs in them.</b> The box runs bam_rack_twin's <code>pick_loop_v1</code>
+(the <code>armhold-next26</code> pin, <code>ARM_MODE=twin</code>), not the like_keras core above. 93 % of its planning is
+bam_rack_twin's own code. The largest pieces are the arm's IK (<code>full_arm_pan</code>, ~810 solves a pick) and the camera trigger's
+silhouette checks.</p>
+<p>The box's own command was rerun on the workstation in-process, with all cores and with 4 cores (<code>taskset -c 0-3</code>)
+standing in for the N95. The host was at load ~50, so read the numbers as ±30 %. On the box the same plan is 1.27–1.47 s.</p>
+<table><tr><th>stage, median per pick</th><th>all cores</th><th>4 cores</th></tr>{rows}</table>
+<h3>Share of the plan step by package</h3><table><tr><th>package</th><th>share</th><th></th></tr>{bars}</table>
+<p><b>Faster without C++:</b> the env sets <code>BAM_PICK_LEARNED_GRASP=off</code>, but the code reads "off" as a model name and runs a
+failing scorer every look (+3.2 s a pick where rgb_grasp_loop is installed). I've sent this to the mini PC session.
+<b>The C++ that would pay:</b> the arm's IK (~0.4 s a pick on the workstation), once it lives in a stable package (robot_reach) rather than
+bam_rack_twin.</p>"""
+
+
 def main() -> None:
     ab = json.loads((EVIDENCE / "ab.json").read_text())
     py, cpp = ready("core-python.out"), ready("core-cpp.out")
@@ -62,8 +97,8 @@ pre{{background:var(--card);border:1px solid var(--line);padding:10px;border-rad
 .k{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}} .k div{{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}}
 .k b{{display:block;font-size:22px}}
 </style></head><body>
-<h1>Five-bar core: Python ↔ C++ in one line</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code></p>
-<p class="verdict"><b>One line switches the mini PC core, and the C++ answers bit for bit.</b> <code>LANGUAGE = "cpp"</code> in
+<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code></p>
+<p class="verdict"><b>One line switches the like_keras five-bar core to C++, and the C++ answers bit for bit. That core is not what the mini PC runs today (see the next section).</b> <code>LANGUAGE = "cpp"</code> in
 <code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today two
 parts inside the controller node have C++ twins: the joint trajectory controller (JTC) and the joint command controller
 (jcc). Both run C++, and a 600-tick lockstep pick is bit-identical to the Python run. The 6 nodes have no C++ side yet.
@@ -72,7 +107,7 @@ They stay Python, and each one's row says so.</p>
 <div><b>{'identical' if ab['bit_identical'] else 'DIFFERENT'}</b>{ab['ticks']} lockstep ticks, Python vs C++ JTC</div>
 <div><b>{ab['python']['wall_s']} s / {ab['cpp']['wall_s']} s</b>wall, Python / C++ (the loop's Python dominates)</div>
 <div><b>0.5 / 1.6 µs</b>C++ tick alone, JTC / jcc (Python jcc: 65–98 µs)</div></div>
-<h2>The seam</h2>{SEAM}
+{planning_section()}<h2>The seam</h2>{SEAM}
 <p>One word, two levels. Node level: <code>lk.Deployment(system, language=)</code> (like_keras CONTRACT §15 A68) swaps a whole
 component for its C++ side. Part level: the Controller builds its JTC through <code>robot_msgs.language</code>. Which C++ side
 counts is never written in the core. It comes from each package's own <code>[[implementations]]</code> row in

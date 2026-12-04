@@ -11,8 +11,8 @@ pre{background:var(--card);border:1px solid var(--line);padding:10px;border-radi
 .k{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px} .k div{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}
 .k b{display:block;font-size:22px}
 </style></head><body>
-<h1>Five-bar core: Python ↔ C++ in one line</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code></p>
-<p class="verdict"><b>One line switches the mini PC core, and the C++ answers bit for bit.</b> <code>LANGUAGE = "cpp"</code> in
+<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code></p>
+<p class="verdict"><b>One line switches the like_keras five-bar core to C++, and the C++ answers bit for bit. That core is not what the mini PC runs today (see the next section).</b> <code>LANGUAGE = "cpp"</code> in
 <code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today two
 parts inside the controller node have C++ twins: the joint trajectory controller (JTC) and the joint command controller
 (jcc). Both run C++, and a 600-tick lockstep pick is bit-identical to the Python run. The 6 nodes have no C++ side yet.
@@ -21,7 +21,20 @@ They stay Python, and each one's row says so.</p>
 <div><b>identical</b>600 lockstep ticks, Python vs C++ JTC</div>
 <div><b>2.454 s / 2.322 s</b>wall, Python / C++ (the loop's Python dominates)</div>
 <div><b>0.5 / 1.6 µs</b>C++ tick alone, JTC / jcc (Python jcc: 65–98 µs)</div></div>
-<h2>The seam</h2><svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="the language line's seam">
+<h2>The mini PC's pick: where planning time goes</h2>
+<p class="verdict" style="border-left-color:var(--py)"><b>C++ in the stable robot-sdk packages cannot move the mini PC's pick
+time today: 0.0 % of a pick's planning runs in them.</b> The box runs bam_rack_twin's <code>pick_loop_v1</code>
+(the <code>armhold-next26</code> pin, <code>ARM_MODE=twin</code>), not the like_keras core above. 93 % of its planning is
+bam_rack_twin's own code. The largest pieces are the arm's IK (<code>full_arm_pan</code>, ~810 solves a pick) and the camera trigger's
+silhouette checks.</p>
+<p>The box's own command was rerun on the workstation in-process, with all cores and with 4 cores (<code>taskset -c 0-3</code>)
+standing in for the N95. The host was at load ~50, so read the numbers as ±30 %. On the box the same plan is 1.27–1.47 s.</p>
+<table><tr><th>stage, median per pick</th><th>all cores</th><th>4 cores</th></tr><tr><td>plan_wall_s</td><td>0.60 s</td><td>0.69 s</td></tr><tr><td>detect per look</td><td>0.26 s</td><td>0.28 s</td></tr><tr><td>plan_grasp (IK + legs + checks) per look</td><td>0.46 s</td><td>0.66 s</td></tr><tr><td>view_clear_trigger (camera trigger, after plan_s) per look</td><td>0.43 s</td><td>0.58 s</td></tr><tr><td>plan_look (detect + plan) per look</td><td>1.36 s</td><td>2.90 s</td></tr><tr><td>IK planner.pose s per look</td><td>0.39 s</td><td>1.26 s</td></tr><tr><td>legs tape build s per look</td><td>0.17 s</td><td>0.55 s</td></tr></table>
+<h3>Share of the plan step by package</h3><table><tr><th>package</th><th>share</th><th></th></tr><tr><td><code>bam_rack_twin</code></td><td>93.3 %</td><td><div style='background:var(--accent);height:10px;width:280px'></div></td></tr><tr><td><code>bam_fivebar</code></td><td>3.6 %</td><td><div style='background:var(--accent);height:10px;width:11px'></div></td></tr><tr><td><code>bam_fb_test_rig</code></td><td>1.2 %</td><td><div style='background:var(--accent);height:10px;width:3px'></div></td></tr><tr><td><code>bam_cad_descriptions</code></td><td>0.9 %</td><td><div style='background:var(--accent);height:10px;width:3px'></div></td></tr><tr><td><code>five_bar</code></td><td>0.6 %</td><td><div style='background:var(--accent);height:10px;width:2px'></div></td></tr><tr><td><code>spans.py</code></td><td>0.4 %</td><td><div style='background:var(--accent);height:10px;width:1px'></div></td></tr></table>
+<p><b>Faster without C++:</b> the env sets <code>BAM_PICK_LEARNED_GRASP=off</code>, but the code reads "off" as a model name and runs a
+failing scorer every look (+3.2 s a pick where rgb_grasp_loop is installed). I've sent this to the mini PC session.
+<b>The C++ that would pay:</b> the arm's IK (~0.4 s a pick on the workstation), once it lives in a stable package (robot_reach) rather than
+bam_rack_twin.</p><h2>The seam</h2><svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="the language line's seam">
 <style>text{font:13px system-ui;fill:var(--fg)} .b{fill:var(--card);stroke:var(--line);rx:8}
 .hot{stroke:var(--accent);stroke-width:2} line{stroke:var(--line);stroke-width:1.5;marker-end:url(#a)}</style>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--line)"/></marker></defs>
