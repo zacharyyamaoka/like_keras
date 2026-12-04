@@ -132,6 +132,30 @@ attached script, ...).
   (`lk.native`, CONTRACT §6), which runs outside the GIL at a real-time priority.
 - **Not on dora 0.5:** changing a running deployment (`deployment.live`), refused by name.
 
+## Across computers
+
+One description, each part placed on a computer, one `start()` on the workstation (CONTRACT §15 A70):
+
+```python
+deployment = lk.Deployment(cell, transport="dora")
+deployment.place(cell.link, computer="cell-3lf70284", process="core-link", hz=100)   # beside the arm's core
+deployment.place(cell.tree, computer="cell-3lf70284", process="planner", hz=50)     # "workstation": drop computer=
+deployment.place(cell.states, process="viewer")                                     # this computer
+deployment.ship(twin.bundle_root())     # data beside the code; the venv, import path and plan are sent anyway
+deployment.start()                      # each computer starts what is placed on it
+deployment.slice("cell-3lf70284")       # that computer's part alone, as a dataflow `dora run` starts
+```
+
+- **The other computer** runs an `lk-host`: python3.12, a dora 1.2.0 daemon named after it and pointed at this
+  computer's coordinator, and sshd. Its name is an ssh Host (`~/.ssh/config`, or the file `LK_SSH_CONFIG` names);
+  start() mirrors the launcher's venv, import path and plan there over rsync, so moving a part is one placement line.
+- **The coordinator must be reachable:** `with dora.up(machine_id="workstation", interface="0.0.0.0", listen=<this
+  computer's LAN address>):`. start() refuses a computer whose daemon has not joined, one ssh cannot reach, and a
+  pair of computers whose data never meets, naming each.
+- **Keep the always-on core out of the launch:** the coordinator is a single point of failure, so the arm's core runs
+  as the box's own service and a launched brain reaches it with `like_keras.attach.Proxy`.
+  [`examples/cell_launch`](examples/cell_launch/cell.py) is the whole example.
+
 ## Tests
 
 ```bash
