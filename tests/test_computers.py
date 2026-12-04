@@ -92,8 +92,11 @@ def test_the_mirror_set_is_the_launchers_environment_import_path_plan_and_shippe
         assert entry in found, f"import path entry {entry} is not sent"
     assert document["directory"] in found, "the plan's directory"
     assert shipped[0] in found, "a shipped file"
-    assert os.path.realpath(sys.base_prefix) not in [os.path.realpath(p) for p in found], (
-        "the base interpreter is the computer's own (lk-host's /usr/bin/python3.12), never sent")
+    base_sent = os.path.realpath(sys.base_prefix) in [os.path.realpath(p) for p in found]
+    if computers.user_installed(sys.base_prefix):
+        assert base_sent, "a user-installed (uv) base interpreter is sent: the other computer has none"
+    else:
+        assert not base_sent, "a system base interpreter is the computer's own (lk-host's /usr/bin/python3.12)"
 
 
 def test_ship_is_listed_in_the_datasheet(tmp_path):

@@ -502,6 +502,47 @@ class _Attached(Component):
         return {"address": self.params.address, "lease_s": self.params.lease_s}
 
 
+class Proxy(_Attached):
+    """An attach proxy whose ports are declared in code, as any component's (CONTRACT §15 A68), so a transport can
+    rebuild it by module:qualname in a process of its own, on the computer whose running deployment it reaches:
+
+        class CoreLink(Proxy):                                   # the always-on core's exposed ports
+            state = lk.Out(ServoState)
+            jtc = lk.In(JointTrajectory, optional=True)
+
+        deployment.place(cell.core_link, computer="cell-3lf70284", process="core-link", hz=100)
+
+    `lk.attach(address)` builds its class from the running deployment's datasheet, in the launcher, which a socket on
+    another computer cannot answer. Each declared port must be one that deployment exposes, in the same direction and
+    type (refused in activate otherwise). activate() waits up to WAIT_S for the socket, so a launch may race an
+    always-on core that is (re)starting. WHY (Zach, 2026-12-04): the core is always running on the box, outside any
+    launched dataflow, and the brain attaches to it; only the brain is launched and moved."""
+
+    WAIT_S = 20.0
+
+    def activate(self) -> None:
+        deadline = time.monotonic() + self.WAIT_S
+        while True:
+            try:
+                super().activate()
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
+        exposed, problems = exposed_ports(self._link.sheet), []
+        for name in [*type(self)._lk_outs, *self._lk_input_names()]:
+            port = exposed.get(name)
+            want = "out" if name in type(self)._lk_outs else "in"
+            if port is None or port["dir"] != want:
+                problems.append(f"{name} ({want}): the deployment at {self.params.address} exposes "
+                                f"{', '.join(f'{k} ({v['dir']})' for k, v in exposed.items()) or 'nothing'}")
+        if problems:
+            self._link.close()
+            raise RuntimeError(f"{type(self).__name__} declares ports its deployment does not expose: "
+                               + "; ".join(problems))
+
+
 class _Link:
     """The proxy's connection: one I/O thread reading DATA and REFUSED, sending WRITEs and the lease heartbeat.
     WHY it reconnects: the deployment drops a client that reads too slowly (and may restart); the proxy comes back

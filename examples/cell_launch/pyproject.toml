@@ -1,0 +1,28 @@
+# examples/cell_launch: the BAM five-bar arm placed across two computers, the workstation and the cell mini PC.
+# Its own environment (bam_fb_arm's, plus like_keras's dora and rerun extras): the launcher mirrors THIS venv to the
+# box at the same path, so whatever it holds runs there (like_keras CONTRACT §15 A68).
+#   env -u VIRTUAL_ENV PYTHONPATH=/home/bam/like_keras uv run --directory /home/bam/like_keras/examples/cell_launch python -m examples.cell_launch.cell
+[project]
+name = "lk-cell-launch-example"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "like_keras[dora,rerun]",
+    "robot-msgs",
+    "robot-controllers",
+    "robot-skills",
+    "sim2real",
+    "numpy",
+    "mujoco==3.11.0",  # WHY pinned: bam_fb_arm's pin (sim2real's sim extra and bam_rack_twin run 3.11.0)
+    "pytest>=8",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+like_keras = { path = "../..", editable = true }
+robot-msgs = { path = "../../../robot_msgs", editable = true }
+robot-controllers = { path = "../../../robot_controllers", editable = true }
+robot-skills = { path = "../../../robot_skills", editable = true }
+sim2real = { path = "../../../sim2real", editable = true }

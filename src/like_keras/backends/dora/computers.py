@@ -37,7 +37,7 @@ SSH_OPTIONS = (
     "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/lk-ssh-%C", "-o", "ControlPersist=60",
 )
 # WHY these never travel: caches and other checkouts' state, rebuilt or unused on the other computer
-EXCLUDED = ("__pycache__/", ".git/", ".venv/", "node_modules/", "build/", "wandb/", "*.mcap", ".pytest_cache/",
+EXCLUDED = ("__pycache__/", ".git", ".venv/", "node_modules/", "build/", "wandb/", "*.mcap", ".pytest_cache/",
             ".ruff_cache/")
 
 
@@ -124,11 +124,41 @@ def no_path(document: dict, said: str) -> str:
 
 def mirror_set(document: dict, shipped: list[str] | tuple[str, ...] = ()) -> list[str]:
     """What a placed computer is sent: the interpreter environment (sys.prefix, the venv), every import path entry,
-    the plan's directory and the files the deployment ships. Never the base interpreter: that is the computer's own."""
+    the plan's directory and the files the deployment ships; the base interpreter too when it is the user's own (a
+    uv- or pyenv-managed standalone build under ~, relocatable). A system one (/usr/bin/python3.12) is the
+    computer's own: lk-host's image carries Ubuntu 24.04's."""
     from like_keras.backends.dora import emit
 
-    found = [sys.prefix, *emit.python_path(), document["directory"], *shipped]
+    own = [*links(sys.executable), sys.base_prefix] if user_installed(sys.base_prefix) else []
+    found = [*own, sys.prefix, *emit.python_path(), document["directory"], *shipped]
     return [entry for entry in dict.fromkeys(os.path.abspath(entry) for entry in found) if os.path.exists(entry)]
+
+
+def links(path: str) -> list[str]:
+    """Every symlink on the way from `path` to its file, under ~ (a venv's python -> uv's cpython-3.14 -> 3.14.6)."""
+    found, home = [], os.path.realpath(os.path.expanduser("~")) + os.sep
+    for _ in range(40):  # WHY a bound: a symlink loop
+        here = next((ancestor for ancestor in ancestors(path) if os.path.islink(ancestor)), None)
+        if here is None:
+            break
+        if here.startswith(home):
+            found.append(here)
+        path = os.path.normpath(os.path.join(os.path.dirname(here), os.readlink(here)) + path[len(here):])
+    return found
+
+
+def ancestors(path: str) -> list[str]:
+    """`path` and each directory above it, nearest first."""
+    out = []
+    while path not in ("/", ""):
+        out.append(path)
+        path = os.path.dirname(path)
+    return out
+
+
+def user_installed(prefix: str) -> bool:
+    home = os.path.realpath(os.path.expanduser("~"))
+    return os.path.realpath(prefix).startswith(home + os.sep)
 
 
 def rsync(machine: str, *arguments: str, timeout: float = 600) -> None:
@@ -143,7 +173,7 @@ def mirror(machine: str, document: dict, shipped: list[str] | tuple[str, ...] = 
     """Make the launcher's paths true on `machine`; returns the seconds it took. The venv and the plan travel whole;
     code directories without their caches and other checkouts' venvs (EXCLUDED)."""
     begun = time.monotonic()
-    whole = {os.path.abspath(sys.prefix), os.path.abspath(document["directory"])}
+    whole = {os.path.abspath(sys.prefix), os.path.abspath(sys.base_prefix), os.path.abspath(document["directory"])}
     home = os.path.expanduser("~")
     subprocess.run([*ssh(machine), f"mkdir -p {home}"], capture_output=True, timeout=30, check=True)
     for entry in mirror_set(document, shipped):
