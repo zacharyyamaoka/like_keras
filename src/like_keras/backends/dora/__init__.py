@@ -46,7 +46,7 @@ def start(plan, until: float | None):
     return run
 
 
-def slice(plan, computer: str | None) -> str:
+def write_slice(plan, computer: str | None) -> str:
     """Deployment.slice (A70): the processes placed on `computer` as a dataflow `dora run` starts alone."""
     from like_keras.backends.dora import emit
 
@@ -223,8 +223,9 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0, interface: str = 
 
         with dora.up(machine_id="workstation", interface="0.0.0.0", listen="192.168.1.65"):
             deployment.start(until=10)
- Refused when a coordinator already answers: use it.
-    Both die with the thread that called this (the kernel signals them), so call it from the thread that lives as long
+
+    WHY loopback by default: 0.0.0.0 with lk-host's root ssh is for the bench LAN only (A70). Refused when a
+    coordinator already answers: use it. Both die with the thread that called this (the kernel signals them), so call it from the thread that lives as long
     as the run; a launcher that is killed leaves nothing behind."""
     if answering()[0]:
         raise RuntimeError(f"a dora coordinator already answers on 127.0.0.1:{coordinator_port()}: deployments "

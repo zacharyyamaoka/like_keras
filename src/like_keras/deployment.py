@@ -424,7 +424,7 @@ class Deployment(System):
         """One computer's part as a launch file of its own (CONTRACT §15 A70): the processes placed on `computer`
         (None: this one's), wired among themselves, written where the transport writes its runs; returns its path.
         Any one computer then starts alone (dora: `dora run <path>`), from the same one description."""
-        writer = getattr(self._backend, "slice", None)
+        writer = getattr(self._backend, "write_slice", None)
         if writer is None:
             raise ValueError(f"{path(self._system)}: transport {self._backend.NAME} has no per-computer launch file "
                              "(one process runs every part). Fix: transport=\"dora\"")

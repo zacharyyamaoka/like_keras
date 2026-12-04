@@ -151,7 +151,8 @@ deployment.slice("cell-3lf70284")       # that computer's part alone, as a dataf
   start() mirrors the launcher's venv, import path and plan there over rsync, so moving a part is one placement line.
 - **The coordinator must be reachable:** `with dora.up(machine_id="workstation", interface="0.0.0.0", listen=<this
   computer's LAN address>):`. start() refuses a computer whose daemon has not joined, one ssh cannot reach, and a
-  pair of computers whose data never meets, naming each.
+  pair of computers whose data never meets, naming each. `interface` stays "127.0.0.1" by default: 0.0.0.0 with
+  lk-host's root ssh is for the bench LAN only; a site needs Tailscale/WireGuard and a non-root lk-host user.
 - **Keep the always-on core out of the launch:** the coordinator is a single point of failure, so the arm's core runs
   as the box's own service and a launched brain reaches it with `like_keras.attach.Proxy`.
   [`examples/cell_launch`](examples/cell_launch/cell.py) is the whole example.

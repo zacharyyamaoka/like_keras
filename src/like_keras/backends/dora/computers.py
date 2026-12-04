@@ -169,20 +169,96 @@ def rsync(machine: str, *arguments: str, timeout: float = 600) -> None:
                            f"{done.stderr.strip()[-600:]}")
 
 
-def mirror(machine: str, document: dict, shipped: list[str] | tuple[str, ...] = ()) -> float:
-    """Make the launcher's paths true on `machine`; returns the seconds it took. The venv and the plan travel whole;
-    code directories without their caches and other checkouts' venvs (EXCLUDED)."""
-    begun = time.monotonic()
+def check_mirror_set(entries: list[str]) -> list[str]:
+    """Refuse, with a Fix line, a mirror entry that is / or ~ or holds ~, or that holds another checkout with its own
+    venv (a folder of repos). WHY (dora backend review, 2026-12-04): sys.path[0] is the working directory for
+    `python -c`, a REPL or `-m` run from a folder, so a launch from ~ would send the whole home, with --delete."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    ours = {os.path.realpath(sys.prefix), os.path.realpath(sys.base_prefix)}
+    problems = []
+    for entry in entries:
+        real = os.path.realpath(entry)
+        if real == os.sep or real == home or home.startswith(real.rstrip(os.sep) + os.sep):
+            problems.append(f"{entry} is / or your home or holds it")
+            continue
+        if not os.path.isdir(real):
+            continue
+        for below in _subfolders(real, depth=2):
+            venv = os.path.join(below, ".venv")
+            if (os.path.isdir(os.path.join(below, ".git")) or os.path.isfile(os.path.join(below, ".git"))) and \
+                    os.path.isfile(os.path.join(venv, "pyvenv.cfg")) and os.path.realpath(venv) not in ours:
+                problems.append(f"{entry} holds another checkout's venv ({venv})")
+                break
+    if problems:
+        raise RuntimeError(
+            "refused to mirror to another computer: " + "; ".join(problems) + ". These come from the launcher's "
+            "import path (sys.path; its first entry is the working directory for `python -c`, a REPL or `-m`). "
+            "Fix: launch from the project's own folder (or with `python path/to/script.py`), and put only that "
+            "project on PYTHONPATH")
+    return entries
+
+
+def _subfolders(root: str, depth: int) -> list[str]:
+    found, level = [], [root]
+    for _ in range(depth):
+        level = [entry.path for folder in level for entry in _scan(folder)
+                 if entry.is_dir(follow_symlinks=False) and entry.name not in (".git", ".venv", "node_modules")]
+        found += level
+    return found
+
+
+def _scan(folder: str):
+    try:
+        return list(os.scandir(folder))
+    except OSError:
+        return []
+
+
+def max_bytes() -> float:
+    """LK_MIRROR_MAX_GB (default 4): the most one mirror may send; a first sync is about a venv and the code."""
+    return float(os.environ.get("LK_MIRROR_MAX_GB", "4")) * 1024**3
+
+
+def _plan(document: dict, shipped) -> list[tuple[str, list[str]]]:
+    """(entry, rsync arguments) per mirror entry: the venv, base interpreter and plan whole, code without caches."""
     whole = {os.path.abspath(sys.prefix), os.path.abspath(sys.base_prefix), os.path.abspath(document["directory"])}
-    home = os.path.expanduser("~")
-    subprocess.run([*ssh(machine), f"mkdir -p {home}"], capture_output=True, timeout=30, check=True)
-    for entry in mirror_set(document, shipped):
+    planned = []
+    for entry in check_mirror_set(mirror_set(document, shipped)):
         if not os.path.isdir(entry):
-            rsync(machine, "--relative", entry, f"{machine}:/")
+            planned.append((entry, ["--relative", entry]))
             continue
         excludes = [] if entry in whole else [f"--exclude={pattern}" for pattern in EXCLUDED]
         # WHY --relative: the entry keeps its absolute path there; --delete: a module removed here is gone there too
-        rsync(machine, "--relative", "--delete", *excludes, entry, f"{machine}:/")
+        planned.append((entry, ["--relative", "--delete", *excludes, entry]))
+    return planned
+
+
+def to_send_bytes(machine: str, planned: list[tuple[str, list[str]]]) -> int:
+    """What a mirror would send now, from `rsync --dry-run --stats` (Total transferred file size)."""
+    total = 0
+    for _, arguments in planned:
+        command = ["rsync", "-a", "--dry-run", "--stats", "-e", " ".join(ssh(machine)[:-1]), *arguments, f"{machine}:/"]
+        said = subprocess.run(command, capture_output=True, text=True, timeout=600).stdout
+        found = re.search(r"Total transferred file size: ([\d,]+)", said)
+        total += int(found.group(1).replace(",", "")) if found else 0
+    return total
+
+
+def mirror(machine: str, document: dict, shipped: list[str] | tuple[str, ...] = ()) -> float:
+    """Make the launcher's paths true on `machine`; returns the seconds it took. Refused before anything is sent
+    when an entry is unsafe (check_mirror_set) or there is more than LK_MIRROR_MAX_GB to send."""
+    begun = time.monotonic()
+    planned = _plan(document, shipped)
+    home = os.path.expanduser("~")
+    subprocess.run([*ssh(machine), f"mkdir -p {home}"], capture_output=True, timeout=30, check=True)
+    size = to_send_bytes(machine, planned)
+    if size > max_bytes():
+        raise RuntimeError(
+            f"computer {machine}: this launch would send {size / 1024**3:.1f} GB "
+            f"({', '.join(entry for entry, _ in planned)}), over LK_MIRROR_MAX_GB={max_bytes() / 1024**3:g}. Fix: "
+            "check those entries (a big folder on the import path?), or raise LK_MIRROR_MAX_GB for this first sync")
+    for _, arguments in planned:
+        rsync(machine, *arguments, f"{machine}:/")
     return time.monotonic() - begun
 
 
