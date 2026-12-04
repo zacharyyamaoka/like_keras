@@ -61,26 +61,26 @@ carries messages between processes is the transport.
 
 ```python
 cell = system()
-dep = lk.Deployment(cell, transport="dora")   # one_process=True instead: the same loops as threads of one process
-# lk.Deployment(cell, transport="dora", language="cpp")   # each node's C++ side where one counts (A66); {"*": "cpp", "planner": "python"} per node
-dep.place(cell.supervisor, process="supervisor", hz=1)
-dep.place(cell.camera, process="camera", hz=30)
-dep.place(cell.detector, process="perception")
-dep.place(cell.grasp, process="task", hz=10)
-dep.place(cell.planner, process="task")               # its own thread in the task process
-dep.place(cell.jtc, process="control", hz=100)
-dep.place(cell.collision, process="control", hz=200)
-dep.place(cell.servo, cell.motor, process="servo", hz=1000)
-dep.summary()                                 # the placement as text, before anything runs
-dep.start()
+deployment = lk.Deployment(cell, transport="dora")   # one_process=True instead: the same loops as threads of one process
+# lk.Deployment(cell, transport="dora", language="cpp")   # each node's C++ side where one counts (A68); {"*": "cpp", "planner": "python"} per node
+deployment.place(cell.supervisor, process="supervisor", hz=1)
+deployment.place(cell.camera, process="camera", hz=30)
+deployment.place(cell.detector, process="perception")
+deployment.place(cell.grasp, process="task", hz=10)
+deployment.place(cell.planner, process="task")               # its own thread in the task process
+deployment.place(cell.jtc, process="control", hz=100)
+deployment.place(cell.collision, process="control", hz=200)
+deployment.place(cell.servo, cell.motor, process="servo", hz=1000)
+deployment.summary()                                 # the placement as text, before anything runs
+deployment.start()
 ```
 
 Two `place()` calls with the same `thread="control"` share one thread; an unnamed call is a thread of its own.
 `computer="win-a"` puts a process on another machine. The old words still work: `backend=dora` (now
-`transport="dora"`), `backend=inproc` (`one_process=True`) and `host=` (`computer=`). `dep.describe()` reads each wire
+`transport="dora"`), `backend=inproc` (`one_process=True`) and `host=` (`computer=`). `deployment.describe()` reads each wire
 back as `same thread`, `across threads`, `across languages`, `across processes` or `across computers` (CONTRACT §4.4).
 
-`dep.summary()` prints every loop's rate and every edge between threads:
+`deployment.summary()` prints every loop's rate and every edge between threads:
 
 ```text
 pick_loop on dora (real time): 9 boxes, 6 processes, 8 threads
@@ -119,7 +119,7 @@ attached script, ...).
 - **Install:** `pip install like_keras[dora]` brings dora-rs 0.5.0 and its CLI; a deployment refuses any other dora
   version, naming both.
 - **A coordinator and a daemon must be running.** On a machine that runs none, `dora up` starts them once, or wrap
-  the run: `with dora.up(): dep.start(until=10)`. With none answering, `start()` says so and names both fixes.
+  the run: `with dora.up(): deployment.start(until=10)`. With none answering, `start()` says so and names both fixes.
 - **A daemon with a name is fine.** A daemon started with `--machine-id` (a distributed set-up) takes every process
   placed without `computer=`: no `computer=` means this machine. `computer=` (its old word `host=` still works) is
   for another machine's daemon.
@@ -130,7 +130,7 @@ attached script, ...).
 - **Rates:** a Python loop holds its rate up to about 500 Hz as a dora node on a busy workstation. A 1 kHz Python
   loop holds it as a thread (`inproc`) and drops to 85-95 % as a dora node under load: put a loop that fast in C++
   (`lk.native`, CONTRACT §6), which runs outside the GIL at a real-time priority.
-- **Not on dora 0.5:** changing a running deployment (`dep.live`), refused by name.
+- **Not on dora 0.5:** changing a running deployment (`deployment.live`), refused by name.
 
 ## Tests
 

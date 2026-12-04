@@ -9,11 +9,18 @@ have it run something, then launch another script. in the mean time though we ar
 |---|---|
 | `core.py` | the core: `PendulumBus` + the reference JTC and guard (kpi/tasks/arm_cell, read-only), exposing `trajectory`, `state`, `command` |
 | `bus.py` | the pendulum's I/O box: `bind="twin"` (a damped pendulum behind a moteus-like PD) or `bind="real"` (moteus on fdcanusb 272813EF under the rack's bus lock, targets clamped to home ± a window, returns home before it stops) |
-| `viewer.py` | the live feed: an attached, read-only cell logging every `state` and `command` sample to Rerun (web viewer on :9096) |
+| `viewer.py` | the live feed: an attached, read-only cell; its deployment's data recorder (`like_keras.data_recorder`) draws the core's boxes and ports and plots every `state` and `command` sample in Rerun (web viewer on :9096). No `rr.log` in this file |
+| `live_graph.py`, `live_graph.sh` | the live component graph, all inline on the TWIN: bus, JTC, guard and a planner swinging every few seconds, each port lighting up in Rerun with its count and rate as messages fire |
 | `script.py` | one script = one attached cell: plans from the measured state, sends one trajectory under the write lease, leaves |
 | `up.sh` | brings the core up on a private dora 0.5 daemon (own network namespace) and forwards Ctrl-C to the core first |
 
-Run (each in its own terminal; the core first):
+The live component graph alone, one line, no hardware (open the web address it prints):
+
+```bash
+bash /home/bam/like_keras/examples/pendulum/live_graph.sh
+```
+
+Run the always-on core and its clients (each in its own terminal; the core first):
 
 ```bash
 bash /home/bam/like_keras/examples/pendulum/up.sh twin 11

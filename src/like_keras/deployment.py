@@ -198,7 +198,7 @@ class Deployment(System):
         class key binds every node of that class, a node path (`"arm"`, `"arm.io"`) one node and wins; a value is a
         template, so each Deployment builds its own instance (a System value is used as given).
 
-        `language` (A66) asks each node for its Python reference or its C++ side: "python" | "cpp" | a mapping by
+        `language` (A68) asks each node for its Python reference or its C++ side: "python" | "cpp" | a mapping by
         node path (`{"*": "cpp", "arm.io": "python"}`, nearest dotted ancestor wins) | an object with
         `choose(node_path, "module:qualname")` (robot_msgs' `Language`). `bind` wins. A node asked for C++ that keeps
         its Python reference says why in describe(); `strict=True` makes each such node a problem of describe()/start().
@@ -212,7 +212,7 @@ class Deployment(System):
             raise TypeError(f"Deployment(...) takes one robot (at {at}): Deployment(robot=Robot(hw=..., mind=...)), or "
                             "the old form Deployment(system); not both, not neither")
         backend = _carrier(backend, transport, one_process, at)
-        line = _line(language)  # A66: a word outside python|cpp is refused here, before anything is adopted
+        line = _line(language)  # A68: a word outside python|cpp is refused here, before anything is adopted
         self.__dict__["_lk_legacy"] = system
         given = {"scene": scene, "recorder": recorder, **({} if robot is None else {"robot": robot})}
         super().__init__("deployment", **given)  # A58: a System; A60: the robot is its child, in a slot
@@ -229,7 +229,7 @@ class Deployment(System):
         # and in a test; which implementation runs is this deployment's one line. `cell.arm` reads the bound one.
         self._binds = None if bind is None else dict(bind)
         self._swaps, self._bound, self._bound_by, self._bind_failures = _resolve(system, self._binds or {}, self._at)
-        # A66: the language line, after bind (bind wins per node); for None and "python" nothing changes, hash included
+        # A68: the language line, after bind (bind wins per node); for None and "python" nothing changes, hash included
         swaps, self._asked, refused = _choose(system, line, strict, self._bound, self._at)
         self._swaps += swaps
         self._bound.update({id(node): implementation for _, _, node, implementation in swaps})
@@ -328,6 +328,8 @@ class Deployment(System):
                 failures.append(f"{path(child)}: a System outside the robot (added at {child._lk.site}). Fix: in v0 "
                                 "a component outside a Deployment is a leaf; add its components one by one")
                 continue
+            if getattr(child, "_lk_sink", False):  # the data recorder: subscribed to the run, never planned (_sink)
+                continue
             leaves.append(child)
             if child._lk_language == "python" and type(child).forward is Component.forward:
                 failures.append(problem("no_forward", child=path(child), at=child._lk.site))
@@ -422,6 +424,8 @@ class Deployment(System):
         _ending.starting += main
         try:
             plan = self._plan()
+            if (sink := self._sink()) is not None:
+                sink._lk_open(plan.datasheet)  # the graph it draws, before the run's first message
             self._running_plan = plan
             for leaf in [*leaves_of(self._system), *leaves_of(self)]:  # get/set Config, State go through the run (A56)
                 leaf._lk.live = self.live
@@ -571,6 +575,13 @@ class Deployment(System):
             (file, self._recorded(found, crossing, [self._moved(port) for port in ports], at, failures))
             for file, ports, at in self._recordings
         ]
+        if (sink := self._sink()) is not None:
+            if backend is not inproc:
+                failures.append(f"{path(self._system)}: the data recorder in the recorder slot runs in this process "
+                                f"(inproc), not under {backend.NAME} (Deployment at {self._at}). Fix: attach to the running "
+                                "deployment from a viewer of its own: lk.Deployment(lk.System(...) with lk.attach(address), "
+                                "recorder=DataRecorder(...))")
+            recordings.append((sink, _every_out(found)))
         if failures:
             raise ValueError(
                 f"{path(self._system)}: {len(failures)} problem(s) found before start (CONTRACT §4.3):\n"
@@ -580,6 +591,12 @@ class Deployment(System):
         plan.datasheet = _datasheet(plan, backend, None if self._binds is None else self._bound_by, self._world(),
                                     self._asked)
         return plan
+
+    def _sink(self):
+        """The data recorder in the recorder slot (like_keras.data_recorder), or None. WHY subscribed, not wired: it
+        records every port of the run, as a bag recorder does, and no box names it (the ROS bag design)."""
+        recorder = slot.system_slots(self).get("recorder")
+        return recorder if getattr(recorder, "_lk_sink", False) else None
 
     def _world(self) -> dict[str, Any]:
         """The scene for the datasheet, only when given: without it the sheet (and its hash) is v0's. Never the
@@ -657,6 +674,18 @@ class Deployment(System):
             for edge in (edge for edge, crosses in crossing.items() if crosses):
                 add(PortRef(edge.src, edge.src_port), f"{path(edge.src)}.{edge.src_port}", False)
         return list(chosen.values())
+
+
+def _every_out(found: Graph) -> list[tuple[Component, str, str]]:
+    """(leaf, Out port, topic) for every message-typed Out of every leaf, its log, health and metrics included: what
+    the data recorder subscribes (every edge, same thread or not, and every exposed Out)."""
+    channels = []
+    for leaf in found.leaves:
+        for name in (*type(leaf)._lk_outs, *FACILITY_PORTS):
+            kind = type(leaf)._lk_ports[name].type
+            if is_message(kind):
+                channels.append((leaf, name, f"{path(leaf)}.{name}"))
+    return channels
 
 
 # ---------------------------------------------------------------- the address and the transport (CONTRACT §15 A64)
@@ -780,7 +809,7 @@ def _resolve(top: System, bind: dict, at: str):
 
 
 def _line(language) -> str | dict[str, str] | Any | None:
-    """The language line as given, every word checked (A66): None and "python" ask nothing of anyone."""
+    """The language line as given, every word checked (A68): None and "python" ask nothing of anyone."""
     if language is None or isinstance(language, str):
         return None if language is None or implementations.word(language) == "python" else language
     if isinstance(language, Mapping):
@@ -821,7 +850,7 @@ def _choose(top: System, line, strict: bool, bound: dict, at: str):
                 continue
             target, why = implementations.find(reference, asked, installed)
         if asked == "python" and not target:
-            continue  # WHY no row: asked python changes nothing on the sheet (A66)
+            continue  # WHY no row: asked python changes nothing on the sheet (A68)
         implementation = None
         if target:
             implementation, misfit = _language_side(target, node, arguments)
@@ -1074,15 +1103,35 @@ class _Batch:
     boundary: list[Any] = field(default_factory=list)  # fns run at the step boundary, in the order asked
     replaced: list[tuple[Component, Component]] = field(default_factory=list)
     topology: bool = False
+    warm: list[_Warm] = field(default_factory=list)  # replaced components kept activated after the switch (gap 4)
+
+
+@dataclass
+class _Warm:
+    """A replaced component kept activated but unwired ("warm") so `live.rollback(new)` is one boundary, not a load."""
+
+    old: Component
+    new: Component
+    renames: dict[str, str] | None
+    keep_warm_s: float
+    timer: threading.Timer | None = None
 
 
 class Live:
     """`deployment.live`: change a deployment, running or not, without stopping it (CONTRACT §15 A56).
 
-        dep.live.replace(controller, ControllerV2(), renames={"last_error": "error_rad"})   # tier 2: a new node
-        with dep.live as live:                                                             # one atomic change
+        deployment.live.replace(controller, ControllerV2(), renames={"last_error": "error_rad"})   # tier 2: a new node
+        with deployment.live as live:                                                             # one atomic change
             live.add(monitor, hz=50)
             live.connect(arm.o.joint_feedback, monitor.i.joint_feedback)
+
+    The update lifecycle's shadow and roll-back steps (CONTRACT §15 A67):
+
+        candidate = deployment.live.shadow(controller, ControllerV2())   # same inputs, outputs to the recorder only
+        deployment.live.drop(candidate)                                  # or: it is not good enough
+        deployment.live.promote(candidate, keep_warm_s=600)              # its replace(); the old one stays warm
+        deployment.live.rollback(candidate)                              # the old one back at one boundary
+        deployment.live.release(candidate)                               # or: keep the new one, free the old now
 
     Each call, or each `with` block of them, is checked as start() checks a graph (CONTRACT §4.3) and applied at
     ONE step boundary: every group between two steps. A refused change leaves the System as it was. Make before
@@ -1102,6 +1151,9 @@ class Live:
         self._lock = threading.RLock()  # one change at a time
         self._batch: _Batch | None = None
         self._depth = 0
+        self._warm: dict[int, _Warm] = {}  # id(running replacement) -> its warm predecessor
+        self._cold: dict[int, str] = {}  # id(replacement) -> why its predecessor is no longer warm (for the refusal)
+        self._shadows: dict[int, Component] = {}  # id(shadow) -> the live component it shadows
 
     def __enter__(self) -> Self:
         run = self._deployment._live_run()
@@ -1183,34 +1235,26 @@ class Live:
             deployment._places = [(tuple(member for member in members if member is not component), options, at)
                                   for members, options, at in deployment._places]
 
-    def replace(self, old: Component, new: Component, renames: dict[str, str] | None = None) -> Migration:
+    def replace(self, old: Component, new: Component, renames: dict[str, str] | None = None, *,
+                keep_warm_s: float = 0.0) -> Migration:
         """Tier 2: `new` (another class with the same ports) takes `old`'s place, its name, its group and its
         wires; old's State is migrated into new's by `type(new).migrate(old_state, renames)` (by name, `renames`
         for a field that changed its name). Returns the Migration: what was copied, what kept its default, what
-        was dropped. A port that differs is refused, naming it."""
-        if not isinstance(old, Component) or not isinstance(new, Component):
-            raise TypeError(f"live.replace({old!r}, {new!r}): it takes the running component and its replacement "
-                            f"(at {site()}). Fix: live.replace(controller, ControllerV2())")
-        if isinstance(old, System) or isinstance(new, System):
-            raise TypeError("live.replace: a leaf for a leaf; a System is replaced leaf by leaf, or removed and added")
+        was dropped. A port that differs is refused, naming it. With `keep_warm_s`, a running `old` stays activated
+        but unwired that long, so `rollback(new)` puts it back at one boundary without a second activate() (A67).
+
+        WHY opt-in (0.0, today's behaviour), not a default of minutes: a warm component keeps what its activate()
+        opened (a bus, a camera, a model on the GPU), so holding it is the update's decision, not the library's;
+        the update recipe that watches the health gate passes its watch window here."""
+        _same_ports(old, new, "replace")
         if new._lk.parent is not None:
             raise ValueError(problem("has_parent", child=path(new), parent=path(new._lk.parent), first=new._lk.site,
                                      at=site()))
+        if not isinstance(keep_warm_s, (int, float)) or not math.isfinite(keep_warm_s) or keep_warm_s < 0:
+            raise ValueError(f"live.replace(..., keep_warm_s={keep_warm_s!r}): seconds, finite and >= 0 (at {site()}). "
+                             "Fix: keep_warm_s=600 keeps the old component warm for ten minutes; 0 deactivates it")
         deployment = self._deployment
         parent = _parent_in(deployment, old, "replace")
-        want, got = _ports(old), _ports(new)
-        wrong = []
-        for name, port in want.items():
-            have = got.get(name)
-            if have is None:
-                wrong.append(f"no port {name!r} ({_side(port)})")
-            elif have.output != port.output or type_name(have.type) != type_name(port.type):
-                wrong.append(f"{name} is {_side(have)}, {path(old)}'s is {_side(port)}")
-        wrong += [f"{name!r} ({_side(port)}) is not a port of {path(old)}" for name, port in got.items()
-                  if name not in want]
-        if wrong:
-            raise ValueError(f"live.replace({path(old)}, {_impl(new)}): {'; '.join(wrong)}. Fix: a replacement has the "
-                             "same ports (a new set of ports is live.remove + live.add)")
         old_state = old.state if type(old)._lk_state is not None else None
         migrate_state(copy.deepcopy(old_state), type(new), renames, own=False)  # refuses a bad rename now
         report = Migration(type(old).__qualname__, type(new).__qualname__, "pending", {}, (), ())
@@ -1239,7 +1283,104 @@ class Live:
 
             self._batch.boundary.append(migrate)
             self._batch.replaced.append((old, new))
+            if keep_warm_s > 0:
+                self._batch.warm.append(_Warm(old, new, renames, float(keep_warm_s)))
         return report
+
+    # ------------------------------------------------------------ roll back to a warm predecessor (A67)
+
+    def rollback(self, component: Component) -> Migration:
+        """Put back the component `component` replaced, kept warm by `replace(..., keep_warm_s=)` or
+        `promote(..., keep_warm_s=)`: at ONE step boundary, its State migrated back from `component` (the replace's
+        renames inverted), with no second activate(); `component` is then deactivated. Refused once the old one is
+        no longer warm (its keep_warm_s ran out, release(), a stop(), or `component` was replaced again)."""
+        with self._lock:
+            record = self._warm.get(id(component))
+            if record is None or record.new is not component:
+                why = self._cold.get(id(component), "it was not replaced with keep_warm_s, so nothing is kept warm")
+                raise ValueError(f"live.rollback({path(component)}): no warm predecessor ({why}). Fix: "
+                                 f"live.replace({path(component)}, OldClass(...)) loads the old version again (a cold "
+                                 "rollback); a later update passes keep_warm_s= to replace or promote to roll back in "
+                                 "one step")
+            renames = None if record.renames is None else {new: old for old, new in record.renames.items()}
+            return self.replace(component, record.old, renames)
+
+    def release(self, component: Component) -> None:
+        """Keep `component` and deactivate its warm predecessor now, before its keep_warm_s runs out."""
+        with self._lock:
+            record = self._warm.get(id(component))
+            if record is None or record.new is not component:
+                raise ValueError(f"live.release({path(component)}): it has no warm predecessor. Fix: release the "
+                                 "component a replace(..., keep_warm_s=) or promote(..., keep_warm_s=) put in")
+            self._let_go(record, "released by live.release()")
+
+    def _let_go(self, record: _Warm, why: str, deactivate: bool = True) -> None:
+        """Deactivate a warm predecessor (called holding the lock): its rollback is refused from now on, saying why.
+        `deactivate=False`: it is running again (rolled back), only the record goes."""
+        if self._warm.get(id(record.new)) is record:
+            del self._warm[id(record.new)]
+        if record.timer is not None:
+            record.timer.cancel()
+        self._cold[id(record.new)] = why
+        run = self._deployment._live_run()
+        if run is not None and deactivate:
+            run.release(record.old)
+
+    def _expire(self, record: _Warm) -> None:
+        with self._lock:
+            if self._warm.get(id(record.new)) is record:
+                self._let_go(record, f"its keep_warm_s={record.keep_warm_s:g} ran out")
+
+    # ------------------------------------------------------------ shadow a live component (A67)
+
+    def shadow(self, component: Component, candidate: Component, name: str | None = None) -> Component:
+        """Run `candidate` (same ports as `component`) on the SAME inputs, in the same group and step, with its
+        outputs read by nobody: they reach the deployment's data recorder (`<path>.<port>`, beside the live one's,
+        stamped with the same step time) and whatever a later `connect` gives them (a comparator), never the live
+        component's readers. Returns the candidate; `promote(candidate)` or `drop(candidate)` ends the shadow."""
+        _same_ports(component, candidate, "shadow")
+        deployment = self._deployment
+        parent = _parent_in(deployment, component, "shadow")
+        if id(component) in self._shadows:
+            raise ValueError(f"live.shadow({path(component)}, ...): it is itself a shadow. Fix: shadow the live "
+                             "component it shadows")
+        inputs: dict[str, list[PortRef]] = {}
+        for system in _all_systems(deployment):
+            for binding in system._bindings:
+                if binding.dst.owner is component:
+                    inputs.setdefault(binding.dst.name, []).append(binding.src)
+        with self:
+            self.add(candidate, name or f"{component._lk.name}_shadow", into=parent, place_with=component,
+                     **{port: sources[0] if len(sources) == 1 else sources for port, sources in inputs.items()})
+        self._shadows[id(candidate)] = component
+        return candidate
+
+    def promote(self, candidate: Component, renames: dict[str, str] | None = None, *,
+                keep_warm_s: float = 0.0) -> Migration:
+        """The shadow becomes the live one: `replace(component, candidate, renames, keep_warm_s=)` at ONE boundary,
+        make-before-break with nothing left to make (the candidate already runs) and the live one's State migrated
+        into it as replace does; its outputs then go to the live one's readers under the live one's name."""
+        with self._lock:
+            component = self._shadow_of(candidate, "promote")
+            with self:
+                self.remove(candidate)
+                report = self.replace(component, candidate, renames, keep_warm_s=keep_warm_s)
+            del self._shadows[id(candidate)]
+            return report
+
+    def drop(self, candidate: Component) -> None:
+        """End a shadow: the candidate leaves and is deactivated; the live component never noticed it."""
+        with self._lock:
+            self._shadow_of(candidate, "drop")
+            self.remove(candidate)
+            del self._shadows[id(candidate)]
+
+    def _shadow_of(self, candidate: Component, what: str) -> Component:
+        component = self._shadows.get(id(candidate))
+        if component is None or candidate._lk.parent is None:
+            raise ValueError(f"live.{what}({path(candidate)}): it is not a running shadow. Fix: "
+                             f"candidate = live.shadow(component, Candidate()), then live.{what}(candidate)")
+        return component
 
     def connect(self, out_port: PortRef, in_port: PortRef) -> None:
         """Bind `in_port` to `out_port` (siblings in one System), as System.wire does, with its checks."""
@@ -1319,7 +1460,9 @@ class Live:
                 for apply in batch.boundary:
                     apply()
 
-            run.change(at_boundary, plan, added, removed, batch.replaced)
+            keep = [record.old for record in batch.warm if any(leaf is record.old for leaf in removed)]
+            # WHY only when there is something to keep: a backend implementing the A56 seam alone runs unchanged
+            run.change(at_boundary, plan, added, removed, batch.replaced, **({"keep": keep} if keep else {}))
         except BaseException:
             _put_back(deployment, batch.model)
             raise
@@ -1329,6 +1472,18 @@ class Live:
                 leaf._lk.live = self
             for leaf in removed:
                 leaf._lk.live = None
+                record = self._warm.get(id(leaf))
+                if record is not None:  # its replacement left: rolled back (the old one came back) or replaced again
+                    back = any(came is record.old for came in added)
+                    self._let_go(record, "it was rolled back" if back else "it was replaced or removed since",
+                                 deactivate=not back)
+            for record in batch.warm:
+                if any(leaf is record.old for leaf in removed):
+                    self._warm[id(record.new)] = record
+                    self._cold.pop(id(record.new), None)
+                    record.timer = threading.Timer(record.keep_warm_s, self._expire, (record,))
+                    record.timer.daemon = True
+                    record.timer.start()
 
 
 _OPTIONS = {"process": "main", "host": None, "thread": None, "hz": None, "cpus": None, "fifo": None}
@@ -1340,6 +1495,28 @@ def _systems(top: System) -> list[System]:
         found.append(stack.pop())
         stack += [child for child in found[-1]._children.values() if isinstance(child, System)]
     return found
+
+
+def _same_ports(old: Component, new: Component, what: str) -> None:
+    """Refuse a replacement (or a shadow) whose ports differ from the running component's, naming each."""
+    if not isinstance(old, Component) or not isinstance(new, Component):
+        raise TypeError(f"live.{what}({old!r}, {new!r}): it takes the running component and its replacement "
+                        f"(at {site()}). Fix: live.{what}(controller, ControllerV2())")
+    if isinstance(old, System) or isinstance(new, System):
+        raise TypeError(f"live.{what}: a leaf for a leaf; a System is replaced leaf by leaf, or removed and added")
+    want, got = _ports(old), _ports(new)
+    wrong = []
+    for name, port in want.items():
+        have = got.get(name)
+        if have is None:
+            wrong.append(f"no port {name!r} ({_side(port)})")
+        elif have.output != port.output or type_name(have.type) != type_name(port.type):
+            wrong.append(f"{name} is {_side(have)}, {path(old)}'s is {_side(port)}")
+    wrong += [f"{name!r} ({_side(port)}) is not a port of {path(old)}" for name, port in got.items()
+              if name not in want]
+    if wrong:
+        raise ValueError(f"live.{what}({path(old)}, {_impl(new)}): {'; '.join(wrong)}. Fix: a replacement has the "
+                         "same ports (a new set of ports is live.remove + live.add)")
 
 
 def _parent_in(deployment: Deployment, component: Component, what: str) -> System:
@@ -1542,7 +1719,7 @@ def _datasheet(
         sheet = {"impl": impl, "language": leaf._lk_language, "params": params, "ports": ports}
         if bound is not None:  # P5: what was bound here and by which key; v0's sheet (no bind=) is unchanged
             sheet.update(bound.get(id(leaf), {"bound_by": "default"}))
-        sheet.update((asked or {}).get(id(leaf), {}))  # A66: asked, why (and a swapped node's role, bound_by)
+        sheet.update((asked or {}).get(id(leaf), {}))  # A68: asked, why (and a swapped node's role, bound_by)
         return sheet
 
     ignored = [group for group in plan.groups if group.language == "python" and (group.fifo or group.cpus)]

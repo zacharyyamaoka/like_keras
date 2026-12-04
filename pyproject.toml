@@ -45,6 +45,8 @@ wire = ["numpy>=1.26"]
 # CONTRACT §2.2: backends/dora only. dora-rs-cli is the `dora` CLI the backend drives (backends/dora check_version
 # refuses any other version), so the extra installs it too.
 dora = ["dora-rs==0.5.0", "dora-rs-cli==0.5.0", "pyarrow"]
+# A66: the data recorder's Rerun backend (like_keras.rerun_view, imported only when a Rerun backend opens).
+rerun = ["rerun-sdk>=0.24"]
 # RULER: kpi/ only. pyarrow is the independent Arrow oracle in kpi/golden; dora-rs and dora-rs-cli 0.5.0 are the
 # raw-dora baselines of criterion 2 and the private coordinator/daemon the dora suites start; import-linter and ruff
 # are criterion 3's and criteria 5 and 7's tools, locked here so the scoreboard never fetches them at run time.

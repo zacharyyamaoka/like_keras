@@ -1,4 +1,4 @@
-"""CONTRACT §15 A66, the language line: `lk.Deployment(system, ..., bind=None, *, language=None, strict=False)`.
+"""CONTRACT §15 A68, the language line: `lk.Deployment(system, ..., bind=None, *, language=None, strict=False)`.
 
 One line switches a deployment between each node's Python reference and its C++ side (Zach, 2026-12-02: "With 1 click
 I want to be able to switch between running the code stack in cpp or python ... for the same inputs we get the same
@@ -458,7 +458,7 @@ def test_bind_wins_for_everything_under_a_box_it_binds(tmp_path, installed):
 
 
 def test_strict_does_not_ask_the_leaves_of_a_box_bind_replaced(installed):
-    # WHY: bind wins for everything under a box it binds (A66), so a leaf inside the DECLARED box is never asked for
+    # WHY: bind wins for everything under a box it binds (A68), so a leaf inside the DECLARED box is never asked for
     # C++. Here the declared box's relay has no row: if the line still asked it, strict=True would report a false
     # language_not_run for a node that is not even running. Without this test that rule could be dropped unseen.
     installed(rows({me("Clock"): me("ClockCpp"), me("Sink"): me("SinkCpp")}))  # Relay: no row

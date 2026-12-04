@@ -1,4 +1,4 @@
-"""The language line (CONTRACT §15 A66) as running code: the same chain run twice, once in Python, once in C++.
+"""The language line (CONTRACT §15 A68) as running code: the same chain run twice, once in Python, once in C++.
 
     source -> gain (k = 3) -> sink        each in a group of its own, 10 Hz in lockstep, on inproc
 

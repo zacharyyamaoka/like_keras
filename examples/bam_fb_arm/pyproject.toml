@@ -1,6 +1,6 @@
 # The BAM five-bar arm example (README.md). Its own environment, so like_keras's core keeps its one dependency
 # (CONTRACT §2.1, kpi/deps.py): MuJoCo, robot_controllers, robot_skills and sim2real are this example's, never like_keras's.
-#   env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.arm
+#   env -u VIRTUAL_ENV PYTHONPATH=/home/bam/like_keras uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.arm
 [project]
 name = "lk-bam-fb-arm-example"
 version = "0.1.0"
