@@ -935,7 +935,7 @@ def _misfit(node: Component, implementation: Component) -> list[str]:
         elif have.hash is not None:
             from like_keras import codec
 
-            ours = codec.schema_hash(message_type(have.type))
+            ours = codec.port_hash(have)  # a JSON-text port's name hash (CONTRACT §15 A69)
             if have.hash != ours:
                 wrong.append(f"{name} was built with schema hash {have.hash:016x}; this robot_msgs has {ours:016x}")
     for name, port in got.items():
@@ -1649,7 +1649,10 @@ _ending = _Ending()
 def _port_sheet(port) -> dict[str, Any]:
     from like_keras import codec
 
-    hash_value = f"{codec.schema_hash(message_type(port.type)):016x}" if is_message(port.type) else None
+    if getattr(port, "json", False):  # CONTRACT §15 A69
+        hash_value = f"{codec.json_hash(port.type):016x}"
+    else:
+        hash_value = f"{codec.schema_hash(message_type(port.type)):016x}" if is_message(port.type) else None
     return {
         "dir": "out" if port.output else "in",
         "type": type_name(port.type),

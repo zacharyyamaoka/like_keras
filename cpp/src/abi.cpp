@@ -330,6 +330,14 @@ constexpr Wire wire() {
     return {T::kHash, decode<T>, encode<T>, pin<T>};
 }
 
+struct JsonText {  // the layout every lk::Json<Tag> shares (one string_view), for the one JSON wire
+  std::string_view text{};
+};
+template <class V>
+void fields(JsonText& m, V& v) {
+  v.text(m.text);
+}
+
 constexpr Wire kWires[] = {wire<rm::Header>(),       wire<rm::LogRecord>(),      wire<rm::DiagnosticRecord>(),
                            wire<rm::Metrics>(),      wire<rm::JointState>(),     wire<rm::ServoState>(),
                            wire<rm::ServoCommand>(), wire<rm::JointTrajectory>()};
@@ -477,6 +485,11 @@ void copy_error(char* err, std::size_t err_len, const std::string& what) {
 }  // namespace
 
 // ---------------------------------------------------------------- shared with rt.cpp and the macros
+
+const Wire* json_wire() {
+  static constexpr Wire kJson{0, decode<JsonText>, encode<JsonText>, pin<JsonText>};
+  return &kJson;
+}
 
 const Wire* find_wire(std::uint64_t hash) {
   for (const Wire& candidate : kWires)
@@ -652,7 +665,8 @@ std::string Box::sheet() const {  // lk_describe(): the exposed ports, in expose
              "\", \"queue\": " + (in && port->opts.queue > 0 ? std::to_string(port->opts.queue) : "null") +
              ", \"stale\": " + (in && port->opts.stale > 0.0 ? number(port->opts.stale) : "null") +
              ", \"lagged\": " + (in && port->opts.lagged ? "true" : "false") +
-             (in && port->opts.optional ? ", \"optional\": true}" : "}");  // CONTRACT §15 A23
+             (in && port->opts.optional ? ", \"optional\": true" : "") +  // CONTRACT §15 A23
+             (port->json ? ", \"json\": true}" : "}");                        // CONTRACT §15 A69
   }
   return "{\"like_keras\": \"0.1.0\", \"abi\": " + std::to_string(LK_ABI_VERSION) +
          ", \"system\": " + quoted(system.name_) + ", \"ports\": {" + ports +

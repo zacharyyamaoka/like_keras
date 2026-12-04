@@ -268,7 +268,7 @@ Box::Box(System built) : system(std::move(built)) {
     }
   }
   for (const auto& [name, port] : system.exposed_) {
-    const Wire* wire = find_wire(port->hash);
+    const Wire* wire = port->json ? json_wire() : find_wire(port->hash);  // CONTRACT §15 A69
     if (wire == nullptr)
       throw std::invalid_argument(where(port) + ": '" + std::string(port->type) +
                                   "' has no wire in like_keras v0 (CONTRACT §7.2): an exposed port carries a v0 type");
@@ -277,7 +277,9 @@ Box::Box(System built) : system(std::move(built)) {
         throw std::invalid_argument(where(port) + ": " + std::string(port->type) + " is In-only in v0 (CONTRACT §7.4)");
       Outlet& outlet = *outs.emplace_back(std::make_unique<Outlet>());
       outlet.port = port, outlet.wire = wire, outlet.name = name;
-      for (Slot& slot : outlet.slots) slot.value.resize(port->bytes), slot.arena.resize(4096);
+      // WHY the port's own capacity for a JSON-text Out (CONTRACT §15 A69): its whole value is one string
+      const std::size_t arena = port->json && port->capacity > 4096 ? port->capacity : 4096;
+      for (Slot& slot : outlet.slots) slot.value.resize(port->bytes), slot.arena.resize(arena);
       plumb(port).outlets.push_back(&outlet);
       continue;
     }

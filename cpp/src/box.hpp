@@ -33,6 +33,7 @@ struct Wire {  // one v0 message type across the C ABI (CONTRACT §7.1)
   bool (*pin)(void* view, Arena& arena);                // strings into the arena; false: it did not fit
 };
 const Wire* find_wire(std::uint64_t hash);
+const Wire* json_wire();  // every lk::Json<Tag> port (CONTRACT §15 A69): one string child
 void release(ArrowArray& array);  // its release callback, on this (never the RT) thread; then marked released
 std::int64_t mono_ns();
 double epoch_s();
