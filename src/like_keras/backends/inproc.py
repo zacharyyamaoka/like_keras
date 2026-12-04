@@ -782,6 +782,7 @@ class Run:
         for group, placed in zip(self.groups, plan.groups, strict=True):
             group.key = placed.key
         self._gone: dict[int, Box] = {}  # boxes a live change took out, deactivated after the switch
+        self.warm: dict[int, Box] = {}  # replaced boxes kept activated, unwired and unstepped, for a rollback (A67)
         for edge in plan.graph.edges:
             self._connect(edge, group_of[id(edge.src)], group_of[id(edge.dst)])
         self.inputs = {
@@ -1012,11 +1013,14 @@ class Run:
         me = threading.get_ident()
         return self.facility_owner == me or any(getattr(group, "owner", None) == me for group in self.groups)
 
-    def change(self, fn, plan=None, added=(), removed=(), replaced=(), read: bool = False):
+    def change(self, fn, plan=None, added=(), removed=(), replaced=(), read: bool = False, keep=()):
         """The live seam (like_keras.backends): make `added` (activate them while the old graph runs), then with
         every group between two steps call `fn` and move the running graph to `plan`, keeping each replaced
         component's slots and readers for its replacement; then break `removed` (deactivate). Returns fn's result.
-        Asked from inside a step, `fn` alone runs right after that step (`read=True`: at once, on this thread)."""
+        Asked from inside a step, `fn` alone runs right after that step (`read=True`: at once, on this thread).
+        A67: a leaf of `removed` in `keep` stays activated, unwired and unstepped (warm) until `release(leaf)`; a
+        warm leaf in `added` comes back as it is, never activated twice; a replacement that already runs (a
+        promoted shadow) takes the old one's slots and readers, its own input wires giving way."""
         if self.stepping_here():
             if read:
                 return fn()
@@ -1026,19 +1030,21 @@ class Run:
             return None
         if self.stopped:
             return fn()
-        boxes = {}
+        boxes, rewarm = {}, {}
         if plan is not None:
             hz = {id(leaf): placed.hz for placed in plan.groups for leaf in placed.leaves}
             try:
                 for leaf in added:  # make: before the switch, while the old graph still runs
+                    if id(leaf) in self.warm:  # a rollback: already made and activated
+                        boxes[id(leaf)] = rewarm[id(leaf)] = self.warm.pop(id(leaf))
+                        continue
                     box = boxes[id(leaf)] = Box(leaf)
                     box.state.reset()
                     box.state.period = 1.0 / hz[id(leaf)] if hz.get(id(leaf)) else 0.0
                     leaf.activate()
                     box.state.mode, box.state.started = "operational", self._now()
             except BaseException as error:
-                for box in boxes.values():
-                    _deactivate(box)
+                self._unmake(boxes, rewarm)
                 error.add_note("raised by a component's activate() in a live change: nothing was switched")
                 raise
         started = []
@@ -1046,20 +1052,36 @@ class Run:
             try:
                 result = fn()
             except BaseException:
-                for box in boxes.values():
-                    _deactivate(box)
+                self._unmake(boxes, rewarm)
                 raise
             if plan is not None:
                 started = self._rewire(plan, boxes, replaced)
+        kept = {id(leaf) for leaf in keep}
         for leaf in removed:  # break: after the switch
             box = self._gone.pop(id(leaf), None)
-            if box is not None:
+            if box is not None and id(leaf) in kept:
+                self.warm[id(leaf)] = box
+            elif box is not None:
                 _deactivate(box)
         for group in started:
             self.threads.append(threading.Thread(target=group.loop, name=f"lk-{path(plan.system)}-{group.index}",
                                                  daemon=True))
             self.threads[-1].start()
         return result
+
+    def release(self, leaf) -> None:
+        """Deactivate a warm leaf (kept by `change(..., keep=)`); nothing when it is not warm (any more)."""
+        box = self.warm.pop(id(leaf), None)
+        if box is not None:
+            _deactivate(box)
+
+    def _unmake(self, boxes: dict, rewarm: dict) -> None:
+        """A refused change: what it activated is deactivated, what it took from the warm boxes goes back warm."""
+        for key, box in boxes.items():
+            if key in rewarm:
+                self.warm[key] = box
+            else:
+                _deactivate(box)
 
     def drain(self) -> None:
         """Apply the changes asked inside a step, now that it is over: at one boundary of every group."""
@@ -1096,10 +1118,11 @@ class Run:
         before break, nothing dropped. Returns the groups that need a thread."""
         self._gone = {}
         for old, new in replaced:
-            old_box, new_box = self.boxes.pop(id(old)), made.pop(id(new))
+            old_box = self.boxes.pop(id(old))
+            new_box, writes = (made.pop(id(new)), {}) if id(new) in made else self._takes_over(new)
             new_box.queues, new_box.latest, new_box.fresh = old_box.queues, old_box.latest, old_box.fresh
             for port, sinks in old_box.sinks.items():
-                new_box.sinks[port] = sinks
+                new_box.sinks[port] = sinks + writes[port] if port in writes else sinks
             self.slots = {(id(new) if leaf == id(old) else leaf, name): slot
                           for (leaf, name), slot in self.slots.items()}
             self.wires = {
@@ -1113,6 +1136,11 @@ class Run:
             self.boxes[id(new)] = new_box
             self._gone[id(old)] = old_box
         self.boxes.update(made)
+        for sink, channels in plan.recordings:  # A67: the data recorder records a joining component (a shadow) too
+            if hasattr(sink, "channel") and any(sink is recorder for recorder in self.recorders):
+                for leaf, port, topic in channels:
+                    if id(leaf) in made:
+                        self.subscribe(leaf, port, sink.channel(topic, message_type(type(leaf)._lk_ports[port].type)))
         group_of_leaf = {id(leaf): placed for placed in plan.groups for leaf in placed.leaves}
         runtime = {group.key: group for group in self.groups if not getattr(group, "dead", False)}
         started = []
@@ -1167,6 +1195,22 @@ class Run:
         self.plan = plan
         return [] if self.lockstep else started
 
+    def _takes_over(self, new) -> tuple[Box, dict[str, list]]:
+        """A running component (a promoted shadow) about to take a replaced one's place: its own input wires and
+        slots go (the old one's replace them), its subscriptions end (the recorder's shadow topic: from now on it
+        is recorded under the old one's name), the edges it writes stay. Returns its box and those edges' sinks."""
+        box = self.boxes.pop(id(new))
+        writes: dict[str, list] = {}
+        for key in [key for key in self.wires if id(new) in (key[0], key[2])]:
+            writer, sink = self.wires[key]
+            if key[2] == id(new):
+                del self.wires[key]
+                writer.sinks[key[1]].remove(sink)
+                self.slots.pop((id(new), key[3]), None)
+            else:
+                writes.setdefault(key[1], []).append(sink)
+        return box, writes
+
     def stop(self) -> None:
         if self.stopped:
             return
@@ -1193,6 +1237,8 @@ class Run:
                     pass
         for group in reversed(self.groups):
             group.deactivate()
+        for leaf in list(self.warm):  # A67: a warm leaf is deactivated with the run, after the ones that ran
+            _deactivate(self.warm.pop(leaf))
         self._close()
 
     def _close(self) -> None:
