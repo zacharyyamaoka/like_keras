@@ -88,9 +88,6 @@ wheels = [
 name = "like-keras"
 version = "0.1.0"
 source = { editable = "../../" }
-dependencies = [
-    { name = "robot-msgs" },
-]
 
 [package.metadata]
 requires-dist = [
@@ -99,14 +96,19 @@ requires-dist = [
     { name = "dora-rs-cli", marker = "extra == 'dora'", specifier = "==0.5.0" },
     { name = "dora-rs-cli", marker = "extra == 'test'", specifier = "==0.5.0" },
     { name = "import-linter", marker = "extra == 'test'", specifier = ">=2.1" },
+    { name = "numpy", marker = "extra == 'wire'", specifier = ">=1.26" },
     { name = "pyarrow", marker = "extra == 'dora'" },
     { name = "pyarrow", marker = "extra == 'test'" },
     { name = "pyperf", marker = "extra == 'test'", specifier = ">=2.6" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "robot-msgs", editable = "../../../robot_msgs" },
+    { name = "rerun-sdk", marker = "extra == 'rerun'", specifier = ">=0.24" },
+    { name = "robot-msgs", marker = "extra == 'robot'", editable = "../../../robot_msgs" },
     { name = "ruff", marker = "extra == 'test'", specifier = ">=0.8" },
 ]
-provides-extras = ["dora", "test"]
+provides-extras = ["robot", "wire", "dora", "rerun", "test"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "robot-msgs", editable = "../../../robot_msgs" }]
 
 [[package]]
 name = "lk-bam-fb-arm-example"
@@ -411,7 +413,7 @@ provides-extras = ["bench", "tracking", "site", "test"]
 
 [[package]]
 name = "robot-msgs"
-version = "0.8.0"
+version = "0.20.0"
 source = { editable = "/home/bam/robot_msgs" }
 dependencies = [
     { name = "dataclass-values" },
@@ -444,6 +446,27 @@ provides-extras = ["viz", "ros", "rerun", "viser", "test"]
 name = "robot-skills"
 version = "0.1.0"
 source = { editable = "../../../robot_skills" }
+dependencies = [
+    { name = "robot-msgs" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mujoco", marker = "extra == 'contact'", specifier = ">=3.11,<4" },
+    { name = "pidtuna", marker = "extra == 'pid'", editable = "../../../pidtuna" },
+    { name = "robot-bt", marker = "extra == 'bt'", editable = "../../../robot_bt" },
+    { name = "robot-controllers", marker = "extra == 'contact'", editable = "../../../robot_controllers" },
+    { name = "robot-msgs", editable = "../../../robot_msgs" },
+]
+provides-extras = ["bt", "contact", "pid"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "bam-belt-background", editable = "../../../mdp/agent/world_model/bam_belt_background" },
+    { name = "pidtuna", editable = "../../../pidtuna" },
+    { name = "pytest" },
+    { name = "robot-bt", editable = "../../../robot_bt" },
+]
 
 [[package]]
 name = "sim2real"
@@ -457,6 +480,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "gymnasium", marker = "extra == 'gym'", specifier = ">=1.0" },
     { name = "mujoco", marker = "extra == 'sim'", specifier = "==3.11.0" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = "==4.11.0.86" },
@@ -473,7 +497,7 @@ requires-dist = [
     { name = "wandb-workspaces", marker = "extra == 'tracking'", specifier = "==0.4.13" },
     { name = "weave", marker = "extra == 'tracking'", specifier = "==0.54.1" },
 ]
-provides-extras = ["sim", "vision", "tracking", "homing", "trajectories", "test"]
+provides-extras = ["sim", "vision", "tracking", "homing", "trajectories", "gym", "test"]
 
 [[package]]
 name = "typing-extensions"

@@ -1,6 +1,6 @@
 """The BAM five-bar arm (bam_fb_v2) at the top level, on like_keras: seven blocks wired once, run inline or placed.
 
-    env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.arm
+    env -u VIRTUAL_ENV PYTHONPATH=/home/bam/like_keras uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.arm
 
 `BamFBArm(lk.System)` (S1: the `__call__` signature is the boundary, the body the wiring, traced once) holds hardware,
 detector, policy, controller, recorder, trace and logger. The hardware is itself a system whose three slots (servos, overhead

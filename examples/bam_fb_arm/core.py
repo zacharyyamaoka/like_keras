@@ -3,7 +3,7 @@ on an attach socket. Scripts, behaviour trees and agents attach, send a plan und
 never goes down between them (Zach, Daily Note 2026-12-04: "its always running, and we just like change what its
 running").
 
-    env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.core
+    env -u VIRTUAL_ENV PYTHONPATH=/home/bam/like_keras uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.core
 
 WRAPPING ONLY (Zach, same note: "you basiccaly shouldn't be writing any functional code write now"): every leaf is
 arm.py's (BamFBHardware with a Binding, Controller = robot_msgs ControllerManager + robot_controllers JTC, TickSource);

@@ -1,7 +1,7 @@
 """One script = one attached cell on the always-on core (core.py): read `state`, send ONE plan under the write lease,
 wait until the arm settles, leave. The core never notices it came or went, apart from the lease.
 
-    env -u VIRTUAL_ENV uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.script approach
+    env -u VIRTUAL_ENV PYTHONPATH=/home/bam/like_keras uv run --directory /home/bam/like_keras/examples/bam_fb_arm python -m examples.bam_fb_arm.script approach
     ... script home | approach | grasp | hang  (hang = send approach, then never leave: kill it to test the lease)
 
 WRAPPING ONLY: the plans are arm.py's skills (home / approach / grasp, pure functions -> robot_msgs plans); the
