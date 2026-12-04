@@ -217,3 +217,43 @@ def test_a_slice_is_one_computers_processes_as_a_dataflow_of_their_own(tmp_path)
     assert not [spec for spec in here[0]["inputs"].values() if spec["source"].startswith("where/")]
     with pytest.raises(ValueError, match="nothing is placed on computer 'win-z'"):
         deployment.slice("win-z")
+
+
+# ------------------------------------------------------------------------------------------- what is never mirrored
+
+
+def test_a_launch_from_home_is_refused_before_any_rsync_runs(tmp_path, monkeypatch):
+    """sys.path[0] is the working directory for `python -c`, a REPL or `-m` run from a folder: launched from ~, the
+    import path holds the whole home, and a mirror would send it (with --delete) to the other computer. Refused,
+    with a Fix line, before anything is sent."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    sent = []
+    monkeypatch.setattr(computers, "rsync", lambda *arguments, **options: sent.append(arguments))
+    monkeypatch.setattr(computers.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError(f"ran {a}")))
+    for unsafe in (home, "/", os.path.dirname(home)):
+        monkeypatch.setattr(emit, "python_path", lambda unsafe=unsafe: [unsafe])
+        with pytest.raises(RuntimeError, match="Fix") as raised:
+            computers.mirror("cell-x", {"directory": str(tmp_path)})
+        assert unsafe in str(raised.value)
+    assert sent == [], f"rsync ran: {sent}"
+
+
+def test_an_entry_that_holds_another_venv_is_refused(tmp_path, monkeypatch):
+    """A folder that holds another checkout with its own venv (a folder of repos, not one) is refused."""
+    other = tmp_path / "other_repo"
+    (other / ".venv").mkdir(parents=True)
+    (other / ".git").mkdir()
+    (other / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    monkeypatch.setattr(emit, "python_path", lambda: [str(tmp_path)])
+    with pytest.raises(RuntimeError, match="venv"):
+        computers.check_mirror_set(computers.mirror_set({"directory": str(tmp_path / "plan")}))
+
+
+def test_a_first_sync_over_the_cap_is_refused(tmp_path, monkeypatch):
+    """`rsync --dry-run --stats` first: more than LK_MIRROR_MAX_GB to send is refused before anything is sent."""
+    monkeypatch.setenv("LK_MIRROR_MAX_GB", "0.5")
+    monkeypatch.setattr(computers, "to_send_bytes", lambda machine, entries: 2 * 1024**3)
+    monkeypatch.setattr(computers, "rsync", lambda *a, **k: (_ for _ in ()).throw(AssertionError("rsync ran")))
+    monkeypatch.setattr(computers.subprocess, "run", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="LK_MIRROR_MAX_GB"):
+        computers.mirror("cell-x", {"directory": str(tmp_path)})
