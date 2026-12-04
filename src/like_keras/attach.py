@@ -531,12 +531,13 @@ class Proxy(_Attached):
                     raise
                 time.sleep(0.2)
         exposed, problems = exposed_ports(self._link.sheet), []
+        # WHY a plain join, not a quote nested in an f-string: like_keras supports Python 3.11 (PEP 701 is 3.12+)
+        offered = ", ".join(f"{key} ({port['dir']})" for key, port in exposed.items()) or "nothing"
         for name in [*type(self)._lk_outs, *self._lk_input_names()]:
             port = exposed.get(name)
             want = "out" if name in type(self)._lk_outs else "in"
             if port is None or port["dir"] != want:
-                problems.append(f"{name} ({want}): the deployment at {self.params.address} exposes "
-                                f"{', '.join(f'{k} ({v['dir']})' for k, v in exposed.items()) or 'nothing'}")
+                problems.append(f"{name} ({want}): the deployment at {self.params.address} exposes {offered}")
         if problems:
             self._link.close()
             raise RuntimeError(f"{type(self).__name__} declares ports its deployment does not expose: "
