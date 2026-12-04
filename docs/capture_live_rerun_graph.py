@@ -80,12 +80,18 @@ def _capture(arguments, out: pathlib.Path, command: list[str], system: subproces
                 run["shots"].append({"file": name, "t_s": round(time.monotonic() - started, 1)})
             time.sleep(max(0.0, arguments.seconds - (time.monotonic() - started)))
             video = page.video.path()
+            context.close()
+            browser.close()
+            # WHY a browser of its own: a second tab beside the recorded one stayed empty (two software-rendered
+            # viewers in one headless browser, 2026-12-04); alone it draws within seconds
+            browser = playwright.chromium.launch(headless=True, executable_path=str(shells[-1]) if shells else None,
+                                                 args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+                                                       "--ignore-gpu-blocklist"])
             attached = browser.new_context(viewport={"width": 1600, "height": 900}).new_page()
             attached.goto(run["viewer"]["ready"]["web"])
-            time.sleep(10.0)
+            time.sleep(12.0)
             attached.screenshot(path=str(out / "attached.png"))
             run["shots"].append({"file": "attached.png", "what": "examples/pendulum/viewer.py, attached"})
-            context.close()
             browser.close()
         webm = out / "viewer.webm"
         os.replace(video, webm)
