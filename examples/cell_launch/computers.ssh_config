@@ -1,0 +1,28 @@
+# The computers examples/cell_launch places processes on: a Deployment's computer= name is its ssh Host here
+# (like_keras CONTRACT §15 A68). The launcher reads this file when LK_SSH_CONFIG names it.
+
+# The cell mini PC's lk-host service (bam-cell-provisioning release/lk-host): sshd on 2222 inside the container,
+# authorizing the workstation's cell key. balenaOS's own sshd (22222) is the host OS, not this.
+Host cell-3lf70284
+    HostName 192.168.1.67
+    Port 2222
+    User root
+    IdentityFile ~/.ssh/id_ed25519_cell
+    IdentitiesOnly yes
+    BatchMode yes
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+
+# The same lk-host image as a local docker container: a simulated second computer, in a network namespace of its own.
+#   docker run -d --rm --name lk-box-sim --hostname lk-box-sim -e LK_COORDINATOR=172.17.0.1 -e LK_MACHINE_ID=lk-box-sim lk-host:dev
+Host lk-box-sim
+    HostName 172.17.0.3
+    Port 2222
+    User root
+    IdentityFile ~/.ssh/id_ed25519_cell
+    IdentitiesOnly yes
+    BatchMode yes
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR

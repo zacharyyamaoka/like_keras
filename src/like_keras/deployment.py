@@ -99,6 +99,7 @@ class Plan:
     recordings: list[tuple[str, list[tuple[Component, str, str]]]]  # file -> (leaf, Out port, MCAP topic)
     realtime: bool
     datasheet: dict[str, Any] = field(default_factory=dict)
+    shipped: tuple[str, ...] = ()  # A68: files (absolute paths) every other computer of the plan is sent with the code
     run: Any = None  # set by a backend whose run steps here, as it is made: a live change made during a lockstep
     # start() (from a callback, or another thread) reaches the run before start() returns it (CONTRACT §15 A56)
 
@@ -221,6 +222,7 @@ class Deployment(System):
         self.scenario = None
         self._places: list[tuple[tuple[Component, ...], dict[str, Any], str]] = []
         self._recordings: list[tuple[str, list[PortRef], str]] = []
+        self._shipped: list[str] = []  # A68: files another computer needs beside the code
         self._run = None
         self._running_plan: Plan | None = None  # the plan the backend runs, from start() to stop()
         self.live = Live(self)
@@ -411,6 +413,13 @@ class Deployment(System):
         self._recordings.append((os.fspath(path), [as_ref(port) for port in ports], site()))
         return self
 
+    def ship(self, *paths: str | os.PathLike) -> Deployment:
+        """Files a process on another computer needs beside its code (a model, a MuJoCo bundle): start() sends them
+        there at the same absolute path, with the interpreter environment, the import path and the plan (CONTRACT
+        §15 A68). Code needs no ship: every import path entry is sent."""
+        self._shipped.extend(os.path.abspath(os.fspath(path)) for path in paths)
+        return self
+
     def start(self, until: float | None = None) -> Deployment:
         """Real time: launch and return at once, or with `until` run that long and stop. Lockstep (realtime=False):
         run to logical time `until` at full speed and stop (CONTRACT §5.5)."""
@@ -587,9 +596,10 @@ class Deployment(System):
                 f"{path(self._system)}: {len(failures)} problem(s) found before start (CONTRACT §4.3):\n"
                 + "\n".join(f"- {failure}" for failure in failures)
             )
-        plan = Plan(self._system, groups, found, crossing, recordings, self._realtime)
+        plan = Plan(self._system, groups, found, crossing, recordings, self._realtime, shipped=tuple(self._shipped))
         plan.datasheet = _datasheet(plan, backend, None if self._binds is None else self._bound_by, self._world(),
                                     self._asked)
+        plan.datasheet["shipped"] = list(self._shipped)
         return plan
 
     def _sink(self):

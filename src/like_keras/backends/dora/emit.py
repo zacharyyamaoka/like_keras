@@ -93,6 +93,8 @@ def entries(document: dict, plan_path: pathlib.Path) -> dict[str, dict]:
                 "" if module == "gateway" else f" {name}"
             )
             entry["env"] = {"PYTHONPATH": os.pathsep.join(python_path())}
+            if node.get("host"):  # WHY (A68): on another computer `~` is the launcher's, so mirrored files resolve
+                entry["env"]["HOME"] = os.path.expanduser("~")
         if node.get("host") or document.get("here"):
             entry["deploy"] = {"machine": node.get("host") or document["here"]}
         # WHY backpressure under lockstep (dora 1.x): a frame dora drops is a step the receiver never sees, and a

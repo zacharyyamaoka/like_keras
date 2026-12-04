@@ -74,7 +74,7 @@ class HeaderLog(lk.Component):
 def two_computer_system(name: str, log: pathlib.Path) -> lk.System:
     with lk.System(name) as s:
         where, log_here = Where(), HeaderLog(path=str(log))
-        log_here(where.o.out)
+        log_here(inp=where.o.out)
     return s
 
 
@@ -84,6 +84,8 @@ def two_computer_system(name: str, log: pathlib.Path) -> lk.System:
 def test_the_mirror_set_is_the_launchers_environment_import_path_plan_and_shipped_files(tmp_path):
     document = {"directory": str(tmp_path / "build" / "like_keras" / "cell")}
     shipped = [str(tmp_path / "bundle")]
+    for folder in (document["directory"], *shipped):  # what does not exist is not sent
+        os.makedirs(folder)
     found = computers.mirror_set(document, shipped)
     assert os.path.realpath(sys.prefix) in [os.path.realpath(p) for p in found], "the interpreter environment (venv)"
     for entry in emit.python_path():
@@ -130,7 +132,7 @@ REMOTE = os.environ.get("LK_TEST_COMPUTER")
 two_computers = pytest.mark.skipif(not REMOTE, reason="set LK_TEST_COMPUTER to an lk-host (`ssh <name>` reaches it)")
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def lan_dora():
     """A coordinator on every interface and this machine's daemon `workstation`, on LK_TEST_COORDINATOR_PORT."""
     from like_keras.backends import dora
@@ -148,7 +150,7 @@ def remote_hostname() -> str:
 
 
 def remote_nodes(system: str) -> str:
-    found = subprocess.run([*computers.ssh(REMOTE), f"pgrep -af 'like_keras.backends.dora.host' | grep {system} || true"],
+    found = subprocess.run([*computers.ssh(REMOTE), f"ps -eo args | grep '[l]ike_keras.backends.dora.host' | grep {system} || true"],
                            capture_output=True, text=True)
     return found.stdout.strip()
 

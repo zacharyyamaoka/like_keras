@@ -100,7 +100,18 @@ def local_machine(proc: str = "/proc") -> str | None:
         except OSError:
             return None
 
+    def depth(pid: str) -> int:
+        """How many pid namespaces deep (/proc/<pid>/status NSpid, readable by anyone). WHY (A68): a daemon in a
+        container on this machine (the lk-host image run as a simulated second computer) is root's, so its network
+        namespace reads as None, which counted it as this machine's."""
+        try:
+            with open(os.path.join(proc, pid, "status")) as file:
+                return next((len(line.split()) - 1 for line in file if line.startswith("NSpid:")), 1)
+        except OSError:
+            return 1
+
     ours, named, unnamed = namespace("self"), set(), False
+    own_depth = depth("self")
     for pid in os.listdir(proc):
         if not pid.isdigit():
             continue
@@ -111,6 +122,8 @@ def local_machine(proc: str = "/proc") -> str | None:
             continue
         at = next((index for index, part in enumerate(argv[:2]) if os.path.basename(part) == "dora"), None)
         if at is None or argv[at + 1 : at + 2] != ["daemon"] or namespace(pid) not in (ours, None):
+            continue
+        if depth(pid) > own_depth:  # a container's daemon: another computer as far as a deployment is concerned
             continue
         options: dict[str, str] = {}
         for index, part in enumerate(argv[at + 2 :], start=at + 2):
@@ -189,14 +202,21 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
+def up(machine_id: str | None = None, timeout_s: float = 60.0, interface: str = "127.0.0.1",
+       listen: str | None = None) -> Up:
     """Start a dora coordinator and a daemon here (loopback only) and return once both answer: what a deployment
     needs on a machine with no dora running (a laptop, CI, a private network namespace).
 
         with dora.up():
             dep.start(until=10)
 
-    `machine_id` names the daemon, as a distributed set-up does. Refused when a coordinator already answers: use it.
+    `machine_id` names the daemon, as a distributed set-up does. Across computers (CONTRACT §15 A68) the coordinator
+    binds `interface` (e.g. "0.0.0.0") so other computers' daemons can join, and this daemon's data listener binds
+    `listen`, this computer's address they reach (dora derives loopback from a local coordinator):
+
+        with dora.up(machine_id="workstation", interface="0.0.0.0", listen="192.168.1.65"):
+            dep.start(until=10)
+ Refused when a coordinator already answers: use it.
     Both die with the thread that called this (the kernel signals them), so call it from the thread that lives as long
     as the run; a launcher that is killed leaves nothing behind."""
     if answering()[0]:
@@ -211,7 +231,7 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
     # WHY --store memory: dora 1.x persists a coordinator's state to ~/.dora/coordinator.redb by default, and this one
     # lives as long as the run that started it
     coordinator = subprocess.Popen(
-        [cli(), "coordinator", "--interface", "127.0.0.1", "--port", coordinator_port(), "--store", "memory",
+        [cli(), "coordinator", "--interface", interface, "--port", coordinator_port(), "--store", "memory",
          "--quiet"], **spawn
     )
     started = Up(coordinator, None, workdir)
@@ -226,7 +246,8 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0) -> Up:
         # 1.x daemon whose port is taken refuses every `dora node add` / `replace` (a live change) naming it
         started.daemon = subprocess.Popen(
             [cli(), "daemon", "--coordinator-addr", "127.0.0.1", "--coordinator-port", coordinator_port(),
-             "--local-listen-port", str(free_port()), "--quiet", *named], **spawn)
+             "--local-listen-port", str(free_port()), "--quiet", *named,
+             *(["--zenoh-listen", listen] if listen else [])], **spawn)
         while not answering()[1]:
             if started.daemon.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"the dora daemon did not come up (its output: {workdir}/dora.log)")
@@ -273,12 +294,20 @@ class Run:
 
     def __init__(self, plan) -> None:
         self.plan, self.name, self.uuid, self.directory, self.document = plan, plan.datasheet["system"], None, None, {}
+        self.puller, self.mirrored_s = None, {}
 
     def start(self, until: float | None) -> None:
         from like_keras.backends.dora import emit
 
         check_version()
         self.directory, document = self.directory, self.document = emit.write(self.plan, until)
+        # CONTRACT §15 A68: a process placed on another computer starts there from the launcher's own files
+        from like_keras.backends.dora import computers
+
+        away_machines = computers.remote_machines(document)
+        computers.check(away_machines)
+        self.mirrored_s = {machine: computers.mirror(machine, document, self.plan.shipped) for machine in away_machines}
+        self.puller = computers.Puller(away_machines, document).start() if away_machines else None
         code, listing = call("list", "--format", "json", timeout=30)
         if code != 0 and not answering()[0]:
             raise RuntimeError(
@@ -341,6 +370,9 @@ class Run:
     def stop(self) -> None:
         uuid, self.uuid = self.uuid, None
         if uuid is None:
+            if self.puller is not None:
+                self.puller, puller = None, self.puller
+                puller.stop()
             return
         from like_keras.backends.dora import emit
 
@@ -352,3 +384,6 @@ class Run:
         markers = pathlib.Path(document["markers"])
         began = [name for name in document["nodes"] if (markers / f"started.{name}").exists()]
         emit.wait_markers(document["markers"], "exit", began, 15.0, quiet=True, failures_raise=False)
+        puller, self.puller = self.puller, None
+        if puller is not None:
+            puller.stop()
