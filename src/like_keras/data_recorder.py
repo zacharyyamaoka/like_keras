@@ -70,8 +70,7 @@ class SystemGraph:
 
     def short(self, name: str) -> str:
         """A path without the system's own name: `pendulum.bus.state` for `pendulum.pendulum.bus.state`."""
-        top = self.system + "."
-        return name[len(top) :] if name.startswith(top) else name
+        return name.removeprefix(self.system + ".")
 
     @classmethod
     def from_sheet(cls, sheet: dict, fetch=None) -> SystemGraph:

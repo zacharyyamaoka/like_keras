@@ -176,7 +176,7 @@ print("ok")
 
 def test_like_keras_and_mcap_run_with_rerun_absent(tmp_path):
     code = BLOCKED.format(src=str(REPO / "src"), repo=str(REPO), path=str(tmp_path / "run.mcap"))
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    done = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0 and done.stdout.strip() == "ok", done.stderr[-2000:]
 
 
@@ -195,7 +195,7 @@ def test_nothing_but_the_rerun_backend_imports_rerun():
 def rows_per_entity(rrd: pathlib.Path) -> collections.Counter:
     """Rows per entity path, as rerun's own reader prints the file (`rerun rrd print`): an oracle outside like_keras."""
     rerun = pathlib.Path(sys.executable).with_name("rerun")
-    printed = subprocess.run([str(rerun), "rrd", "print", str(rrd)], capture_output=True, text=True, timeout=120)
+    printed = subprocess.run([str(rerun), "rrd", "print", str(rrd)], check=False, capture_output=True, text=True, timeout=120)
     rows = collections.Counter()
     for match in re.finditer(r"with (\d+) rows .*? - (/\S+) - data columns", printed.stdout + printed.stderr):
         rows[match.group(2)] += int(match.group(1))
