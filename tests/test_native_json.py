@@ -109,14 +109,14 @@ def run(box_path: pathlib.Path, plans: list) -> list:
     s.add(source, "source")
     s.add(box, "box", plan=source.plan)
     sink = s.add(Sink(), "sink", echo=box.echo, status=box.status)
-    dep = lk.Deployment(s, realtime=False)
-    dep.place(source, hz=100.0)
-    dep.place(box, hz=100.0)
-    dep.place(sink)
+    deployment = lk.Deployment(s, realtime=False)
+    deployment.place(source, hz=100.0)
+    deployment.place(box, hz=100.0)
+    deployment.place(sink)
     try:
-        dep.start(until=0.01 * (len(plans) + 5))
+        deployment.start(until=0.01 * (len(plans) + 5))
     finally:
-        dep.stop()
+        deployment.stop()
     return list(SEEN)
 
 
@@ -149,11 +149,11 @@ def test_describe_shows_the_json_hash_and_the_flag(tmp_path):
     source = s.add(Source(), "source")
     s.add(box, "box", plan=source.plan)
     sink = s.add(Sink(), "sink", echo=box.echo, status=box.status)
-    dep = lk.Deployment(s, realtime=False)
-    dep.place(source, hz=100.0)
-    dep.place(box, hz=100.0)
-    dep.place(sink)
-    sheet = dep.describe()["components"]["sheet.box"]["ports"]
+    deployment = lk.Deployment(s, realtime=False)
+    deployment.place(source, hz=100.0)
+    deployment.place(box, hz=100.0)
+    deployment.place(sink)
+    sheet = deployment.describe()["components"]["sheet.box"]["ports"]
     assert sheet["status"]["hash"] == f"{codec.json_hash(Status):016x}", sheet["status"]
 
 
