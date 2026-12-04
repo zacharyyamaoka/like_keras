@@ -44,13 +44,13 @@ robot = ["robot-msgs>=0.3.0"]
 wire = ["numpy>=1.26"]
 # CONTRACT §2.2: backends/dora only. dora-rs-cli is the `dora` CLI the backend drives (backends/dora check_version
 # refuses any other version), so the extra installs it too.
-dora = ["dora-rs==0.5.0", "dora-rs-cli==0.5.0", "pyarrow"]
+dora = ["dora-rs==1.2.0", "dora-rs-cli==1.2.0", "pyarrow"]
 # A66: the data recorder's Rerun backend (like_keras.rerun_view, imported only when a Rerun backend opens).
 rerun = ["rerun-sdk>=0.24"]
-# RULER: kpi/ only. pyarrow is the independent Arrow oracle in kpi/golden; dora-rs and dora-rs-cli 0.5.0 are the
+# RULER: kpi/ only. pyarrow is the independent Arrow oracle in kpi/golden; dora-rs and dora-rs-cli 1.2.0 are the
 # raw-dora baselines of criterion 2 and the private coordinator/daemon the dora suites start; import-linter and ruff
 # are criterion 3's and criteria 5 and 7's tools, locked here so the scoreboard never fetches them at run time.
-test = ["pytest>=8", "pyperf>=2.6", "pyarrow", "dora-rs==0.5.0", "dora-rs-cli==0.5.0", "import-linter>=2.1", "ruff>=0.8"]
+test = ["pytest>=8", "pyperf>=2.6", "pyarrow", "dora-rs==1.2.0", "dora-rs-cli==1.2.0", "import-linter>=2.1", "ruff>=0.8"]
 
 # CORE: like_keras is a package (src layout); `uv sync` installs it editable into /home/bam/like_keras/.venv.
 # DORA: the `lk` CLI (CONTRACT §9.3), now that like_keras.cli exists (kpi/support/lk.py prefers it on PATH).
@@ -90,6 +90,6 @@ testpaths = ["kpi"]
 addopts = "-p no:cacheprovider"
 markers = [
     "timing: asserts a latency or jitter limit; runs only when KPI_TIER=timing (rack unpowered or the fixed cloud VM)",
-    "dora: needs the dora 0.5.0 CLI and a private coordinator/daemon (kpi/support/dora_private.py)",
+    "dora: needs the dora 1.2.0 CLI and a private coordinator/daemon (kpi/support/dora_private.py)",
     "native: needs a C++ .so built by cmake under build/",
 ]

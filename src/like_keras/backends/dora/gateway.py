@@ -2,7 +2,7 @@
 
 A node wired to every exposed port, every recorded port and every component's health and metrics. It serves the
 attach socket for the whole dataflow (the OBSBOT gateway pattern: it sidesteps dora 0.5's unanswered late-joining
-dynamic nodes) and writes the recordings. An attach client's write goes out on `<system>.<input>`; a retraction is
+dynamic nodes; kept on 1.x: one socket per deployment) and writes the recordings. An attach client's write goes out on `<system>.<input>`; a retraction is
 an empty frame, read by the receiving process as `None` (CONTRACT §5.4).
 """
 
@@ -17,7 +17,7 @@ import traceback
 import types
 
 from like_keras.backends.dora.emit import GATEWAY
-from like_keras.backends.dora.host import FOREVER, SUBCLASS, Link, decoder, fail, load_types, log_to, mark
+from like_keras.backends.dora.host import FOREVER, SUBCLASS, Link, decoder, expected, fail, load_types, log_to, mark
 
 
 class Gateway:
@@ -55,6 +55,38 @@ class Gateway:
                 if input_id.rsplit(".", 1)[1] in ("health", "metrics"):
                     self.routes[input_id].append(lambda value, sent: self.server.facility(value))
         link.receive_with(self._frame)
+        if not self.lockstep:
+            link.live_with(self.apply_live)
+
+    def apply_live(self, asked: dict) -> None:
+        """A live change (CONTRACT §15 A56, backends/dora/live.py): the gateway's inputs move to plan.json's
+        generation `generation` (a process added live: its health and metrics reach `lk top`). What a change adds to
+        a recording is not recorded: a recording's channels are fixed when its file opens. On the RX thread, where
+        frames are routed, so no frame sees half of it."""
+        generation, document = int(asked["generation"]), self.document
+        try:
+            document = json.loads((pathlib.Path(self.document["directory"]) / "plan.json").read_text())
+            if document.get("generation", 0) != generation:
+                raise RuntimeError(f"plan.json is generation {document.get('generation', 0)}, not {generation}")
+            before, after = self.document["nodes"][GATEWAY]["inputs"], document["nodes"][GATEWAY]["inputs"]
+            for input_id in [input_id for input_id in before if input_id not in after]:
+                self.decoders.pop(input_id, None)
+                self.routes.pop(input_id, None)
+                self.open.discard(input_id)
+            for input_id, spec in after.items():
+                if input_id in before:
+                    continue
+                self.decoders[input_id] = decoder(spec)
+                if self.server is not None and input_id.rsplit(".", 1)[1] in ("health", "metrics"):
+                    self.routes[input_id].append(lambda value, sent: self.server.facility(value))
+            self.link.peers = set(document["nodes"][GATEWAY]["peers"])
+            self.link.expected = expected(document["nodes"][GATEWAY])
+        except Exception as error:  # noqa: BLE001 - refused: say why, the launcher undoes the change
+            mark(document, "liverefused", f"{GATEWAY}.{generation}", f"{GATEWAY}: {type(error).__name__}: {error}")
+            return
+        self.document = self.link.document = document
+        self.link.say_hello()
+        mark(document, "live", f"{GATEWAY}.{generation}")
 
     def _writer(self, output: str):
         def write(value, sent) -> None:  # the attach thread: the latest written value (None: retracted)

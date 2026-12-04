@@ -440,18 +440,23 @@ def test_live_edits_before_start_change_what_start_runs():
 # ---------------------------------------------------------------- backends without live changes
 
 
+NO_LIVE = "no dynamic topology in this transport"
+
+
 def _fake_dora():
+    """dora without its 'live' capability (dora 0.5 was one): a backend that cannot change a running graph."""
     from like_keras.backends import dora
 
     class Run:
         def stop(self) -> None:
             pass
 
-    return types.SimpleNamespace(NAME=dora.NAME, VERSION=dora.VERSION, CAPABILITIES=dora.CAPABILITIES, LIVE_REFUSAL=dora.LIVE_REFUSAL,
+    return types.SimpleNamespace(NAME=dora.NAME, VERSION=dora.VERSION, LIVE_REFUSAL=NO_LIVE,
+                                 CAPABILITIES=tuple(c for c in dora.CAPABILITIES if c != "live"),
                                  address=dora.address, start=lambda plan, until: Run())
 
 
-def test_dora_05_refuses_live_changes_naming_why_and_keeps_the_graph():
+def test_a_backend_without_live_refuses_naming_why_and_keeps_the_graph():
     system, ticker, gain_node, sink = chain()
     deployment = lk.Deployment(system, backend=_fake_dora())
     deployment.place(ticker, gain_node, sink, hz=100.0)
@@ -461,7 +466,7 @@ def test_dora_05_refuses_live_changes_naming_why_and_keeps_the_graph():
                        lambda: deployment.live.replace(gain_node, GainV2()),
                        lambda: set_config(gain_node, Gain.Config(gain=2.0)),
                        lambda: set_state(ticker, Ticker.State(n=5))):
-            with pytest.raises(LiveChangeUnsupported, match="dora 0.5 has no dynamic topology; dora 1.x lane pending"):
+            with pytest.raises(LiveChangeUnsupported, match=NO_LIVE):
                 change()
         assert set(system._children) == {"ticker", "gain", "sink"} and system.gain is gain_node
         assert gain_node.config.gain == 1.0 and ticker.state.n == 0

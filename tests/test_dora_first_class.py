@@ -246,7 +246,7 @@ def test_unhosted_processes_and_the_gateway_deploy_to_the_named_local_daemon(tmp
     directory, document = emit.write(dep._plan(), None)
     nodes = {node["id"]: node for node in json.loads((directory / "dataflow.yml").read_text())["nodes"]}
     assert set(nodes) == {"source", "sink", emit.GATEWAY}
-    assert {name: node.get("_unstable_deploy") for name, node in nodes.items()} == dict.fromkeys(
+    assert {name: node.get("deploy") for name, node in nodes.items()} == dict.fromkeys(
         nodes, {"machine": "ubuntu"})
     assert emit.stop_order(document) == [["source"]], "a node on this machine's daemon is signalled as a local one"
 
@@ -265,8 +265,8 @@ def test_without_a_named_local_daemon_nothing_is_deployed_by_name(tmp_path, monk
     dep.place(s.sink, process="sink", host="robot-2")
     directory, _ = emit.write(dep._plan(), None)
     nodes = {node["id"]: node for node in json.loads((directory / "dataflow.yml").read_text())["nodes"]}
-    assert "_unstable_deploy" not in nodes["source"]
-    assert nodes["sink"]["_unstable_deploy"] == {"machine": "robot-2"}
+    assert "deploy" not in nodes["source"]
+    assert nodes["sink"]["deploy"] == {"machine": "robot-2"}
 
 
 def test_a_use_case_runs_on_a_named_daemon_end_to_end():

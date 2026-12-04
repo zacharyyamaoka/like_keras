@@ -1075,18 +1075,20 @@ class Live:
     # ------------------------------------------------------------ tier 3: the graph
 
     def add(self, component: Component, name: str | None = None, *, into: System | None = None,
-            hz: float | None = None, place_with: Component | None = None, **inputs: PortRef) -> Component:
+            hz: float | None = None, place_with: Component | None = None, process: str | None = None,
+            **inputs: PortRef) -> Component:
         """Add a component (or a System) and bind its inputs, as System.add does. It runs in a group of its own at
-        `hz` (rate-less without it), or in `place_with`'s group. `into` is the System it joins (the top one); the
-        Deployment itself (`into=dep`, implied when an input reads a declared port) for a component outside the
-        robot, wired to the deployment's ports (A58)."""
+        `hz` (rate-less without it), in `process` (default "main"), or in `place_with`'s group. `into` is the System
+        it joins (the top one); the Deployment itself (`into=dep`, implied when an input reads a declared port) for a
+        component outside the robot, wired to the deployment's ports (A58). WHY process= (dora 1.x lane): on a
+        transport backend a new component joins a running deployment as a process of its own."""
         if not isinstance(component, Component):
             raise TypeError(f"live.add({component!r}): it takes a component (at {site()}). Fix: "
                             "live.add(Monitor(), hz=50, joint_feedback=arm.o.joint_feedback)")
         deployment = self._deployment
         with self:
             self._batch.topology = True
-            if not deployment._places and hz is not None:  # the implicit group, placed explicitly first
+            if not deployment._places and (hz is not None or process is not None):  # the implicit group, explicit
                 made_explicit = "the one group, made explicit by live.add"
                 deployment._places.append((tuple(leaves_of(deployment._system)), _OPTIONS, made_explicit))
             sources = [src for given in inputs.values() for src in (given if isinstance(given, (list, tuple))
@@ -1104,7 +1106,8 @@ class Live:
                     members, options, at = deployment._places[entry]
                     deployment._places[entry] = ((*members, component), options, at)
             elif deployment._places:
-                deployment._places.append(((component,), {**_OPTIONS, "hz": hz}, site()))
+                deployment._places.append(((component,), {**_OPTIONS, "hz": hz, "process": process or "main"},
+                                           site()))
         return component
 
     def remove(self, component: Component) -> None:

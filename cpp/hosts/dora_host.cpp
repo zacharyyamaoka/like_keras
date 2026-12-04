@@ -1,4 +1,4 @@
-// lk-dora-host <plan.json> <process>: one component .so as a dora 0.5.0 node (CONTRACT §6.4).
+// lk-dora-host <plan.json> <process>: one component .so as a dora 1.2.0 node (CONTRACT §6.4).
 //
 // The only C++ that links dora; the .so never does. It reads <process>.host beside plan.json (the plan's facts for
 // this process as plain lines, written by like_keras/backends/dora/emit.py), dlopens the .so, says lk_hello, and
@@ -45,7 +45,7 @@
 #include "like_keras/abi.h"
 
 #ifndef LK_DORA_VERSION
-#define LK_DORA_VERSION "0.5.0"
+#define LK_DORA_VERSION "1.2.0"
 #endif
 
 struct ArrowSchema {  // the Arrow C Data Interface's schema (abi.h declares the array only)
