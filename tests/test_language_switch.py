@@ -260,17 +260,17 @@ def nested() -> lk.System:
 
 def deployed(system: lk.System, bind: dict | None = None, **language) -> lk.Deployment:
     """One group at 10 Hz in lockstep, as tests/test_p5_bind.py; `language` is language= and strict=."""
-    dep = lk.Deployment(system, realtime=False, bind=bind, **language)
-    dep.place(system, hz=10)
-    return dep
+    deployment = lk.Deployment(system, realtime=False, bind=bind, **language)
+    deployment.place(system, hz=10)
+    return deployment
 
 
-def stamps(dep: lk.Deployment, path: pathlib.Path, until: float = 0.5) -> list[float]:
+def stamps(deployment: lk.Deployment, path: pathlib.Path, until: float = 0.5) -> list[float]:
     from like_keras import codec
 
-    dep.record(path)
-    dep.start(until=until)
-    dep.stop()
+    deployment.record(path)
+    deployment.start(until=until)
+    deployment.stop()
     channels, messages = read(path)
     return [codec.decode(frame, Header).stamp for channel, _, frame in messages if channels[channel][0] == "cell.out"]
 
@@ -283,11 +283,11 @@ def chain(path: pathlib.Path, **language) -> tuple[lk.System, lk.Deployment]:
     source = s.add(JointSource(), "source")
     gain = s.add(JointGain(k=K), "gain", input=source.output)
     sink = s.add(JointSink(path=str(path)), "sink", input=gain.output)
-    dep = lk.Deployment(s, realtime=False, **language)
-    dep.place(source, process="source", hz=10)
-    dep.place(gain, process="gain", hz=10)
-    dep.place(sink, process="sink")
-    return s, dep
+    deployment = lk.Deployment(s, realtime=False, **language)
+    deployment.place(source, process="source", hz=10)
+    deployment.place(gain, process="gain", hz=10)
+    deployment.place(sink, process="sink")
+    return s, deployment
 
 
 def problems(call) -> list[str]:
@@ -367,8 +367,8 @@ def test_no_language_and_python_change_nothing(language, strict, installed):
 def test_cpp_runs_each_node_whose_row_counts_and_says_why_the_rest_stay_python(tmp_path, installed):
     installed(rows({me("Clock"): me("ClockCpp")}, {me("Relay"): NO_PARITY}))  # and no row at all for Sink
     system = line()
-    dep = deployed(system, language="cpp")
-    sheet = dep.describe()["components"]
+    deployment = deployed(system, language="cpp")
+    sheet = deployment.describe()["components"]
     assert {node: row["impl"] for node, row in sheet.items()} == {
         "cell.source": me("ClockCpp"), "cell.relay": me("Relay"), "cell.sink": me("Sink")}
     assert {node: row["asked"] for node, row in sheet.items()} == dict.fromkeys(sheet, "cpp")
@@ -379,41 +379,41 @@ def test_cpp_runs_each_node_whose_row_counts_and_says_why_the_rest_stay_python(t
     assert NO_PARITY in sheet["cell.relay"]["why"]
     assert "no C++ implementation" in sheet["cell.sink"]["why"]
     assert isinstance(system.source, ClockCpp) and isinstance(system.relay, Relay) and isinstance(system.sink, Sink)
-    assert stamps(dep, tmp_path / "run.mcap")[:3] == [1000.0 + 0.0, 1000.0 + 0.1, 1000.0 + 0.2]
+    assert stamps(deployment, tmp_path / "run.mcap")[:3] == [1000.0 + 0.0, 1000.0 + 0.1, 1000.0 + 0.2]
 
 
 def test_strict_makes_each_node_that_would_not_run_cpp_one_problem_of_describe_and_start(installed):
     installed(rows({me("Clock"): me("ClockCpp")}, {me("Relay"): NO_PARITY}))
-    dep = deployed(line(), language="cpp", strict=True)  # made without a refusal: the problems are describe()'s
-    for refused_by in (dep.describe, lambda: dep.start(until=0.3)):
+    deployment = deployed(line(), language="cpp", strict=True)  # made without a refusal: the problems are describe()'s
+    for refused_by in (deployment.describe, lambda: deployment.start(until=0.3)):
         entries = problems(refused_by)
         assert len(entries) == 2, entries  # the relay and the sink; the source runs C++ as asked
         relay = [entry for entry in entries if NO_PARITY in entry]
         sink = [entry for entry in entries if NO_PARITY not in entry]
         assert len(relay) == 1 and re.search(r"\brelay\b", relay[0]), entries
         assert len(sink) == 1 and re.search(r"\bsink\b", sink[0]) and "no C++ implementation" in sink[0], entries
-    dep.stop()
+    deployment.stop()
 
 
 def test_strict_is_satisfied_when_every_node_runs_what_was_asked(tmp_path, installed):
     installed(rows(EVERY))
-    dep = deployed(line(), language="cpp", strict=True)
-    sheet = dep.describe()["components"]
+    deployment = deployed(line(), language="cpp", strict=True)
+    sheet = deployment.describe()["components"]
     assert {row["bound_by"] for row in sheet.values()} == {"language=cpp"}
-    assert stamps(dep, tmp_path / "run.mcap")[:2] == [1000.0 + 10.0 + 100.0, 1000.0 + 0.1 + 10.0 + 100.0]
+    assert stamps(deployment, tmp_path / "run.mcap")[:2] == [1000.0 + 10.0 + 100.0, 1000.0 + 0.1 + 10.0 + 100.0]
 
 
 def test_with_no_finder_installed_cpp_runs_python_and_every_row_says_so(tmp_path):
     system = line()
-    dep = deployed(system, language="cpp")
-    sheet = dep.describe()["components"]
+    deployment = deployed(system, language="cpp")
+    sheet = deployment.describe()["components"]
     assert {node: row["impl"] for node, row in sheet.items()} == {
         "cell.source": me("Clock"), "cell.relay": me("Relay"), "cell.sink": me("Sink")}
     for node, row in sheet.items():
         assert row["asked"] == "cpp" and row["language"] == "python", node
         assert "no implementation finder is installed" in row["why"], node
         assert row.get("bound_by") != "language=cpp", node
-    assert stamps(dep, tmp_path / "run.mcap")[:3] == [0.0, 0.1, 0.2]
+    assert stamps(deployment, tmp_path / "run.mcap")[:3] == [0.0, 0.1, 0.2]
     strict = deployed(line(), language="cpp", strict=True)
     for refused_by in (strict.describe, lambda: strict.start(until=0.3)):
         with pytest.raises(ValueError, match="no implementation finder is installed"):
@@ -429,15 +429,15 @@ def test_with_no_finder_installed_cpp_runs_python_and_every_row_says_so(tmp_path
 def test_bind_wins_over_language_for_the_node_it_binds(key, how, tmp_path, installed):
     installed(rows({**EVERY, me("Fixed"): me("ClockCpp")}))  # the bound double has a C++ side too: not taken either
     system = line()
-    dep = deployed(system, {key: Fixed()}, language="cpp")
-    sheet = dep.describe()["components"]
+    deployment = deployed(system, {key: Fixed()}, language="cpp")
+    sheet = deployment.describe()["components"]
     assert {node: (row["impl"], row["bound_by"]) for node, row in sheet.items()} == {
         "cell.source": (me("Fixed"), how),
         "cell.relay": (me("RelayCpp"), "language=cpp"),
         "cell.sink": (me("SinkCpp"), "language=cpp"),
     }
     assert isinstance(system.source, Fixed)
-    assert stamps(dep, tmp_path / "run.mcap")[:2] == [42.0 + 10.0 + 100.0] * 2
+    assert stamps(deployment, tmp_path / "run.mcap")[:2] == [42.0 + 10.0 + 100.0] * 2
 
 
 def test_bind_wins_for_everything_under_a_box_it_binds(tmp_path, installed):
@@ -446,15 +446,15 @@ def test_bind_wins_for_everything_under_a_box_it_binds(tmp_path, installed):
         relay, sink = Relay(), Sink()
         sink(value=relay.out)
         spare.expose(relay.value, sink.out)
-    dep = deployed(boxed(), {"box": spare}, language="cpp")
-    sheet = dep.describe()["components"]
+    deployment = deployed(boxed(), {"box": spare}, language="cpp")
+    sheet = deployment.describe()["components"]
     assert {node: (row["impl"], row["bound_by"]) for node, row in sheet.items()} == {
         "cell.source": (me("ClockCpp"), "language=cpp"),
         "cell.box.relay": (me("Relay"), 'bind["box"]'),
         "cell.box.sink": (me("Sink"), 'bind["box"]'),
         "cell.tail": (me("SinkCpp"), "language=cpp"),
     }
-    assert stamps(dep, tmp_path / "run.mcap")[:2] == [1000.0 + 100.0, 1000.0 + 0.1 + 100.0]
+    assert stamps(deployment, tmp_path / "run.mcap")[:2] == [1000.0 + 100.0, 1000.0 + 0.1 + 100.0]
 
 
 def test_strict_does_not_ask_the_leaves_of_a_box_bind_replaced(installed):
@@ -466,8 +466,8 @@ def test_strict_does_not_ask_the_leaves_of_a_box_bind_replaced(installed):
         relay, sink = Relay(), Sink()
         sink(value=relay.out)
         spare.expose(relay.value, sink.out)
-    dep = deployed(boxed(), {"box": spare}, language="cpp", strict=True)
-    sheet = dep.describe()["components"]
+    deployment = deployed(boxed(), {"box": spare}, language="cpp", strict=True)
+    sheet = deployment.describe()["components"]
     assert sheet["cell.box.relay"]["bound_by"] == 'bind["box"]'
 
 
@@ -488,15 +488,15 @@ def test_strict_does_not_ask_the_leaves_of_a_box_bind_replaced(installed):
 def test_a_mapping_names_nodes_and_the_nearest_dotted_ancestor_wins(language, cpp, first_stamp, tmp_path, installed):
     installed(rows(EVERY))  # every node has a C++ side that counts: only the line decides
     system = nested()
-    dep = deployed(system, language=language)
-    sheet = dep.describe()["components"]
+    deployment = deployed(system, language=language)
+    sheet = deployment.describe()["components"]
     assert {node.removeprefix("cell.") for node, row in sheet.items() if row.get("bound_by") == "language=cpp"} == cpp
     for node, row in sheet.items():
         asked = "cpp" if node.removeprefix("cell.") in cpp else "python"
         assert row["impl"].endswith("Cpp") == (asked == "cpp"), node
         assert row.get("asked", "python") == asked, node
     assert isinstance(system.box.inner.second, RelayCpp)
-    assert stamps(dep, tmp_path / "run.mcap")[0] == first_stamp
+    assert stamps(deployment, tmp_path / "run.mcap")[0] == first_stamp
 
 
 @dataclasses.dataclass(frozen=True)
@@ -533,8 +533,8 @@ class Line:
 def test_an_object_with_choose_is_a_line_and_needs_no_finder(tmp_path):
     system = line()
     chooser = Line(source=me("ClockCpp"), sink=me("SinkCpp"))
-    dep = deployed(system, language=chooser)
-    sheet = dep.describe()["components"]
+    deployment = deployed(system, language=chooser)
+    sheet = deployment.describe()["components"]
     assert {node: (row["impl"], row["asked"]) for node, row in sheet.items()} == {
         "cell.source": (me("ClockCpp"), "cpp"), "cell.relay": (me("Relay"), "cpp"), "cell.sink": (me("SinkCpp"), "cpp")}
     assert sheet["cell.source"]["bound_by"] == sheet["cell.sink"]["bound_by"] == "language=cpp"
@@ -543,7 +543,7 @@ def test_an_object_with_choose_is_a_line_and_needs_no_finder(tmp_path):
     assert sheet["cell.relay"].get("bound_by") != "language=cpp"
     # each node was offered by its path below the top and its own "module:qualname"
     assert {("source", me("Clock")), ("relay", me("Relay")), ("sink", me("Sink"))} <= set(chooser.offered)
-    assert stamps(dep, tmp_path / "run.mcap")[:2] == [1000.0 + 100.0, 1000.0 + 0.1 + 100.0]
+    assert stamps(deployment, tmp_path / "run.mcap")[:2] == [1000.0 + 100.0, 1000.0 + 0.1 + 100.0]
 
 
 @pytest.mark.parametrize("language", ["rust", "CPP", {"*": "cpp", "source": "julia"}],
@@ -566,18 +566,18 @@ def test_a_row_naming_a_component_class_builds_it_with_the_declared_nodes_params
         scale(value=source.value)
         s.expose(scale.out)
     declared = s.scale
-    dep = deployed(s, language="cpp")
-    entry = dep.describe()["components"]["cell.scale"]
+    deployment = deployed(s, language="cpp")
+    entry = deployment.describe()["components"]["cell.scale"]
     assert entry["impl"] == me("ScaleCpp") and entry["params"] == {"k": K}  # not ScaleCpp's own default
     assert entry["bound_by"] == "language=cpp" and entry["role"] == me("Scale") and entry["asked"] == "cpp"
     assert isinstance(s.scale, ScaleCpp) and s.scale is not declared and s.scale.params.k == K
-    assert stamps(dep, tmp_path / "run.mcap")[1:3] == [K * 0.1 + 500.0, K * 0.2 + 500.0]
+    assert stamps(deployment, tmp_path / "run.mcap")[1:3] == [K * 0.1 + 500.0, K * 0.2 + 500.0]
 
 
 def test_a_row_naming_a_function_that_returns_a_native_so_runs_it_in_the_nodes_own_group(tmp_path, installed):
     installed(rows({GAIN: me("gain_so")}))
-    system, dep = chain(tmp_path / "out.jsonl", language="cpp")
-    sheet = dep.describe()
+    system, deployment = chain(tmp_path / "out.jsonl", language="cpp")
+    sheet = deployment.describe()
     entry = sheet["components"]["chain.gain"]
     assert entry["language"] == "native" and entry["bound_by"] == "language=cpp" and entry["role"] == GAIN
     assert entry["impl"] == str(built("cpp_gain")) and entry["params"] == {"k": K} and entry["asked"] == "cpp"
@@ -590,12 +590,12 @@ def test_a_row_naming_a_so_builds_that_block_with_the_declared_nodes_params(tmp_
     library = built("cpp_gain")
     installed(rows({GAIN: str(library)}))  # as robot_msgs.language.find names a compiled block: its absolute path
     path = tmp_path / "out.jsonl"
-    _, dep = chain(path, language="cpp")
-    entry = dep.describe()["components"]["chain.gain"]
+    _, deployment = chain(path, language="cpp")
+    entry = deployment.describe()["components"]["chain.gain"]
     assert entry["language"] == "native" and entry["impl"] == str(library) and entry["bound_by"] == "language=cpp"
     assert entry["params"] == {"k": K} and entry["role"] == GAIN  # the declared node's k, not the block's own 2.0
-    dep.start(until=0.95)
-    dep.stop()
+    deployment.start(until=0.95)
+    deployment.stop()
     sent = [json.loads(row)["position"] for row in path.read_text().splitlines()]
     assert sent[2] == [K * 2, K * (-0.5 * 2), K * (0.1 * 2)]  # the third message, times the declared node's k
 
@@ -603,8 +603,8 @@ def test_a_row_naming_a_so_builds_that_block_with_the_declared_nodes_params(tmp_
 @pytest.mark.parametrize(("target", "wrong"), MISFITS)
 def test_a_target_whose_ports_do_not_fit_leaves_the_python_node_and_says_which_port(target, wrong, tmp_path, installed):
     installed(rows({GAIN: me(target)}))
-    system, dep = chain(tmp_path / "out.jsonl", language={"*": "python", "gain": "cpp"})
-    entry = dep.describe()["components"]["chain.gain"]
+    system, deployment = chain(tmp_path / "out.jsonl", language={"*": "python", "gain": "cpp"})
+    entry = deployment.describe()["components"]["chain.gain"]
     assert entry["impl"] == GAIN and entry["language"] == "python" and entry["params"] == {"k": K}
     assert entry["asked"] == "cpp" and re.search(wrong, entry["why"]), entry["why"]
     assert entry.get("bound_by") != "language=cpp"
@@ -614,11 +614,11 @@ def test_a_target_whose_ports_do_not_fit_leaves_the_python_node_and_says_which_p
 @pytest.mark.parametrize(("target", "wrong"), MISFITS)
 def test_strict_refuses_a_target_whose_ports_do_not_fit_as_one_problem(target, wrong, tmp_path, installed):
     installed(rows({GAIN: me(target)}))
-    _, dep = chain(tmp_path / "out.jsonl", language={"*": "python", "gain": "cpp"}, strict=True)
-    for refused_by in (dep.describe, lambda: dep.start(until=0.5)):
+    _, deployment = chain(tmp_path / "out.jsonl", language={"*": "python", "gain": "cpp"}, strict=True)
+    for refused_by in (deployment.describe, lambda: deployment.start(until=0.5)):
         entries = problems(refused_by)  # the source and the sink were asked for python, and run it
         assert len(entries) == 1 and re.search(r"\bgain\b", entries[0]) and re.search(wrong, entries[0]), entries
-    dep.stop()
+    deployment.stop()
 
 
 # ---------------------------------------------------------------- the same numbers out
@@ -629,10 +629,10 @@ def test_the_polyglot_chain_sends_the_same_numbers_in_python_and_in_cpp(tmp_path
     ran, sent = {}, {}
     for language in ("python", "cpp"):  # the one line
         path = tmp_path / f"{language}.jsonl"
-        _, dep = chain(path, language=language)
-        ran[language] = {node: row["language"] for node, row in dep.describe()["components"].items()}
-        dep.start(until=1.95)
-        dep.stop()
+        _, deployment = chain(path, language=language)
+        ran[language] = {node: row["language"] for node, row in deployment.describe()["components"].items()}
+        deployment.start(until=1.95)
+        deployment.stop()
         sent[language] = [json.loads(row) for row in path.read_text().splitlines()]
     # WHY checked first: two runs that both ran Python are equal too, and prove nothing about C++
     assert ran["python"] == {"chain.source": "python", "chain.gain": "python", "chain.sink": "python"}
@@ -735,15 +735,15 @@ def test_the_real_finder_reads_the_row_a_package_declares_in_its_own_robot_sdk_t
     installed(robot_msgs.language.find, name="robot_msgs")  # what robot_msgs' own entry point registers
     manifest = (tmp_path / "robot-sdk.toml").as_posix()
     system = scaled(package)
-    dep = deployed(system, language="cpp")
-    sheet = dep.describe()["components"]
+    deployment = deployed(system, language="cpp")
+    sheet = deployment.describe()["components"]
     scale, clock = sheet["cell.scale"], sheet["cell.clock"]
     assert scale["impl"] == "lk_language_rows.parts_cpp:ScaleCpp" and scale["params"] == {"k": K}
     assert scale["bound_by"] == "language=cpp" and scale["asked"] == "cpp" and manifest in scale["why"]
     assert type(system.scale).__name__ == "ScaleCpp"
     assert clock["impl"] == "lk_language_rows.parts:Clock" and clock["asked"] == "cpp"  # new Python work: no row yet
     assert "no C++ implementation" in clock["why"] and clock.get("bound_by") != "language=cpp"
-    assert stamps(dep, tmp_path / "run.mcap")[1:3] == [K * 0.1, K * 0.2]
+    assert stamps(deployment, tmp_path / "run.mcap")[1:3] == [K * 0.1, K * 0.2]
 
     (tmp_path / "tests" / "test_parity.py").unlink()  # the row stays, and nothing holds the two sides equal any more
     again = deployed(scaled(package), language="cpp").describe()["components"]["cell.scale"]
@@ -758,8 +758,8 @@ def test_the_real_language_object_is_a_line_and_keeps_the_record_of_every_node(p
 
     chosen = Language("cpp")
     system = scaled(package)
-    dep = deployed(system, language=chosen)  # no finder installed: the object reads the rows itself
-    sheet = dep.describe()["components"]
+    deployment = deployed(system, language=chosen)  # no finder installed: the object reads the rows itself
+    sheet = deployment.describe()["components"]
     assert sheet["cell.scale"]["impl"] == "lk_language_rows.parts_cpp:ScaleCpp"
     assert sheet["cell.scale"]["bound_by"] == "language=cpp" and sheet["cell.scale"]["params"] == {"k": K}
     assert sheet["cell.clock"]["impl"] == "lk_language_rows.parts:Clock" and sheet["cell.clock"]["asked"] == "cpp"

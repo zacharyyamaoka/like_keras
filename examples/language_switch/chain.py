@@ -38,11 +38,11 @@ def chain(language: str, sent: pathlib.Path) -> lk.Deployment:
         source, gain, sink = JointSource(), JointGain(k=K), JointSink(path=str(sent))
         gain(input=source.output)
         sink(input=gain.output)
-    dep = lk.Deployment(s, realtime=False, language=language)  # THE LINE: "python" | "cpp"
-    dep.place(source, process="source", hz=10)
-    dep.place(gain, process="gain", hz=10)  # WHY a group of its own: one group holds one language (CONTRACT §5.1)
-    dep.place(sink, process="sink")
-    return dep
+    deployment = lk.Deployment(s, realtime=False, language=language)  # THE LINE: "python" | "cpp"
+    deployment.place(source, process="source", hz=10)
+    deployment.place(gain, process="gain", hz=10)  # WHY a group of its own: one group holds one language (CONTRACT §5.1)
+    deployment.place(sink, process="sink")
+    return deployment
 
 
 def finder() -> str:
@@ -62,12 +62,12 @@ def finder() -> str:
 def run(language: str, directory: pathlib.Path) -> dict:
     """The chain for `UNTIL` logical seconds with this word on the line: its datasheet rows and the bytes it sent."""
     sent = directory / f"{language}.jsonl"
-    dep = chain(language, sent)
-    sheet = dep.describe()["components"]
+    deployment = chain(language, sent)
+    sheet = deployment.describe()["components"]
     try:
-        dep.start(until=UNTIL)
+        deployment.start(until=UNTIL)
     finally:
-        dep.stop()
+        deployment.stop()
     return {"language": language, "sheet": sheet, "sent": sent.read_bytes()}
 
 
