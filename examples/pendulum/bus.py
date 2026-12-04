@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import fcntl
+import glob
 import math
 import os
 import sys
@@ -141,7 +142,13 @@ class PendulumBus(lk.Component):
             raise RuntimeError(f"{RACK_LOCK} is held: a rack session owns fdcanusb {self.params.adapter}") from None
         self._moteus = moteus
         self._loop = asyncio.new_event_loop()
-        port = f"/dev/serial/by-id/usb-mjbots_fdcanusb_{self.params.adapter}-if00"
+        # WHY -if0*: fdcanusb firmware 0.1-20261006 (2026-12-04) moved the tty from -if00 to -if01 (it adds a gs_usb
+        # interface); match either, and refuse anything but exactly one port for this serial
+        ports = sorted(glob.glob(f"/dev/serial/by-id/usb-mjbots_fdcanusb_{self.params.adapter}-if0*"))
+        if len(ports) != 1:
+            self._lock.close()
+            raise RuntimeError(f"fdcanusb {self.params.adapter}: expected one serial port, found {ports or 'none'}")
+        port = ports[0]
         async def connect():  # WHY inside the loop: moteus.Fdcanusb starts its reader task when it is built
             transport = moteus.Fdcanusb(port)
             controller = moteus.Controller(id=self.params.can_id, transport=transport)
