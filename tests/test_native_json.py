@@ -148,8 +148,12 @@ def test_describe_shows_the_json_hash_and_the_flag(tmp_path):
     s = lk.System("sheet")
     source = s.add(Source(), "source")
     s.add(box, "box", plan=source.plan)
-    s.add(Sink(), "sink", echo=box.echo, status=box.status)
-    sheet = lk.Deployment(s).describe()["components"]["sheet.box"]["ports"]
+    sink = s.add(Sink(), "sink", echo=box.echo, status=box.status)
+    dep = lk.Deployment(s, realtime=False)
+    dep.place(source, hz=100.0)
+    dep.place(box, hz=100.0)
+    dep.place(sink)
+    sheet = dep.describe()["components"]["sheet.box"]["ports"]
     assert sheet["status"]["hash"] == f"{codec.json_hash(Status):016x}", sheet["status"]
 
 
