@@ -26,3 +26,19 @@ Host lk-box-sim
     StrictHostKeyChecking no
     UserKnownHostsFile /dev/null
     LogLevel ERROR
+
+# lk-box-sim with its zenoh data port firewalled, coordinator and ssh open: the "no data path" case
+# (tests/test_computers_no_path.py).
+#   docker run -d --rm --cap-add NET_ADMIN --name lk-box-iso --hostname lk-box-iso -e LK_COORDINATOR=172.17.0.1 -e LK_MACHINE_ID=lk-box-iso -e LK_DAEMON_ARGS="--coordinator-port 6113 --zenoh-listen 172.17.0.4:7449 --zenoh-no-multicast" lk-host:dev
+#   then in it: apt-get install iptables; iptables -A INPUT -p tcp --dport 7449 -j DROP; iptables -A OUTPUT -d 172.17.0.1 -p tcp --dport 6113 -j ACCEPT;
+#   iptables -A OUTPUT -d 172.17.0.1 -p tcp -m conntrack --ctstate ESTABLISHED -j ACCEPT; iptables -A OUTPUT -d 172.17.0.1 -p tcp -j DROP
+Host lk-box-iso
+    HostName 172.17.0.4
+    Port 2222
+    User root
+    IdentityFile ~/.ssh/id_ed25519_cell
+    IdentitiesOnly yes
+    BatchMode yes
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR

@@ -332,13 +332,17 @@ class Run:
             if self.plan.realtime:  # WHY wait: start() returns with every group stepping, as inproc's does
                 # WHY loud for this machine's nodes: a node that never starts (a missing interpreter or package, a
                 # crash before its first line) used to leave start() returning after 30 s as if it stepped. A node
-                # placed with host= may mark on another machine's disk, so it is still waited for quietly.
+                # placed with host= on another computer is waited for as loudly once its markers are pulled back
+                # (A68: the puller), and a node marks `started` only after every peer's lk_hello arrived (host.py), so
+                # this wait is also the heartbeat across every pair of computers that exchange data.
                 here = [name for name, node in document["nodes"].items() if not node["host"]]
                 away = [name for name in document["nodes"] if name not in here]
-                emit.wait_markers(document["markers"], "started|refused", here, START_S, failures_raise=True)
-                emit.wait_markers(
-                    document["markers"], "started|refused", away, START_S, quiet=True, failures_raise=True
-                )
+                try:
+                    emit.wait_markers(document["markers"], "started|refused", here, START_S, failures_raise=True)
+                    emit.wait_markers(document["markers"], "started|refused", away, START_S,
+                                      quiet=self.puller is None, failures_raise=True)
+                except TimeoutError as error:
+                    raise TimeoutError(computers.no_path(document, str(error))) from None
             if until is None:
                 return
             if self.plan.realtime:

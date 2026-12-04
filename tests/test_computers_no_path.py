@@ -2,10 +2,11 @@
 no data and reports no error (its multi-machine docs). start() must refuse naming the pair, never return as if the
 other computer's processes stepped.
 
-Opt-in, as tests/test_computers.py's two-computer tier: this machine's daemon announces loopback only, which the
-other computer cannot reach.
+Opt-in: LK_TEST_ISOLATED_COMPUTER names an lk-host whose zenoh data port is firewalled both ways while its coordinator
+link and ssh stay open (lk-box-iso in examples/cell_launch/computers.ssh_config), and this machine's daemon announces
+only loopback: neither can dial the other, yet both daemons are connected to the coordinator.
 
-    LK_TEST_COMPUTER=lk-box-sim LK_TEST_LISTEN=172.17.0.1 env -u VIRTUAL_ENV uv run --frozen --extra test pytest -q tests/test_computers_no_path.py
+    LK_TEST_ISOLATED_COMPUTER=lk-box-iso env -u VIRTUAL_ENV uv run --frozen --extra test pytest -q tests/test_computers_no_path.py
 """
 
 from __future__ import annotations
@@ -15,9 +16,10 @@ import os
 import pytest
 
 import like_keras as lk
-from test_computers import REMOTE, two_computer_system
+from test_computers import two_computer_system
 
-pytestmark = pytest.mark.skipif(not REMOTE, reason="set LK_TEST_COMPUTER to an lk-host (`ssh <name>` reaches it)")
+REMOTE = os.environ.get("LK_TEST_ISOLATED_COMPUTER")
+pytestmark = pytest.mark.skipif(not REMOTE, reason="set LK_TEST_ISOLATED_COMPUTER to an lk-host with no data path here")
 
 
 @pytest.fixture(scope="module")

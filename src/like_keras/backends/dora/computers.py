@@ -48,6 +48,18 @@ def ssh(machine: str) -> list[str]:
     return ["ssh", *(["-F", config] if config else []), *SSH_OPTIONS, machine]
 
 
+def address_toward(machine: str) -> str:
+    """This computer's address on the route to `machine` (its ssh HostName, from `ssh -G`): what to bind a listener
+    on that the machine can reach. No packet is sent (a UDP socket's connect only picks the route)."""
+    import socket
+
+    resolved = subprocess.run([*ssh(machine)[:-1], "-G", machine], capture_output=True, text=True, check=True).stdout
+    host = next(line.split()[1] for line in resolved.splitlines() if line.startswith("hostname "))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect((socket.gethostbyname(host), 9))
+        return probe.getsockname()[0]
+
+
 def remote_machines(document: dict) -> list[str]:
     """The computers other than this one that the plan places a process on."""
     return sorted({node["host"] for node in document["nodes"].values() if node.get("host")})
@@ -91,6 +103,23 @@ def check(machines: list[str]) -> None:
                 "~/.ssh/config (or the file LK_SSH_CONFIG names) with its address, port (lk-host: 2222), User root "
                 "and a key it authorizes"
             )
+
+
+def no_path(document: dict, said: str) -> str:
+    """A start() that timed out on another computer's nodes, with the pairs of computers whose data never met.
+    WHY (dora docs, multi-machine): two daemons with no direct zenoh path (NAT, the wrong interface announced) pass no
+    data and report no error; here the lk_hello of a node on one computer never reached its peer on the other."""
+    nodes = document["nodes"]
+    missing = [name for name in nodes if f"[{name!r}" in said or f"'{name}'" in said]
+    pairs = sorted({tuple(sorted((nodes[name]["host"] or "this computer", nodes[peer]["host"] or "this computer")))
+                    for name in missing for peer in nodes[name]["peers"] if nodes[peer]["host"] != nodes[name]["host"]})
+    if not pairs:
+        return said
+    named = ", ".join(f"{a} <-> {b}" for a, b in pairs)
+    return (f"no data path between {named}: a node there never heard its peer's lk_hello. Fix: every daemon must "
+            "announce an address the other computers reach: this one's coordinator on --interface 0.0.0.0 and its "
+            "daemon with --zenoh-listen <its LAN address> (dora.up(interface=, listen=)), the other's lk-host "
+            f"daemon pointed at this computer's LAN address.\n{said}")
 
 
 def mirror_set(document: dict, shipped: list[str] | tuple[str, ...] = ()) -> list[str]:
