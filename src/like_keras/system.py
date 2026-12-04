@@ -780,9 +780,12 @@ def _check_types(dst: PortRef, dst_port, src: PortRef, src_port, at: str) -> Non
     if dst_port.hash is not None or src_port.hash is not None:  # a native .so: its compiled schema must be ours
         from like_keras import codec
 
-        ours = codec.schema_hash(message_type(want))
         for side, port in ((dst, dst_port), (src, src_port)):
-            if port.hash is not None and port.hash != ours:
+            if port.hash is None:
+                continue
+            # a JSON-text port (CONTRACT §15 A69) carries its type's name hash, any other the layout's
+            ours = codec.json_hash(want) if getattr(port, "json", False) else codec.schema_hash(message_type(want))
+            if port.hash != ours:
                 raise ValueError(
                     problem(
                         "hash",

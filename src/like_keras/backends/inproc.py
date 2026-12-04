@@ -309,6 +309,8 @@ class NativeGroup:
         self.queued = {name for name in self.ins if ports[name]["queue"]}
         self.outs = [name for name, spec in ports.items() if spec["dir"] == "out"] + list(FACILITY_PORTS)
         self.types = [message_type(cls._lk_ports[name].type) for name in self.outs]
+        # CONTRACT §15 A69: a JSON-text port's value crosses as codec.JsonText; the host converts at the boundary
+        self.json = {name for name, spec in ports.items() if spec.get("json")}
         self.sinks = {name: [] for name in self.outs}
         self.waiting: dict[str, list] = {name: [] for name in self.ins}  # lockstep: (sent, value) not yet visible
         self.wired: set[str] = set()  # the exposed inputs this deployment writes (receive)
@@ -382,6 +384,10 @@ class NativeGroup:
 
     def _push(self, port: int, value) -> None:
         # WHY no word here (CONTRACT §15 A42): the box counts and logs a push it refuses, under every host alike
+        if value is not None and self.ins[port] in self.json:
+            from like_keras import codec
+
+            value = codec.JsonText(codec.to_json(value))
         self.hot.lk_push(self.box, port, 0 if value is None else _export(value))  # None: retracted (CONTRACT §5.4)
 
     def step(self, now: float) -> bool:
@@ -432,7 +438,13 @@ class NativeGroup:
                 continue  # nobody reads it: the box need not build the records
             while self.hot.lk_take(self.box, port, taken) == 1:
                 try:
-                    value = _import(taken, self.types[port], keep=bool(self.sinks[name]) or name == "log")
+                    if name in self.json:
+                        from like_keras import codec
+
+                        text = _import(taken, codec.JsonText, keep=bool(self.sinks[name]))
+                        value = None if text is None else codec.from_json(self.types[port], text.text)
+                    else:
+                        value = _import(taken, self.types[port], keep=bool(self.sinks[name]) or name == "log")
                 except ValueError as refused:  # the message type refused what the box sent: drop it, say so once
                     if not self.refusals:
                         self.component.log.error(

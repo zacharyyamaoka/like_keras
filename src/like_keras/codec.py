@@ -494,3 +494,111 @@ if __name__ == "__main__":
     if "--cpp" not in sys.argv[1:]:
         sys.exit("usage: python -m like_keras.codec --cpp [--check]")
     sys.exit(write_cpp(check="--check" in sys.argv[1:]))
+
+
+# ---------------------------------------------------------------- JSON-text ports (CONTRACT §15 A69)
+
+
+@dataclasses.dataclass(frozen=True)
+class JsonText:
+    """What a JSON-text port's value is on the native boundary: one utf8 child, the value's JSON (`to_json`)."""
+
+    text: str
+
+
+def json_hash(kind) -> int:
+    """A JSON-text port's schema hash: the first 8 bytes, little-endian, of SHA-256 over `json|<type name>`. WHY the
+    name and not a layout: the text is the value's own JSON, whatever fields its type has; the name is what both
+    sides must agree on (a C++ lk::Json<Tag> carries it as Tag::kHash)."""
+    from like_keras.component import type_name
+
+    return int.from_bytes(hashlib.sha256(f"json|{type_name(kind)}".encode()).digest()[:8], "little")
+
+
+def port_hash(port) -> int:
+    """The schema hash a port's type has here: a JSON-text port's `json_hash`, any other port's `schema_hash`."""
+    from like_keras.component import message_type
+
+    if getattr(port, "json", False):
+        return json_hash(port.type)
+    return schema_hash(message_type(port.type))
+
+
+def to_json(value) -> str:
+    """`value` as JSON text: a catalogue message as its own to_dict (A51), a plain dataclass field by field, tuples and
+    numpy arrays as lists. NaN and infinities as Python's json writes them; every float round-trips bit for bit
+    (repr), a NaN's payload excepted."""
+    return json.dumps(_plain(value), separators=(",", ":"))
+
+
+def _plain(value):
+    import numpy as np
+
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if catalogue.is_message(value):
+        return catalogue.to_dict(value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {field.name: _plain(getattr(value, field.name)) for field in dataclasses.fields(value)}
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_plain(item) for item in value]
+    raise TypeError(f"a {type(value).__name__} has no JSON text (CONTRACT §15 A69)")
+
+
+def from_json(kind, text: str):
+    """The value `to_json` wrote, rebuilt as `kind` by its type hints."""
+    return _typed(kind, json.loads(text))
+
+
+def _typed(hint, data):
+    import numpy as np
+
+    if hint is typing.Any or data is None and hint is not str:
+        return data
+    origin, args = typing.get_origin(hint), typing.get_args(hint)
+    if origin in (typing.Union, types.UnionType):
+        kept = [arg for arg in args if arg is not type(None)]
+        if data is None:
+            return None
+        for arg in kept:
+            try:
+                return _typed(arg, data)
+            except (TypeError, ValueError, KeyError, AttributeError):
+                continue
+        raise ValueError(f"{data!r} fits none of {hint}")
+    if origin is typing.Literal:
+        return data
+    if isinstance(hint, type) and catalogue.is_message(hint):
+        return catalogue.from_dict(data)
+    if isinstance(hint, type) and dataclasses.is_dataclass(hint):
+        if not isinstance(data, Mapping):
+            raise TypeError(f"{hint.__name__} from a {type(data).__name__}")
+        hints = typing.get_type_hints(hint)
+        return hint(**{field.name: _typed(hints[field.name], data[field.name])
+                       for field in dataclasses.fields(hint) if field.init and field.name in data})
+    if hint is np.ndarray:
+        return np.asarray(data, dtype=float)
+    if origin is tuple:
+        if len(args) == 2 and args[1] is Ellipsis:
+            return tuple(_typed(args[0], item) for item in data)
+        if args:
+            return tuple(_typed(arg, item) for arg, item in zip(args, data, strict=True))
+        return tuple(data)
+    if origin is list or hint is list:
+        return [_typed(args[0], item) for item in data] if args else list(data)
+    if origin in (dict, Mapping) or hint is dict or (isinstance(origin, type) and issubclass(origin, Mapping)):
+        value = args[1] if len(args) == 2 else typing.Any
+        return {key: _typed(value, item) for key, item in data.items()}
+    if hint is float:
+        return float(data)
+    if hint in (int, str, bool):
+        if not isinstance(data, hint):
+            raise TypeError(f"{hint.__name__} from a {type(data).__name__}")
+        return data
+    return data

@@ -131,8 +131,27 @@ def message_type(kind):
     """The class behind a port type: a catalogue's registry name ("control/ServoState", "flow/Bale") resolves here,
     lazily (like_keras.catalogue, CONTRACT §15 A61)."""
     if isinstance(kind, str):
+        if kind.startswith("python:"):  # CONTRACT §15 A69: a JSON-text port's plain Python type, as type_name writes it
+            return _python_type(kind)
         return catalogue.lookup(kind)
     return kind
+
+
+def _python_type(name: str) -> type:
+    """`python:module.Name` (type_name's spelling of a non-catalogue class) back to the class: the longest importable
+    module prefix, then attributes."""
+    import importlib
+
+    dotted = name.removeprefix("python:").split(".")
+    for cut in range(len(dotted) - 1, 0, -1):
+        try:
+            found: Any = importlib.import_module(".".join(dotted[:cut]))
+        except ImportError:
+            continue
+        for part in dotted[cut:]:
+            found = getattr(found, part)
+        return found
+    raise LookupError(f"{name}: no importable module in it")
 
 
 def type_name(kind) -> str:
@@ -165,6 +184,7 @@ class _Port(Generic[T]):
         # WHY optional (CONTRACT §15 A11): an attach proxy mirrors every exposed In before anyone knows whether this
         # client writes; such an input may stay unwired, gets no slot, and forward gets None for it (A32).
         self.optional = False
+        self.json = False  # CONTRACT §15 A69: a native .so's JSON-text port (lk::Json<Tag>)
 
     def __set_name__(self, owner: type, name: str) -> None:
         self.name = name
@@ -943,6 +963,7 @@ def native(path: str | Any, config: Any = None) -> Component:
         )
         port.hash = int(spec["hash"], 16)
         port.optional = bool(spec.get("optional"))  # a C++ InOpts{.optional = true} may stay unwired (§15 A23)
+        port.json = bool(spec.get("json"))  # a lk::Json<Tag> port: its value crosses as its type's JSON (§15 A69)
         ports[name] = port
     if config is not None and not hasattr(config, "keys"):
         import tomllib

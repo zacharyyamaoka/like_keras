@@ -82,6 +82,8 @@ struct Port {
   std::uint64_t seen = 0;   // In: the seq take() returned last
   mutable std::atomic<bool> hid_stale{false};  // In: get() hid a stale value since the facilities last looked
   void* plumbing = nullptr;                    // cpp/src: where a published Out also goes (queue rings, the boundary)
+  bool json = false;                           // a JSON-text port (CONTRACT §15 A69): the value is its type's JSON
+  std::size_t capacity = 0;                    // a JSON-text Out: the most bytes one value's text may hold
   Held* (*convert)(const void* view, const Component* owner) = nullptr;  // In<T, Converted>: Converted::from
 };
 
@@ -97,6 +99,16 @@ constexpr std::uint64_t hash_of() {
   return 0;
 }
 template <class T>
+constexpr bool json_of() {
+  if constexpr (requires { T::kJson; }) return T::kJson;
+  return false;
+}
+template <class T>
+constexpr std::size_t capacity_of() {
+  if constexpr (requires { T::kCapacity; }) return T::kCapacity;
+  return 0;
+}
+template <class T>
 concept PortLike = std::is_base_of_v<Port, T>;
 using Factory = System (*)(Fields&);
 bool enroll_factory(Factory make);
@@ -104,6 +116,28 @@ template <class Params>
 Params params_of(System (*)(const Params&));  // declared only: LK_EXPORT reads the factory's Params type from it
 
 }  // namespace detail
+
+// Json<Tag>: a JSON-text port (CONTRACT §15 A69) for a message type with no fixed-size view (§7.4). `text` is the
+// value as its type's JSON (robot_msgs' to_dict, or a plain dataclass field by field: like_keras.codec.to_json); the
+// host converts at the boundary, so the Python side sends and reads the real type. `Tag` names it:
+//     struct SequenceRunTag { static constexpr std::string_view kType = "python:robot_msgs.control.run.SequenceRun";
+//                             static constexpr std::uint64_t kHash = 0x...;  // like_keras.codec.json_hash(kType)
+//                             static constexpr std::size_t kCapacity = 1 << 20; };  // optional; default 64 KiB
+// An In's text points into the received message, valid for the step. An Out's text is copied when the step
+// publishes it (into a buffer of kCapacity bytes; a longer text is dropped and counted), so it may point into storage
+// the component reuses next step.
+template <class Tag>
+struct Json {
+  static constexpr std::string_view kType = Tag::kType;
+  static constexpr std::uint64_t kHash = Tag::kHash;
+  static constexpr bool kJson = true;
+  static constexpr std::size_t kCapacity = detail::capacity_of<Tag>() ? detail::capacity_of<Tag>() : 65536;
+  std::string_view text{};
+};
+template <class Tag, class V>
+void fields(Json<Tag>& m, V& v) {
+  v.text(m.text);
+}
 
 class Component {
  public:
@@ -237,6 +271,7 @@ In<T, Converted>::In(Owner* owner, const char* name, InOpts opts) {
   static_assert(std::is_trivially_copyable_v<T>, "a port carries a trivially copyable view (like_keras/msgs/*.hpp)");
   this->owner = owner, this->name = name, this->type = detail::type_of<T>(), this->hash = detail::hash_of<T>();
   this->bytes = sizeof(T), this->opts = opts;
+  this->json = detail::json_of<T>(), this->capacity = detail::capacity_of<T>();
   if constexpr (!std::is_same_v<T, Converted>) this->convert = &detail::convert<T, Converted, Owner>;
   detail::enroll(owner, this);
 }
@@ -264,6 +299,7 @@ Out<T>::Out(Component* owner, const char* name) {
   static_assert(std::is_trivially_copyable_v<T>, "a port carries a trivially copyable view (like_keras/msgs/*.hpp)");
   this->owner = owner, this->name = name, this->type = detail::type_of<T>(), this->hash = detail::hash_of<T>();
   this->bytes = sizeof(T), this->output = true, this->value = &value_;
+  this->json = detail::json_of<T>(), this->capacity = detail::capacity_of<T>();
   detail::enroll(owner, this);
 }
 

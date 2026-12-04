@@ -39,6 +39,12 @@ def write(plan, until: float | None) -> tuple[pathlib.Path, dict]:
     if not plan.realtime and any(group.language == "native" and not group.hz for group in plan.groups):
         raise ValueError("dora lockstep steps a native group on its hz ticks: give the native group hz=...")
     natives = [group.process for group in plan.groups if group.language == "native"]
+    for group in plan.groups:  # CONTRACT §15 A69: not built under dora 0.5 (lk-dora-host has no JSON-text wire)
+        for leaf in group.leaves if group.language == "native" else ():
+            jsons = [name for name, spec in type(leaf)._lk_description["ports"].items() if spec.get("json")]
+            if jsons:
+                raise ValueError(f"{path(leaf)}: JSON-text ports ({', '.join(jsons)}) run on inproc only; dora's native "
+                                 "host carries no JSON-text wire yet (CONTRACT §15 A69): use transport='inproc'")
     if len(natives) != len(set(natives)):
         raise ValueError("under dora a process runs one native .so (lk-dora-host): give each its own process=")
     directory = directory_of(system)
