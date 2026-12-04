@@ -449,3 +449,41 @@ def node_output(directory: pathlib.Path, node: str, lines: int = 12) -> str:
         if tail:
             return "\n".join(f"    {line}" for line in tail)
     return "    (it wrote nothing: the process never ran, or it died before its first line)"
+
+
+def write_slice(plan, computer: str | None, until: float | None = None) -> pathlib.Path:
+    """One computer's processes as a dataflow of their own (CONTRACT §15 A68, `Deployment.slice`): the nodes placed on
+    `computer` (None: the un-placed ones, this computer's), their inputs from each other, and no `deploy:` key, so
+    `dora run dataflow.yml` (no coordinator) or any coordinator with one daemon starts it alone. An input whose writer
+    is on another computer is left out (a latest input then reads None, a queue input never fills); the gateway is
+    left out too. WHY (prior art, 2026-12-04: filter, don't fork): one description, a per-computer slice derived from
+    it, so any one computer can launch alone. Returns the slice's dataflow.yml."""
+    import uuid
+
+    system = plan.datasheet["system"]
+    directory = directory_of(system) / f"slice-{computer or 'here'}"
+    for folder in ("markers", "logs"):
+        (directory / folder).mkdir(parents=True, exist_ok=True)
+    document = relabel(plan_document(plan, until, directory, None), {})
+    kept = {name: node for name, node in document["nodes"].items()
+            if node["role"] != "gateway" and node.get("host") == computer}
+    if not kept:
+        placed = sorted({node.get("host") or "this computer" for node in document["nodes"].values()
+                         if node["role"] != "gateway"})
+        raise ValueError(f"{system}: nothing is placed on computer {computer!r}; its processes are on "
+                         f"{', '.join(placed)}. Fix: slice one of those")
+    for node in kept.values():
+        node["host"] = None
+        node["peers"] = sorted(set(node["peers"]) & set(kept))
+        node["inputs"] = {key: spec for key, spec in node["inputs"].items() if spec["source"].split("/")[0] in kept}
+    document["nodes"], document["here"] = kept, None
+    document["markers"] = str(directory / "markers" / uuid.uuid4().hex[:12])
+    os.makedirs(document["markers"], exist_ok=True)
+    plan_path = directory / "plan.json"
+    plan_path.write_text(json.dumps(document, indent=1, default=str))
+    for name, node in kept.items():
+        if node["role"] == "native":
+            (directory / f"{name}.host").write_text(host_lines(document, name))
+    (directory / "dataflow.yml").write_text(json.dumps({"nodes": list(entries(document, plan_path).values())},
+                                                       indent=1) + "\n")
+    return directory / "dataflow.yml"

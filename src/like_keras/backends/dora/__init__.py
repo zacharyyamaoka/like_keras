@@ -46,6 +46,13 @@ def start(plan, until: float | None):
     return run
 
 
+def slice(plan, computer: str | None) -> str:
+    """Deployment.slice (A68): the processes placed on `computer` as a dataflow `dora run` starts alone."""
+    from like_keras.backends.dora import emit
+
+    return str(emit.write_slice(plan, computer))
+
+
 def cli() -> str:
     """The dora CLI: the one on PATH, else the one beside this interpreter (the venv's)."""
     return shutil.which("dora") or os.path.join(os.path.dirname(sys.executable), "dora")

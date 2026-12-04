@@ -420,6 +420,16 @@ class Deployment(System):
         self._shipped.extend(os.path.abspath(os.fspath(path)) for path in paths)
         return self
 
+    def slice(self, computer: str | None) -> str:
+        """One computer's part as a launch file of its own (CONTRACT §15 A68): the processes placed on `computer`
+        (None: this one's), wired among themselves, written where the transport writes its runs; returns its path.
+        Any one computer then starts alone (dora: `dora run <path>`), from the same one description."""
+        writer = getattr(self._backend, "slice", None)
+        if writer is None:
+            raise ValueError(f"{path(self._system)}: transport {self._backend.NAME} has no per-computer launch file "
+                             "(one process runs every part). Fix: transport=\"dora\"")
+        return writer(self._plan(), computer)
+
     def start(self, until: float | None = None) -> Deployment:
         """Real time: launch and return at once, or with `until` run that long and stop. Lockstep (realtime=False):
         run to logical time `until` at full speed and stop (CONTRACT §5.5)."""
