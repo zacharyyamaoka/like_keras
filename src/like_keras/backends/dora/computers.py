@@ -1,4 +1,4 @@
-"""Another computer's part of a dora deployment (CONTRACT §15 A68): reach it, mirror the launcher's files onto it, and
+"""Another computer's part of a dora deployment (CONTRACT §15 A70): reach it, mirror the launcher's files onto it, and
 read its markers back.
 
 A process placed with `computer="cell-3lf70284"` is a dora node deployed to the daemon of that machine id. dora starts

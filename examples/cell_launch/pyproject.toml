@@ -1,6 +1,6 @@
 # examples/cell_launch: the BAM five-bar arm placed across two computers, the workstation and the cell mini PC.
 # Its own environment (bam_fb_arm's, plus like_keras's dora and rerun extras): the launcher mirrors THIS venv to the
-# box at the same path, so whatever it holds runs there (like_keras CONTRACT §15 A68).
+# box at the same path, so whatever it holds runs there (like_keras CONTRACT §15 A70).
 #   env -u VIRTUAL_ENV PYTHONPATH=/home/bam/like_keras uv run --directory /home/bam/like_keras/examples/cell_launch python -m examples.cell_launch.cell
 [project]
 name = "lk-cell-launch-example"

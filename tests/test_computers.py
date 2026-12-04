@@ -1,4 +1,4 @@
-"""One launch from the workstation starts, on every computer, exactly the processes placed there (CONTRACT §15 A68).
+"""One launch from the workstation starts, on every computer, exactly the processes placed there (CONTRACT §15 A70).
 
     deployment.place(cell.core, computer="cell-3lf70284", process="core", hz=100)
     deployment.place(cell.viewer, process="viewer")      # this computer

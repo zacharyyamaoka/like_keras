@@ -1,5 +1,5 @@
 """The BAM five-bar arm's brain, described once and placed across two computers: one `deployment.start()` on the
-workstation starts, on each computer, the processes placed there (like_keras CONTRACT §15 A68).
+workstation starts, on each computer, the processes placed there (like_keras CONTRACT §15 A70).
 
     env -u VIRTUAL_ENV PYTHONPATH=/home/bam/like_keras uv run --directory /home/bam/like_keras/examples/cell_launch python -m examples.cell_launch.cell
 

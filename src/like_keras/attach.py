@@ -503,7 +503,7 @@ class _Attached(Component):
 
 
 class Proxy(_Attached):
-    """An attach proxy whose ports are declared in code, as any component's (CONTRACT §15 A68), so a transport can
+    """An attach proxy whose ports are declared in code, as any component's (CONTRACT §15 A70), so a transport can
     rebuild it by module:qualname in a process of its own, on the computer whose running deployment it reaches:
 
         class CoreLink(Proxy):                                   # the always-on core's exposed ports

@@ -93,7 +93,7 @@ def entries(document: dict, plan_path: pathlib.Path) -> dict[str, dict]:
                 "" if module == "gateway" else f" {name}"
             )
             entry["env"] = {"PYTHONPATH": os.pathsep.join(python_path())}
-            if node.get("host"):  # WHY (A68): on another computer `~` is the launcher's, so mirrored files resolve
+            if node.get("host"):  # WHY (A70): on another computer `~` is the launcher's, so mirrored files resolve
                 entry["env"]["HOME"] = os.path.expanduser("~")
         if node.get("host") or document.get("here"):
             entry["deploy"] = {"machine": node.get("host") or document["here"]}
@@ -452,7 +452,7 @@ def node_output(directory: pathlib.Path, node: str, lines: int = 12) -> str:
 
 
 def write_slice(plan, computer: str | None, until: float | None = None) -> pathlib.Path:
-    """One computer's processes as a dataflow of their own (CONTRACT §15 A68, `Deployment.slice`): the nodes placed on
+    """One computer's processes as a dataflow of their own (CONTRACT §15 A70, `Deployment.slice`): the nodes placed on
     `computer` (None: the un-placed ones, this computer's), their inputs from each other, and no `deploy:` key, so
     `dora run dataflow.yml` (no coordinator) or any coordinator with one daemon starts it alone. An input whose writer
     is on another computer is left out (a latest input then reads None, a queue input never fills); the gateway is

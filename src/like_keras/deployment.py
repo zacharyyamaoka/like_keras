@@ -99,7 +99,7 @@ class Plan:
     recordings: list[tuple[str, list[tuple[Component, str, str]]]]  # file -> (leaf, Out port, MCAP topic)
     realtime: bool
     datasheet: dict[str, Any] = field(default_factory=dict)
-    shipped: tuple[str, ...] = ()  # A68: files (absolute paths) every other computer of the plan is sent with the code
+    shipped: tuple[str, ...] = ()  # A70: files (absolute paths) every other computer of the plan is sent with the code
     run: Any = None  # set by a backend whose run steps here, as it is made: a live change made during a lockstep
     # start() (from a callback, or another thread) reaches the run before start() returns it (CONTRACT §15 A56)
 
@@ -222,7 +222,7 @@ class Deployment(System):
         self.scenario = None
         self._places: list[tuple[tuple[Component, ...], dict[str, Any], str]] = []
         self._recordings: list[tuple[str, list[PortRef], str]] = []
-        self._shipped: list[str] = []  # A68: files another computer needs beside the code
+        self._shipped: list[str] = []  # A70: files another computer needs beside the code
         self._run = None
         self._running_plan: Plan | None = None  # the plan the backend runs, from start() to stop()
         self.live = Live(self)
@@ -416,12 +416,12 @@ class Deployment(System):
     def ship(self, *paths: str | os.PathLike) -> Deployment:
         """Files a process on another computer needs beside its code (a model, a MuJoCo bundle): start() sends them
         there at the same absolute path, with the interpreter environment, the import path and the plan (CONTRACT
-        §15 A68). Code needs no ship: every import path entry is sent."""
+        §15 A70). Code needs no ship: every import path entry is sent."""
         self._shipped.extend(os.path.abspath(os.fspath(path)) for path in paths)
         return self
 
     def slice(self, computer: str | None) -> str:
-        """One computer's part as a launch file of its own (CONTRACT §15 A68): the processes placed on `computer`
+        """One computer's part as a launch file of its own (CONTRACT §15 A70): the processes placed on `computer`
         (None: this one's), wired among themselves, written where the transport writes its runs; returns its path.
         Any one computer then starts alone (dora: `dora run <path>`), from the same one description."""
         writer = getattr(self._backend, "slice", None)

@@ -47,7 +47,7 @@ def start(plan, until: float | None):
 
 
 def slice(plan, computer: str | None) -> str:
-    """Deployment.slice (A68): the processes placed on `computer` as a dataflow `dora run` starts alone."""
+    """Deployment.slice (A70): the processes placed on `computer` as a dataflow `dora run` starts alone."""
     from like_keras.backends.dora import emit
 
     return str(emit.write_slice(plan, computer))
@@ -108,7 +108,7 @@ def local_machine(proc: str = "/proc") -> str | None:
             return None
 
     def depth(pid: str) -> int:
-        """How many pid namespaces deep (/proc/<pid>/status NSpid, readable by anyone). WHY (A68): a daemon in a
+        """How many pid namespaces deep (/proc/<pid>/status NSpid, readable by anyone). WHY (A70): a daemon in a
         container on this machine (the lk-host image run as a simulated second computer) is root's, so its network
         namespace reads as None, which counted it as this machine's."""
         try:
@@ -217,7 +217,7 @@ def up(machine_id: str | None = None, timeout_s: float = 60.0, interface: str = 
         with dora.up():
             deployment.start(until=10)
 
-    `machine_id` names the daemon, as a distributed set-up does. Across computers (CONTRACT §15 A68) the coordinator
+    `machine_id` names the daemon, as a distributed set-up does. Across computers (CONTRACT §15 A70) the coordinator
     binds `interface` (e.g. "0.0.0.0") so other computers' daemons can join, and this daemon's data listener binds
     `listen`, this computer's address they reach (dora derives loopback from a local coordinator):
 
@@ -308,7 +308,7 @@ class Run:
 
         check_version()
         self.directory, document = self.directory, self.document = emit.write(self.plan, until)
-        # CONTRACT §15 A68: a process placed on another computer starts there from the launcher's own files
+        # CONTRACT §15 A70: a process placed on another computer starts there from the launcher's own files
         from like_keras.backends.dora import computers
 
         away_machines = computers.remote_machines(document)
@@ -340,7 +340,7 @@ class Run:
                 # WHY loud for this machine's nodes: a node that never starts (a missing interpreter or package, a
                 # crash before its first line) used to leave start() returning after 30 s as if it stepped. A node
                 # placed with host= on another computer is waited for as loudly once its markers are pulled back
-                # (A68: the puller), and a node marks `started` only after every peer's lk_hello arrived (host.py), so
+                # (A70: the puller), and a node marks `started` only after every peer's lk_hello arrived (host.py), so
                 # this wait is also the heartbeat across every pair of computers that exchange data.
                 here = [name for name, node in document["nodes"].items() if not node["host"]]
                 away = [name for name in document["nodes"] if name not in here]

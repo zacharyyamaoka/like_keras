@@ -1,4 +1,4 @@
-"""A silent network failure is loud (CONTRACT §15 A68): with no data path between two computers' daemons, dora passes
+"""A silent network failure is loud (CONTRACT §15 A70): with no data path between two computers' daemons, dora passes
 no data and reports no error (its multi-machine docs). start() must refuse naming the pair, never return as if the
 other computer's processes stepped.
 

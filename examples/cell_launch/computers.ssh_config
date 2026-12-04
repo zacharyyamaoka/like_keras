@@ -1,5 +1,5 @@
 # The computers examples/cell_launch places processes on: a Deployment's computer= name is its ssh Host here
-# (like_keras CONTRACT §15 A68). The launcher reads this file when LK_SSH_CONFIG names it.
+# (like_keras CONTRACT §15 A70). The launcher reads this file when LK_SSH_CONFIG names it.
 
 # The cell mini PC's lk-host service (bam-cell-provisioning release/lk-host): sshd on 2222 inside the container,
 # authorizing the workstation's cell key. balenaOS's own sshd (22222) is the host OS, not this.
