@@ -27,8 +27,15 @@ moved the arm's IK into robot_reach's C++ twin. 0 errors. Look + plan per pick: 
 <tr><td>look + plan, median</td><td>1.70 s</td><td class="cpp">1.39 s</td></tr></table>
 <p class="muted">Intel N95, 4 cores; pin next33, tree_stack robot_reach 4cee49195; arm processes on CPython 3.14.6. C++: session 064147Z (first ROBOT_LANGUAGE=cpp session, real arm); Python: 80 python cycles.
 Parity on the box: 10 passed, 2 skipped (recorded-fixture tests skip: the N95&#x27;s numpy rounds np.dot unfused; cpp-vs-python parity passes). Language report: "asked cpp; 1 of 1 parts ran C++ (five_bar_pan_ik -&gt; FiveBarPanIKCpp)". The earlier
-twin-only proof on the box was 1.27–1.47 s per plan. One C++ session so far; the per-stage split comes from the box's
-profile traces.</p><h2>Per stage on the workstation: the mini PC's pick, Python vs C++</h2>
+twin-only proof on the box was 1.27–1.47 s per plan. One C++ session so far.</p><h3>Per stage on the box, per look</h3>
+<p><b>The grasp plan, where the IK lives, went 0.70 s → 0.27 s
+(median). Detect is now the biggest stage on the N95, at about 1 s a look.</b> Detect doesn't call the IK, so its 0.83 → 1.11 s swing is not the
+switch; the cause isn't traced (each run saw a different belt). It is bam_rack_twin's height-map perception (<code>heightmap_grasp.detect</code>), so it is
+the next thing to speed up, not a stable robot-sdk package.</p>
+<table><tr><th>stage, per look</th><th>Python, median</th><th>C++, median</th><th>Python, mean</th><th>C++, mean</th></tr><tr><td>plan_look (detect + plan)</td><td>1.94 s</td><td>1.78 s</td><td>2.71 s</td><td>1.93 s</td></tr><tr><td>grasp plan (arm IK + legs + checks)</td><td>0.70 s</td><td class='cpp'>0.27 s</td><td>1.40 s</td><td class='cpp'>0.45 s</td></tr><tr><td>detect (height map)</td><td>0.83 s</td><td>1.11 s</td><td>0.97 s</td><td>1.17 s</td></tr><tr><td>view-clear trigger</td><td>0.26 s</td><td>0.26 s</td><td>0.19 s</td><td>0.16 s</td></tr><tr><td>RNGNet grasp proposals</td><td>0.14 s</td><td>0.14 s</td><td>0.14 s</td><td>0.14 s</td></tr></table>
+<p class="muted">16 Python looks vs 18 C++ looks, real arm. Box runs
+<code>pick_loop_full_arm_repick_real_20261205T060301Z</code> (Python) and <code>…T064147Z</code> (C++), same pin and flags. Stage times
+are the direct children of <code>heightmap_pick._plan_look</code> in the box's profile traces.</p><h2>Per stage on the workstation: the mini PC's pick, Python vs C++</h2>
 <p class="verdict"><b>The arm's IK in C++ halves a pick's planning: 0.66 s → 0.31 s, bit-equal plans.</b> The C++ IK solve
 takes 17 µs against 614 µs in Python. It is the box's own program
 (bam_rack_twin <code>pick_loop_v1</code>, twin, the <code>armhold-next26</code> pin, box flags) in a scratch copy, with one hook line that

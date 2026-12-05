@@ -67,8 +67,31 @@ moved the arm's IK into robot_reach's C++ twin. {d['errors']} errors. Look + pla
 <tr><td>look + plan, median</td><td>{lp['python']['median']:.2f} s</td><td class="cpp">{lp['cpp']['median']:.2f} s</td></tr></table>
 <p class="muted">{html.escape(d['box'])}. C++: session {html.escape(d['cpp_session'])}; Python: {html.escape(d['python_baseline'])}.
 Parity on the box: {html.escape(d['parity_on_box'])}. Language report: "{html.escape(d['language_report'])}". The earlier
-twin-only proof on the box was 1.27–1.47 s per plan. One C++ session so far; the per-stage split comes from the box's
-profile traces.</p>"""
+twin-only proof on the box was 1.27–1.47 s per plan. One C++ session so far.</p>{n95_stage_table()}"""
+
+
+def n95_stage_table() -> str:
+    """Per look on the box, from its two bam_trace profiles (docs/n95_trace_stages.py -> n95/n95_stages.json)."""
+    path = EVIDENCE / "n95" / "n95_stages.json"
+    if not path.is_file():
+        return ""
+    d = json.loads(path.read_text())
+    py, cpp = d["python"], d["cpp"]
+    def row(stage):
+        b, c = py[stage], cpp[stage]
+        hot = " class='cpp'" if stage.startswith("grasp plan") else ""
+        return (f"<tr><td>{html.escape(stage)}</td><td>{b['median']:.2f} s</td><td{hot}>{c['median']:.2f} s</td>"
+                f"<td>{b['mean']:.2f} s</td><td{hot}>{c['mean']:.2f} s</td></tr>")
+    rows = "".join(row(k) for k in py if k != "looks")
+    return f"""<h3>Per stage on the box, per look</h3>
+<p><b>The grasp plan, where the IK lives, went {py['grasp plan (arm IK + legs + checks)']['median']:.2f} s → {cpp['grasp plan (arm IK + legs + checks)']['median']:.2f} s
+(median). Detect is now the biggest stage on the N95, at about 1 s a look.</b> Detect doesn't call the IK, so its 0.83 → 1.11 s swing is not the
+switch; the cause isn't traced (each run saw a different belt). It is bam_rack_twin's height-map perception (<code>heightmap_grasp.detect</code>), so it is
+the next thing to speed up, not a stable robot-sdk package.</p>
+<table><tr><th>stage, per look</th><th>Python, median</th><th>C++, median</th><th>Python, mean</th><th>C++, mean</th></tr>{rows}</table>
+<p class="muted">{py['looks']} Python looks vs {cpp['looks']} C++ looks, real arm. Box runs
+<code>pick_loop_full_arm_repick_real_20261205T060301Z</code> (Python) and <code>…T064147Z</code> (C++), same pin and flags. Stage times
+are the direct children of <code>heightmap_pick._plan_look</code> in the box's profile traces.</p>"""
 
 
 def ik_section() -> str:
