@@ -11,19 +11,35 @@ pre{background:var(--card);border:1px solid var(--line);padding:10px;border-radi
 .k{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px} .k div{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}
 .k b{display:block;font-size:22px}
 </style></head><body>
-<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code> · robot_reach <code>9e05dbc</code></p>
-<h2>Headline: the mini PC's pick, Python vs C++</h2>
+<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code> · robot_reach <code>4cee491</code> · box pin next33</p>
+<h2>Headline: on the N95, real arm</h2>
+<p class="verdict"><b>On the box, planning a pick dropped from 0.70 s to 0.28 s (median),
+and its long tail is gone: mean 1.78 s → 0.35 s.</b> One switch, <code>ROBOT_LANGUAGE=cpp</code>,
+moved the arm's IK into robot_reach's C++ twin. 0 errors. Look + plan per pick: 1.70 s → 1.39 s.</p>
+<div class="k"><div><b>0.70 → 0.28 s</b>planning per pick, median</div>
+<div><b>1.78 → 0.35 s</b>planning per pick, mean</div>
+<div><b>p90 4.54 s → max 0.94 s</b>the slow picks</div>
+<div><b>1.70 → 1.39 s</b>look + plan, median</div></div>
+<table><tr><th></th><th>Python IK</th><th>C++ IK</th></tr>
+<tr><td>planning per pick (plan_wall_s), median</td><td>0.70 s</td><td class="cpp">0.28 s</td></tr>
+<tr><td>planning per pick, mean</td><td>1.78 s</td><td class="cpp">0.35 s</td></tr>
+<tr><td>slowest picks</td><td>p90 4.54 s</td><td class="cpp">max 0.94 s</td></tr>
+<tr><td>look + plan, median</td><td>1.70 s</td><td class="cpp">1.39 s</td></tr></table>
+<p class="muted">Intel N95, 4 cores; pin next33, tree_stack robot_reach 4cee49195; arm processes on CPython 3.14.6. C++: session 064147Z (first ROBOT_LANGUAGE=cpp session, real arm); Python: 80 python cycles.
+Parity on the box: 10 passed, 2 skipped (recorded-fixture tests skip: the N95&#x27;s numpy rounds np.dot unfused; cpp-vs-python parity passes). Language report: "asked cpp; 1 of 1 parts ran C++ (five_bar_pan_ik -&gt; FiveBarPanIKCpp)". The earlier
+twin-only proof on the box was 1.27–1.47 s per plan. One C++ session so far; the per-stage split comes from the box's
+profile traces.</p><h2>Per stage on the workstation: the mini PC's pick, Python vs C++</h2>
 <p class="verdict"><b>The arm's IK in C++ halves a pick's planning: 0.66 s → 0.31 s, bit-equal plans.</b> The C++ IK solve
 takes 17 µs against 614 µs in Python. It is the box's own program
 (bam_rack_twin <code>pick_loop_v1</code>, twin, the <code>armhold-next26</code> pin, box flags) in a scratch copy, with one hook line that
 points <code>full_arm_pan.solve</code> at robot_reach's <code>five_bar_pan</code>. <code>ROBOT_LANGUAGE=cpp</code> picks its C++ twin.
-Measured on the workstation, not yet on the N95: the box's numbers come once the arm lane takes the hook.</p>
+Measured on the workstation; the N95 numbers are the headline above.</p>
 <table><tr><th>stage</th><th>Python</th><th>C++</th><th></th><th>Python, 4 cores</th><th>C++, 4 cores</th><th></th></tr><tr><td>planning per pick (what the box logs)</td><td>0.664 s</td><td class='cpp'>0.308 s</td><td>2.2×</td><td>0.671 s</td><td class='cpp'>0.341 s</td><td>2.0×</td></tr><tr><td>arm IK per look</td><td>0.382 s</td><td class='cpp'>0.065 s</td><td>5.9×</td><td>0.398 s</td><td class='cpp'>0.056 s</td><td>7.1×</td></tr><tr><td>grasp plan (IK + legs + checks)</td><td>0.472 s</td><td class='cpp'>0.263 s</td><td>1.8×</td><td>0.577 s</td><td class='cpp'>0.222 s</td><td>2.6×</td></tr><tr><td>leg tapes</td><td>0.157 s</td><td>0.193 s</td><td>0.8×</td><td>0.174 s</td><td>0.174 s</td><td>1.0×</td></tr><tr><td>detect (heightmap)</td><td>0.260 s</td><td>0.420 s</td><td>0.6×</td><td>0.326 s</td><td>0.286 s</td><td>1.1×</td></tr><tr><td>camera trigger</td><td>0.470 s</td><td>0.755 s</td><td>0.6×</td><td>0.525 s</td><td>0.512 s</td><td>1.0×</td></tr></table>
 <p class="muted">Interleaved runs on a loaded host (load 56–93 on 24 CPUs). Detect and the camera trigger don't touch the IK, so their swings
 are noise. The per-look rows use only looks that needed ~810 IK calls; a missed cycle walks ~4,240 and would swamp the median. Equality:
 2438 of 2438 <code>fp.solve</code> calls in a C++ twin pick matched the pinned IK in every field, and 3 of 3 plans,
 replanned in-process with each IK, are bit-equal (47,877 values). Plus 5,000 recorded solves and 20,000 random targets: 0 differ.
-robot_reach <code>9e05dbc</code>.</p><h2>Why the IK: where the pick's planning time went before</h2>
+robot_reach <code>9e05dbc</code> (same IK as <code>4cee491</code>, which the box pins).</p><h2>Why the IK: where the pick's planning time went before</h2>
 <p class="verdict" style="border-left-color:var(--py)"><b>Before the IK moved, 0.0 % of a pick's planning ran in
 the stable robot-sdk packages, so their C++ could not move the pick time.</b> The box runs bam_rack_twin's <code>pick_loop_v1</code>
 (the <code>armhold-next26</code> pin, <code>ARM_MODE=twin</code>), not the like_keras core above. 93 % of its planning is

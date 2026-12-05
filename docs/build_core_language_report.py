@@ -44,6 +44,33 @@ SEAM = """<svg viewBox="0 0 760 230" xmlns="http://www.w3.org/2000/svg" role="im
 </svg>"""
 
 
+def box_section() -> str:
+    """The headline once the box flew it: the N95 on the real arm, Python IK vs robot_reach's C++ IK, from n95_real_arm.json
+    (the mini PC session's numbers for its first cpp session against the python cycles before it)."""
+    path = EVIDENCE / "n95_real_arm.json"
+    if not path.is_file():
+        return ""
+    d = json.loads(path.read_text())
+    pw, lp = d["plan_wall_s"], d["look_plus_plan_s"]
+    return f"""<h2>Headline: on the N95, real arm</h2>
+<p class="verdict"><b>On the box, planning a pick dropped from {pw['python']['median']:.2f} s to {pw['cpp']['median']:.2f} s (median),
+and its long tail is gone: mean {pw['python']['mean']:.2f} s → {pw['cpp']['mean']:.2f} s.</b> One switch, <code>ROBOT_LANGUAGE=cpp</code>,
+moved the arm's IK into robot_reach's C++ twin. {d['errors']} errors. Look + plan per pick: {lp['python']['median']:.2f} s → {lp['cpp']['median']:.2f} s.</p>
+<div class="k"><div><b>{pw['python']['median']:.2f} → {pw['cpp']['median']:.2f} s</b>planning per pick, median</div>
+<div><b>{pw['python']['mean']:.2f} → {pw['cpp']['mean']:.2f} s</b>planning per pick, mean</div>
+<div><b>p90 {pw['python']['p90']:.2f} s → max {pw['cpp']['max']:.2f} s</b>the slow picks</div>
+<div><b>{lp['python']['median']:.2f} → {lp['cpp']['median']:.2f} s</b>look + plan, median</div></div>
+<table><tr><th></th><th>Python IK</th><th>C++ IK</th></tr>
+<tr><td>planning per pick (plan_wall_s), median</td><td>{pw['python']['median']:.2f} s</td><td class="cpp">{pw['cpp']['median']:.2f} s</td></tr>
+<tr><td>planning per pick, mean</td><td>{pw['python']['mean']:.2f} s</td><td class="cpp">{pw['cpp']['mean']:.2f} s</td></tr>
+<tr><td>slowest picks</td><td>p90 {pw['python']['p90']:.2f} s</td><td class="cpp">max {pw['cpp']['max']:.2f} s</td></tr>
+<tr><td>look + plan, median</td><td>{lp['python']['median']:.2f} s</td><td class="cpp">{lp['cpp']['median']:.2f} s</td></tr></table>
+<p class="muted">{html.escape(d['box'])}. C++: session {html.escape(d['cpp_session'])}; Python: {html.escape(d['python_baseline'])}.
+Parity on the box: {html.escape(d['parity_on_box'])}. Language report: "{html.escape(d['language_report'])}". The earlier
+twin-only proof on the box was 1.27–1.47 s per plan. One C++ session so far; the per-stage split comes from the box's
+profile traces.</p>"""
+
+
 def ik_section() -> str:
     """The headline: the mini PC's own pick (bam_rack_twin pick_loop_v1, twin) with its arm IK in Python vs robot_reach's C++ twin,
     per stage, from ik_ab_evidence.json (scratch copy of the box's pin + the one-line hook; workstation, all cores and taskset 0-3)."""
@@ -68,18 +95,18 @@ def ik_section() -> str:
     rows = "".join(f"<tr><td>{label}</td>{cell(key, 'base all', 'cpp all')}{cell(key, 'base c4', 'cpp c4')}</tr>" for key, label, _ in stages)
     shadow = next(v for k, v in eq.items() if k.startswith("solve_shadow"))
     pw_b, pw_c = st["base all"]["plan_wall_s (every cycle, every run)"], st["cpp all"]["plan_wall_s (every cycle, every run)"]
-    return f"""<h2>Headline: the mini PC's pick, Python vs C++</h2>
+    return f"""<h2>Per stage on the workstation: the mini PC's pick, Python vs C++</h2>
 <p class="verdict"><b>The arm's IK in C++ halves a pick's planning: {pw_b:.2f} s → {pw_c:.2f} s, bit-equal plans.</b> The C++ IK solve
 takes {mb['all_cores']['cpp_solve_wrapper_us']:.0f} µs against {mb['all_cores']['python_solve_us']:.0f} µs in Python. It is the box's own program
 (bam_rack_twin <code>pick_loop_v1</code>, twin, the <code>armhold-next26</code> pin, box flags) in a scratch copy, with one hook line that
 points <code>full_arm_pan.solve</code> at robot_reach's <code>five_bar_pan</code>. <code>ROBOT_LANGUAGE=cpp</code> picks its C++ twin.
-Measured on the workstation, not yet on the N95: the box's numbers come once the arm lane takes the hook.</p>
+Measured on the workstation; the N95 numbers are the headline above.</p>
 <table><tr><th>stage</th><th>Python</th><th>C++</th><th></th><th>Python, 4 cores</th><th>C++, 4 cores</th><th></th></tr>{rows}</table>
 <p class="muted">Interleaved runs on a loaded host (load 56–93 on 24 CPUs). Detect and the camera trigger don't touch the IK, so their swings
 are noise. The per-look rows use only looks that needed ~810 IK calls; a missed cycle walks ~4,240 and would swamp the median. Equality:
 {shadow['calls']} of {shadow['calls']} <code>fp.solve</code> calls in a C++ twin pick matched the pinned IK in every field, and 3 of 3 plans,
 replanned in-process with each IK, are bit-equal (47,877 values). Plus 5,000 recorded solves and 20,000 random targets: 0 differ.
-robot_reach <code>9e05dbc</code>.</p>"""
+robot_reach <code>9e05dbc</code> (same IK as <code>4cee491</code>, which the box pins).</p>"""
 
 
 def planning_section() -> str:
@@ -134,8 +161,8 @@ pre{{background:var(--card);border:1px solid var(--line);padding:10px;border-rad
 .k{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}} .k div{{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}}
 .k b{{display:block;font-size:22px}}
 </style></head><body>
-<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code> · robot_reach <code>9e05dbc</code></p>
-{ik_section()}{planning_section()}
+<h1>Mini PC stack: Python ↔ C++</h1><p class="muted">2026-12-04 · like_keras <code>abfef99</code> · robot_msgs <code>857bc3c</code> · robot_controllers <code>c978bb9</code> · robot_reach <code>4cee491</code> · box pin next33</p>
+{box_section()}{ik_section()}{planning_section()}
 <h2>The like_keras core's switch</h2>
 <p class="verdict"><b>One line switches the like_keras five-bar core to C++, and the C++ answers bit for bit. That core is not what the mini PC runs today (see the next section).</b> <code>LANGUAGE = "cpp"</code> in
 <code>examples/bam_fb_arm/core.py</code> (or <code>--language cpp</code>) asks every node and every part inside one. Today two
