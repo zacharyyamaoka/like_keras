@@ -898,7 +898,9 @@ _forward_from_callbacks._lk_from_callbacks = True
 # A coded event's header.meta entries: robot_msgs.std.log_record's spelling, copied so the core stays stdlib-only
 # (tests/test_events.py checks the two agree whenever robot_msgs is installed).
 EVENT_CODE_KEY, EVENT_ARG_PREFIX = "event.code", "event.arg."
-_EVENT_CODE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
+_EVENT_CODE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")  # fullmatch: `$` would accept a trailing newline
+_EVENT_ARG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_MAX_META_ENTRIES = 32  # a map field's cap on the wire
 
 
 def _spell_arg(name: str, value: Any) -> str:
@@ -919,8 +921,14 @@ def _spell_arg(name: str, value: Any) -> str:
 
 def event_meta(code: str, args: dict[str, Any]) -> dict[str, str]:
     """The header.meta of a coded event: its code and each arg as text (str as is, bool true/false, int, float repr)."""
-    if not isinstance(code, str) or not _EVENT_CODE.match(code):
+    if not isinstance(code, str) or not _EVENT_CODE.fullmatch(code):
         raise ValueError(f"event code must be lowercase and dotted, e.g. 'jtc.collision', got {code!r}")
+    for name in args:
+        if not isinstance(name, str) or not _EVENT_ARG_NAME.fullmatch(name):
+            raise ValueError(f"event arg name must be an identifier (letters, digits, underscore; no dots), got {name!r}")
+    if 1 + len(args) > _MAX_META_ENTRIES:
+        raise ValueError(f"event {code!r} has {len(args)} args but a map holds at most {_MAX_META_ENTRIES} entries "
+                         f"including the code: send fewer")
     return {EVENT_CODE_KEY: code, **{EVENT_ARG_PREFIX + name: _spell_arg(name, value) for name, value in args.items()}}
 
 
@@ -947,7 +955,11 @@ class _Log(logging.Logger):
         WHY on `self.log`, not a Component member: the log is the one stream events ride in, and a member would be
         one more public name (CONTRACT §3) and one more port name a component could no longer use."""
         if isinstance(level, str):
-            level = logging.getLevelNamesMapping()[level.upper()]
+            named = logging.getLevelNamesMapping()
+            if level.upper() not in named:
+                raise ValueError(f"event level {level!r} is not a logging level name; use one of "
+                                 f"{', '.join(name.lower() for name in named)} or a number")
+            level = named[level.upper()]
         self.log(level, text or code, extra={"lk_event_meta": event_meta(code, args)})
 
 

@@ -97,3 +97,81 @@ def test_like_keras_spells_the_meta_as_robot_msgs_does():
 def test_a_bad_code_is_refused_at_the_call(code):
     with pytest.raises(ValueError):
         component.event_meta(code, {})
+
+
+@pytest.mark.parametrize("code", ["a.b\n", "a.1b", "jtc.9x"])
+def test_a_trailing_newline_or_digit_led_segment_is_refused(code):
+    with pytest.raises(ValueError):
+        component.event_meta(code, {})
+
+
+@pytest.mark.parametrize("name", ["", "a.b", "1x", "a-b"])
+def test_a_bad_arg_name_is_refused_as_robot_msgs_does(name):
+    with pytest.raises(ValueError, match="arg name"):
+        component.event_meta("rezero", {name: 1})
+    with pytest.raises(ValueError, match="arg name"):
+        robot_log_record.event_meta("rezero", {name: 1})
+
+
+def test_more_args_than_a_map_holds_are_refused_in_words():
+    component.event_meta("rezero", {f"a{i}": i for i in range(31)})
+    with pytest.raises(ValueError, match="32"):
+        component.event_meta("rezero", {f"a{i}": i for i in range(32)})
+
+
+class Quiet(lk.Component):
+    """Logs events by text-less call, by string level, and with a bad level name."""
+
+    angle = lk.Out(float)
+    outcome: str = ""
+
+    def forward(self):
+        self.log.event("rezero")  # no text: the code is the message
+        self.log.event("jtc.collision", "bump", level="Error")
+        self.log.event("bt.node_failure", "slow", level="WARNING")
+        try:
+            self.log.event("rezero", level="loud")
+        except ValueError as error:
+            Quiet.outcome = str(error)
+        return 1.0
+
+
+def records_of(component_class) -> list:
+    system = lk.System("cell")
+    system.add(component_class(), "twin")
+    memory = Memory()
+    deployment = lk.Deployment(system, realtime=False, recorder=DataRecorder(memory))
+    deployment.place(system.twin, hz=50)
+    deployment.start(until=0.2)
+    return [value for topic, value, _ in memory.messages if topic == "cell.twin.log"]
+
+
+def test_text_defaults_to_the_code_and_string_levels_name_a_level():
+    events = [record for record in records_of(Quiet) if record.code][:3]
+    assert [(r.code, r.message, r.level) for r in events] == [
+        ("rezero", "rezero", logging.INFO), ("jtc.collision", "bump", logging.ERROR),
+        ("bt.node_failure", "slow", logging.WARNING)]
+
+
+def test_an_unknown_level_name_is_a_worded_value_error_not_a_key_error():
+    records_of(Quiet)
+    assert "'loud'" in Quiet.outcome and "error" in Quiet.outcome
+
+
+def test_events_work_without_robot_msgs_on_like_keras_own_types(monkeypatch):
+    from like_keras import catalogue
+
+    monkeypatch.setattr(catalogue, "_catalogues", {})  # no catalogue found: robot_msgs is "not installed"
+    monkeypatch.setattr(catalogue, "_discovered", True)
+    catalogue._changed()
+    try:
+        logs = records_of(Twin)
+        assert type(logs[0]).__module__ == "like_keras._std"
+        events = [record for record in logs if record.code]
+        assert [(r.code, r.args, r.level) for r in events] == [
+            ("rezero", {"joint": "14", "deg": "-169.85"}, logging.INFO),
+            ("jtc.collision", {"joint": "W2"}, logging.ERROR)]
+        assert codec.schema_hash(type(logs[0])) == 0xD71A341A91D2D12A  # equal to robot_msgs': either side reads the other
+    finally:
+        monkeypatch.undo()
+        catalogue._changed(discovered=False)
