@@ -37,6 +37,15 @@ class LogRecord:
     level: int  # the stdlib logging number
     message: str
 
+    # a coded event rides in header.meta (robot_msgs' LogRecord.code / .args): properties, never fields (the layout)
+    @property
+    def code(self) -> str:
+        return self.header.meta.get("event.code", "")
+
+    @property
+    def args(self) -> dict[str, str]:
+        return {key[10:]: value for key, value in self.header.meta.items() if key.startswith("event.arg.")}
+
 
 @FALLBACK.message("std/DiagnosticRecord")
 @dataclasses.dataclass(frozen=True, kw_only=True)

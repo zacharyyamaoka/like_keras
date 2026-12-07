@@ -895,6 +895,35 @@ def _outputs_of_callbacks(self, results: list) -> Any:
 _forward_from_callbacks._lk_from_callbacks = True
 
 
+# A coded event's header.meta entries: robot_msgs.std.log_record's spelling, copied so the core stays stdlib-only
+# (tests/test_events.py checks the two agree whenever robot_msgs is installed).
+EVENT_CODE_KEY, EVENT_ARG_PREFIX = "event.code", "event.arg."
+_EVENT_CODE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$")
+
+
+def _spell_arg(name: str, value: Any) -> str:
+    if hasattr(value, "item") and getattr(value, "ndim", None) == 0:  # a numpy scalar
+        value = value.item()
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(int(value))
+    if isinstance(value, float) and value == value and value not in (float("inf"), float("-inf")):
+        return repr(float(value))
+    if isinstance(value, float):
+        raise ValueError(f"event arg {name!r} must be finite, got {value!r}")
+    raise TypeError(f"event arg {name!r} must be a str, bool, int or float, got {type(value).__name__}: spell it yourself")
+
+
+def event_meta(code: str, args: dict[str, Any]) -> dict[str, str]:
+    """The header.meta of a coded event: its code and each arg as text (str as is, bool true/false, int, float repr)."""
+    if not isinstance(code, str) or not _EVENT_CODE.match(code):
+        raise ValueError(f"event code must be lowercase and dotted, e.g. 'jtc.collision', got {code!r}")
+    return {EVENT_CODE_KEY: code, **{EVENT_ARG_PREFIX + name: _spell_arg(name, value) for name, value in args.items()}}
+
+
 class _Log(logging.Logger):
     """`self.log`: a stdlib logger named after the component path; every record also goes out on the `log` port.
 
@@ -906,6 +935,20 @@ class _Log(logging.Logger):
         self.propagate = False
         self._lk_ref = PortRef(component, "log")
         self.addHandler(_LogPort(component._lk))
+
+    def event(self, code: str, text: str = "", *, level: int | str = logging.INFO, **args: Any) -> None:
+        """A coded event on the log port: ``self.log.event("rezero", "J14 re-zeroed at -169.85 deg", joint=14,
+        deg=-169.85)``; ``level=logging.ERROR`` (or ``"error"``) for one that should trigger a flight-recorder dump.
+
+        An event is a log record with a code (vault: "C - Logs, Events, Diagnostics, Procedures"): `code` is what a
+        machine counts and triggers on (lowercase, dotted: ``jtc.collision``, ``procedure.fail``), `args` the values
+        it is about, `text` the sentence for a person (the code when empty). It travels in the LogRecord's
+        ``header.meta`` (robot_msgs.std.log_record: ``record.code``, ``record.args``), so the wire layout is unchanged.
+        WHY on `self.log`, not a Component member: the log is the one stream events ride in, and a member would be
+        one more public name (CONTRACT §3) and one more port name a component could no longer use."""
+        if isinstance(level, str):
+            level = logging.getLevelNamesMapping()[level.upper()]
+        self.log(level, text or code, extra={"lk_event_meta": event_meta(code, args)})
 
 
 class _LogPort(logging.Handler):
@@ -923,8 +966,9 @@ class _LogPort(logging.Handler):
             logging.getLogger("like_keras").handle(record)
         if state.log_sinks:
             Header, LogRecord = catalogue.lookup("std/Header"), catalogue.lookup("std/LogRecord")
+            meta = getattr(record, "lk_event_meta", None)  # a coded event (`_Log.event`)
             value = LogRecord(
-                header=Header(stamp=record.created),
+                header=Header(stamp=record.created, meta=meta) if meta else Header(stamp=record.created),
                 path=record.name,
                 tick=state.steps,
                 level=record.levelno,

@@ -123,6 +123,8 @@ class Component:
     # A54: `class Config` is the new name of Params (self.config); an optional `@dataclass class State` is self.state
     params: Params                         # set by __init__
     log: logging.Logger                    # named after the component path; every record also goes to the `log` port
+    # self.log.event(code, text, level=..., **args): a coded event (code + args + text) on the same port, carried in
+    # the LogRecord's header.meta (robot_msgs: record.code / record.args), so the layout and schema hash are unchanged
     # implicit ports on every component, never declared: log (LogRecord), health (DiagnosticRecord), metrics (Metrics)
 
     def __init__(self, **params) -> None   # final: self.params = type(self).Params(**params). Subclasses never override it.
