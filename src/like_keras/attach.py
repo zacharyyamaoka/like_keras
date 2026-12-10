@@ -12,6 +12,13 @@ send queue fills is dropped; the deployment never waits on a client. Each expose
 heartbeat LEASE, each lease_s / 3, renew every lease the client holds); a holder silent for lease_s loses them, and
 each input it held is retracted, so the controller holds (R5).
 
+Hold after leave (CONTRACT §15 A71, proposed): a LEASE whose payload is JSON {"hold_s": h} keeps every input its
+client holds, with its last value, for min(h, HOLD_MAX_S) after the client leaves or goes silent; then the input is
+retracted as above. A new WRITE on an input ends that input's hold; any client may take over an input whose holder has
+left. HELLO's reply carries `hold_max_s`, so a client can tell a server that holds from one that does not. WHY (report
+part-cli-2026-12-10, D's rule): `lk send ... pos 10deg --hold 5s` is fire-and-forget without the CLI staying alive, and
+the safe stop still never depends on the CLI. An empty LEASE is the heartbeat, unchanged.
+
 The wire format is not public (CONTRACT §3): `lk ls` and `lk top` (like_keras.cli) are its other readers.
 """
 
@@ -35,6 +42,7 @@ HELLO, DESCRIBE, SUB, DATA, WRITE, LEASE, REFUSED, CONTROL = range(1, 9)
 FACILITIES = "lk.facilities"  # SUB name of every component's log, health and metrics (lk top), and the socket's own
 FACILITY_PORT = 0xFFFF  # their DATA port index
 QUEUE_FRAMES = 16
+HOLD_MAX_S = 30.0  # the cap on hold after leave (like_keras.console.HOLD_MAX_S says the same to a typing user)
 
 
 def frame(kind: int, payload: bytes = b"") -> bytes:
@@ -93,6 +101,7 @@ class _Client:
     def __init__(self, connection: socket.socket) -> None:
         self.connection, self.inbox, self.outbox = connection, bytearray(), collections.deque()
         self.name, self.lease_s, self.subscribed = "?", 0.25, set()
+        self.gone = False  # left or dropped: a lease it held lives on only by its hold
 
 
 class Server:
@@ -107,6 +116,7 @@ class Server:
         # WHY per exposed input (CONTRACT §15 A36, consumer-019): a planner holding `trajectory` and a guard holding
         # `verdict` are two processes; one lease per socket refused the guard while the planner wrote
         self.leases: dict[str, tuple[_Client, float]] = {}  # input -> (holder, when its lease lapses)
+        self.holds: dict[str, float] = {}  # input -> until when its value outlives its holder (A71, proposed)
         self.refused = collections.Counter()
         self.granted = 0  # leases granted: the tick of the socket's own LogRecords
         self.heard = {name: time.monotonic() for name, port in self.ports.items() if port["dir"] == "out"}
@@ -175,12 +185,10 @@ class Server:
         next_record = time.monotonic() + 1.0
         while not self.closed:
             now = time.monotonic()
-            for name in [name for name, (_, expires) in self.leases.items() if now > expires]:
-                self._retract(name)  # its holder went silent for lease_s (crashed, killed, slow)
-            if now >= next_record:
-                self._records()
-                next_record += 1.0
             timeout = min([next_record, *(expires for _, expires in self.leases.values())]) - now
+            # WHY read before lapsing (part-cli lane, 2026-12-10): a starved I/O thread (load 54, the deployment's own
+            # groups holding the GIL) woke past a deadline and retracted a holder whose heartbeat or hold was already
+            # waiting in its socket; frames that arrived count before the lease is judged silent
             for key, events in self.selector.select(max(0.0, timeout)):
                 if key.data is None:
                     self._accept()
@@ -190,6 +198,12 @@ class Server:
                     self._read(key.data)
                 if isinstance(key.data, _Client) and events & selectors.EVENT_WRITE:
                     self._flush(key.data)
+            now = time.monotonic()
+            for name in [name for name, (_, expires) in self.leases.items() if now > expires]:
+                self._retract(name)  # its holder went silent for lease_s (crashed, killed, slow)
+            if now >= next_record:
+                self._records()
+                next_record += 1.0
 
     def _accept(self) -> None:
         try:
@@ -267,6 +281,7 @@ class Server:
                 "backend": self.sheet["backend"],
                 "describe": self.sheet["hash"],
                 "address": address(self.sheet["system"]),
+                "hold_max_s": HOLD_MAX_S,
             }
             self._send(client, frame(HELLO, json.dumps(reply).encode()))
         elif kind == DESCRIBE:
@@ -279,8 +294,12 @@ class Server:
                 index = self.names.index(name) if name in self.names else None
                 if index in self.cached:  # the cached latest value, at once
                     self._send(client, frame(DATA, struct.pack("<H", index) + codec.lkf(self.cached[index])))
-        elif kind in (WRITE, LEASE):
-            self._write(client, payload if kind == WRITE else None)
+        elif kind == WRITE:
+            self._write(client, payload)
+        elif kind == LEASE:
+            if payload:
+                self._hold(client, float(json.loads(payload)["hold_s"]))
+            self._write(client, None)
         elif kind == CONTROL:
             self._send(
                 client, frame(REFUSED, json.dumps({"reason": "CONTROL is not served in v0", "holder": None}).encode())
@@ -307,9 +326,14 @@ class Server:
         if name is None:  # the heartbeat: it renews every lease this client holds, and takes none
             for held, (holder, _) in self.leases.items():
                 if holder is client:
-                    self.leases[held] = (client, now + client.lease_s)
+                    self.leases[held] = (client, max(now + client.lease_s, self.holds.get(held, 0.0)))
             return
         holder, expires = self.leases.get(name, (client, 0.0))
+        if holder is not client and holder.gone:  # its holder left; only a hold kept it: anyone may take it over
+            self._log(f"lease on {name!r} taken over by {client.name} from {holder.name}'s hold")
+            self.holds.pop(name, None)
+            holder, expires = client, 0.0
+            self.leases[name] = (client, now + client.lease_s)
         if holder is not client and now <= expires:
             self.refused[name] += 1
             self._send(
@@ -320,15 +344,28 @@ class Server:
         if holder is not client or name not in self.leases:
             self.granted += 1
             self._log(f"lease on {name!r} granted to {client.name}")
+        self.holds.pop(name, None)  # a new value: an earlier hold was the old value's
         self.leases[name] = (client, now + client.lease_s)
         value = codec.decode(payload[2:], message_type(self.ports[name]["type"]))
         sent = self.clock()
         for slot in self.inputs.get(name, []):
             (slot.push if hasattr(slot, "ready") else slot.write)(value, sent)
 
+    def _hold(self, client: _Client, hold_s: float) -> None:
+        """Keep every input `client` holds for min(hold_s, HOLD_MAX_S) after it leaves (A71, proposed)."""
+        if not hold_s > 0:
+            raise ValueError(f"hold_s {hold_s!r}: a hold is a time > 0 s")
+        until = time.monotonic() + min(hold_s, HOLD_MAX_S)
+        for name, (holder, expires) in self.leases.items():
+            if holder is client:
+                self.holds[name] = until
+                self.leases[name] = (client, max(expires, until))
+                self._log(f"lease on {name!r} held for {min(hold_s, HOLD_MAX_S):g} s after {client.name} leaves")
+
     def _retract(self, name: str) -> None:
         """The input's lease lapsed: it reads None (a queue is emptied) until its next value."""
         holder, _ = self.leases.pop(name)
+        self.holds.pop(name, None)
         self._log(f"lease on {name!r} released: {holder.name} left or went silent; {name!r} retracted")
         for slot in self.inputs.get(name, []):
             if hasattr(slot, "ready"):
@@ -369,8 +406,13 @@ class Server:
             pass
 
     def _drop(self, client: _Client) -> None:
+        client.gone = True
+        now = time.monotonic()
         for name in [name for name, (holder, _) in self.leases.items() if holder is client]:
-            self._retract(name)
+            if self.holds.get(name, 0.0) > now:  # held after leave: the loop retracts it when the hold runs out
+                self.leases[name] = (client, self.holds[name])
+            else:
+                self._retract(name)
         try:
             self.selector.unregister(client.connection)
         except (KeyError, ValueError):

@@ -115,6 +115,36 @@ def _register(cls: type) -> type:
     return cls
 
 
+class _Refused:
+    """What PartComponent._call returns when the part raised (None is a part's own answer: command() returns it)."""
+
+    def __repr__(self) -> str:
+        return "_REFUSED"
+
+
+_REFUSED = _Refused()
+
+
+def _given(value: Any) -> Any:
+    return None if value is _REFUSED else value
+
+
+def _hold_for(command: Any, reading: Any, stamp: float) -> Any:
+    """The retract rule's command (PartComponent._retract): hold where `reading` says the part is, or the last command."""
+    if command is None:
+        return None
+    if type_name(type(command)) != "control/ServoCommand":
+        return command
+    if reading is None or getattr(reading, "position", None) is None:
+        return None
+    from robot_msgs.control import ServoCommand
+    from robot_msgs.std import Header
+
+    position = [float(value) for value in reading.position]  # WHY lists: this file imports no numpy (A59's test)
+    return ServoCommand(name=tuple(reading.name), position=position, velocity=[0.0] * len(position),
+                        header=Header(stamp=stamp))
+
+
 class PartComponent(Component):
     """One robot_models part on ports. Generated per contract by `part_class`; built by `part_component(part)`.
 
@@ -128,38 +158,71 @@ class PartComponent(Component):
             raise RuntimeError(f"{path(self)} has no part: build it with like_keras.part.part_component(part)")
         self.__dict__["_lk_said"] = None
         self.__dict__["_lk_settled"] = False  # the settings have not been published yet
+        self.__dict__["_lk_commanded"] = None  # the last command the part accepted
+        self.__dict__["_lk_holding"] = None  # the retract rule's command while no writer commands (R5)
+        self.__dict__["_lk_reading"] = None  # the last read, where a hold holds
 
     def forward(self, **inputs: Any) -> Any:
         part, ran = self.part, None
         request = inputs.get("utility_request")
         if request is not None:
             ran = self._run(request)
-        settings = self._call("configure", part.configure, inputs.get("configure"))
+        settings = _given(self._call("configure", part.configure, inputs.get("configure")))
         command = inputs.get("command")
         if command is not None:
-            self._call("command", part.command, command)
+            self.__dict__["_lk_holding"] = None
+            if self._call("command", part.command, command) is not _REFUSED:
+                self.__dict__["_lk_commanded"] = command
+        elif self._lk_commanded is not None:
+            self._retract()
         reading = self._call("read", part.read)
+        if reading is not _REFUSED:
+            self.__dict__["_lk_reading"] = reading
         if settings is None and (ran is not None or not self._lk_settled or inputs.get("configure") is not None):
-            settings = self._call("settings", part.settings)  # a refused configure: what reads back now
+            settings = _given(self._call("settings", part.settings))  # a refused configure: what reads back now
         self.__dict__["_lk_settled"] = True
         diagnostics = part.diagnostics()
         if diagnostics.level in ("ok", "warn", "error"):
             self.health(diagnostics.level, diagnostics.code or ("" if diagnostics.level == "ok" else "PartFault"))
-        return reading, settings, diagnostics, ran
+        return _given(reading), settings, diagnostics, ran
 
     def _call(self, what: str, call: Callable[..., Any], *args: Any) -> Any:
-        """One call of the part; a refusal (ValueError, TypeError) or a fault is logged once, never raised: the part's
-        own diagnostics say what state it is in, and the group keeps serving the other ports."""
+        """One call of the part; a refusal (ValueError, TypeError) or a fault is logged once per value, never raised:
+        the part's own diagnostics say what state it is in, and the group keeps serving the other ports. Returns
+        `_REFUSED` when the call raised.
+
+        WHY once per value, not once per text (CONTRACT §15 A71, proposed): a held command is re-applied every step,
+        so its refusal is said once; but a NEW command refused for the same reason is a new answer a writer waits for
+        (`lk send` hears a command's refusal on this log), and saying it only once left the second one unanswered."""
         if args and args[0] is None:
             return None
         try:
             return call(*args)
         except Exception as error:  # noqa: BLE001  WHY: one bad command must not deactivate the part's group
-            said = f"{what} refused: {type(error).__name__}: {error}"
-            if said != self._lk_said:
+            said = (f"{what} refused: {type(error).__name__}: {error}", args[0] if args else None)
+            last = self._lk_said
+            if last is None or said[0] != last[0] or said[1] is not last[1]:
                 self.__dict__["_lk_said"] = said
-                self.log.error(said)
-            return None
+                self.log.error(said[0])
+            return _REFUSED
+
+    def _retract(self) -> None:
+        """The command input reads None after the part was commanded: its writer's lease lapsed or it left (attach
+        retracts the input, CONTRACT §9.3). The part's retract rule then commands it (R5, as the served
+        HardwareInterface does): a ServoCommand part (servo, belt) holds at the measured position with zero
+        velocity, re-sent every step so a board's watchdog keeps being fed; any other actuator (a gripper) keeps its
+        last accepted command. WHY (report part-cli-2026-12-10, gap 2): a part that just stopped calling command()
+        left the safe stop to each board's watchdog timeout_mode, which may be limp."""
+        hold = self._lk_holding
+        if hold is None:
+            hold = _hold_for(self._lk_commanded, self._lk_reading, self.now())
+            if hold is None:
+                return
+            self.__dict__["_lk_holding"] = hold
+            self.log.warning("command retracted (its writer left): "
+                             + ("holding at the measured position" if hold is not self._lk_commanded
+                                else "keeping the last command"))
+        self._call("command", self.part.command, hold)
 
     def _run(self, request: Any) -> Any:
         from robot_msgs.interaction import UserResponse
