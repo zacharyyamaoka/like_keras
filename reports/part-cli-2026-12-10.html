@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Part command line</title>
+<meta name="description" content="Five proposals for sending command lines to robot parts through like_keras, one-shot and session, with the safe stop and RobotDx's console on the same line.">
+<style>
+:root{
+  --bg:#fbfaf7; --panel:#ffffff; --ink:#1d1f23; --ink-2:#4a4f58; --ink-3:#7a808a; --line:#dcd8cf;
+  --accent:#2f6fd6; --accent-soft:#e6eefb; --good:#1f7a4a; --good-soft:#e3f3ea; --warn:#9a6400; --warn-soft:#fbf0d9;
+  --bad:#b3261e; --bad-soft:#fbe5e3; --term-bg:#16181d; --term-ink:#d8dde6; --term-dim:#7d8695; --term-ok:#7fd49b;
+  --term-bad:#ff8a80; --term-key:#8ab4ff; --term-str:#e5c07b; --tmp:#8a8f98;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121417; --panel:#1a1d22; --ink:#e7e9ee; --ink-2:#b5bac4; --ink-3:#868c97; --line:#2e333b;
+    --accent:#7aa7ff; --accent-soft:#1b2a45; --good:#6fd39a; --good-soft:#15301f; --warn:#e8b54a; --warn-soft:#352a12;
+    --bad:#ff8a80; --bad-soft:#3a1a18; --term-bg:#0b0c0f; --tmp:#8a8f98;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121417; --panel:#1a1d22; --ink:#e7e9ee; --ink-2:#b5bac4; --ink-3:#868c97; --line:#2e333b;
+  --accent:#7aa7ff; --accent-soft:#1b2a45; --good:#6fd39a; --good-soft:#15301f; --warn:#e8b54a; --warn-soft:#352a12;
+  --bad:#ff8a80; --bad-soft:#3a1a18; --term-bg:#0b0c0f; --tmp:#8a8f98;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1060px;margin:0 auto;padding:28px 16px 80px}
+h1{font-size:28px;line-height:1.2;margin:0 0 4px}
+h2{font-size:21px;margin:44px 0 10px;padding-top:12px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:22px 0 6px}
+p{margin:8px 0}
+.sub{color:var(--ink-3);font-size:13.5px;margin-bottom:18px}
+code,kbd,.mono{font-family:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace;font-size:.88em}
+code{background:var(--accent-soft);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+a{color:var(--accent)}
+.verdict{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--good);border-radius:10px;padding:14px 18px;margin:16px 0}
+.verdict p{margin:4px 0}
+.verdict b{color:var(--good)}
+.quote{border-left:3px solid var(--line);padding:4px 14px;color:var(--ink-2);font-style:italic;margin:12px 0}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.toc a{text-decoration:none;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;font-size:13.5px;color:var(--ink)}
+.toc a:hover{border-color:var(--accent)}
+.tablewrap{overflow-x:auto;margin:10px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:600;color:var(--ink-2);background:var(--bg)}
+tr:last-child td{border-bottom:0}
+td.n{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+.s5{color:var(--good);font-weight:700}.s4{color:var(--good)}.s3{color:var(--warn)}.s2,.s1{color:var(--bad);font-weight:600}
+tr.pick td{background:var(--good-soft)}
+.prop{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:22px 0}
+.prop h2{border:0;margin:0 0 4px;padding:0}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;margin-right:6px;vertical-align:2px}
+.tag.rec{background:var(--good-soft);color:var(--good)}
+.tag.part{background:var(--accent-soft);color:var(--accent)}
+.tag.no{background:var(--bad-soft);color:var(--bad)}
+.oneliner{font-size:15px;color:var(--ink-2);margin:6px 0 12px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:760px){.grid2{grid-template-columns:1fr}}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--bg)}
+.card h4{margin:0 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-3)}
+.card p,.card ul{margin:4px 0;font-size:14.5px}
+.card ul{padding-left:18px}
+.term{background:var(--term-bg);color:var(--term-ink);border-radius:10px;padding:12px 14px;margin:12px 0;overflow-x:auto;font:13px/1.5 ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;white-space:pre}
+.term .p{color:var(--term-dim)}.term .c{color:#fff;font-weight:600}.term .ok{color:var(--term-ok)}.term .bad{color:var(--term-bad)}
+.term .k{color:var(--term-key)}.term .s{color:var(--term-str)}.term .d{color:var(--term-dim)}
+.term .bar{display:block;color:var(--term-dim);border-bottom:1px solid #2a2e36;margin:-2px 0 8px;padding-bottom:6px}
+.syn{width:100%}
+.syn td:first-child{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;white-space:nowrap}
+.syn tr.badline td{background:var(--bad-soft)}
+svg.dia{width:100%;height:auto;display:block;margin:8px 0 4px}
+svg.dia text{font:13px ui-sans-serif,system-ui,sans-serif;fill:var(--ink)}
+svg.dia text.sm{font-size:11.5px;fill:var(--ink-3)}
+svg.dia text.b{font-weight:600}
+svg.dia .box{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+svg.dia .own{fill:var(--good-soft);stroke:var(--good);stroke-width:2}
+svg.dia .tmp{fill:var(--bg);stroke:var(--tmp);stroke-width:1.5;stroke-dasharray:5 4}
+svg.dia .hw{fill:var(--warn-soft);stroke:var(--warn);stroke-width:1.5}
+svg.dia .ar{stroke:var(--ink-2);stroke-width:1.6;fill:none}
+svg.dia .arx{stroke:var(--bad);stroke-width:1.6;fill:none;stroke-dasharray:4 3}
+svg.dia .head{fill:var(--ink-2)}
+svg.dia .headx{fill:var(--bad)}
+svg.dia text.x{fill:var(--bad);font-weight:600}
+.legend{font-size:12.5px;color:var(--ink-3);display:flex;gap:14px;flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:14px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.legend .lo::before{background:var(--good-soft);border:2px solid var(--good)}
+.legend .lt::before{border:1.5px dashed var(--tmp)}
+.legend .lh::before{background:var(--warn-soft);border:1.5px solid var(--warn)}
+.cost{font-size:14px;color:var(--ink-2)}
+.tradeoff{margin-top:10px;padding:8px 12px;border-radius:8px;background:var(--accent-soft);font-size:14.5px}
+ul.tight{margin:6px 0;padding-left:20px}ul.tight li{margin:3px 0}
+.themebtn{float:right;font-size:12.5px;border:1px solid var(--line);background:var(--panel);color:var(--ink-2);border-radius:999px;padding:3px 10px;cursor:pointer}
+.foot{color:var(--ink-3);font-size:13px;margin-top:40px}
+</style>
+</head>
+<body>
+<main>
+<button class="themebtn" id="themebtn" type="button">Theme: auto</button>
+<h1>Typing commands at robot parts, through like_keras</h1>
+<div class="sub">Five proposals · like_keras · 2026-12-10 · for RobotDx's Command tab and for agents in a shell · proposals only, no code changed</div>
+
+<div class="verdict">
+<p><b>Recommend C with D's hold rule:</b> <code>lk send</code> for one line and <code>lk attach &lt;part&gt;</code> for a session, both talking to the attach socket each deployment already serves. No new daemon, and no dora node per call.</p>
+<p>One-shot commands that must keep acting after the CLI exits carry a capped <code>--hold 5s</code>. The gateway keeps the write lease for that long. When the lease lapses, the <b>part component</b> runs its own retract rule: a servo holds where it is measured, and a belt stops. The safe stop never depends on the CLI.</p>
+<p>RobotDx imports the same line parser (a new <code>like_keras/console.py</code>) and keeps one session per browser tab, so a line copied from the console runs unchanged in a shell. Add B's per-machine daemon only if measured per-call start-up becomes the bottleneck. The lines don't change when it lands.</p>
+</div>
+
+<div class="quote">"I see two option 1 it either brings up a new node in the system there. OR we always have like a CLI thing running that consumes it and sends it?" (Zach, 2026-12-10)</div>
+<p><b>Short answer to that question:</b> the "always running thing" already exists. Every like_keras deployment that exposes ports serves an attach socket. Under dora it is served by a gateway node (CONTRACT §9.2–9.3), which is a normal node for exactly this reason: dora 0.5.0 never answers a node that joins a running multi-machine dataflow late (<code>robotparts/docs/drivers.md</code>, "Gateway"). So option 1, a new node per command, cannot be a dora node. It can only be a short-lived client of that socket. In practice the five proposals differ on one question: <b>who owns a command after the line has been typed</b>.</p>
+
+<div class="toc">
+<a href="#exists">What exists</a><a href="#criteria">Criteria</a><a href="#A">A · temporary node</a><a href="#B">B · daemon</a><a href="#C">C · one-shot + attach session</a><a href="#D">D · node-owned goals</a><a href="#E">E · Python in-process</a><a href="#rec">Recommendation</a><a href="#prior">Prior art</a><a href="#decide">Decision surface</a>
+</div>
+
+<h2 id="exists">What exists today (read, not guessed)</h2>
+<ul class="tight">
+<li><b>The attach socket</b> (<code>src/like_keras/attach.py</code>, CONTRACT §9.3) carries framed binary messages: HELLO, DESCRIBE, SUB, DATA, WRITE, LEASE, REFUSED and CONTROL. One client at a time holds the <b>write lease</b> on each exposed input. The lease is renewed by every write and by a heartbeat sent every <code>lease_s/3</code>; the default <code>lease_s</code> is 0.25 s. A holder that goes silent loses the lease, and <code>_retract</code> sets that input to <code>None</code>. A client that disconnects cleanly is retracted <i>immediately</i> (<code>_drop</code>).</li>
+<li><b>Parts are components</b> (<code>part.py</code>). Each part has <code>read</code>, <code>command</code>, <code>settings</code>, <code>configure</code> and <code>diagnostics</code> ports, plus <code>utility_request → utility_response</code>, a robot_msgs <code>CommandRequest</code> answered by a <code>UserResponse</code> with a request id. <code>command</code> keeps only the latest value and is re-applied <b>every step</b>, so the core already resends to the moteus watchdog for as long as the command stands. <code>serve_hardware(hw)</code> puts a whole part tree on one socket, and <code>attach_hardware</code> mirrors it into a script.</li>
+<li><b>Retract behaviour differs between the two paths.</b> The served HardwareInterface holds at the measured position when its writer leaves (<code>hardware_interface.py:141</code>, rule R5). A <i>part</i> component just stops calling <code>part.command</code>. A moteus board then trips its own ~0.1 s watchdog into mode 11, which does whatever <code>servo.timeout_mode</code> says (0 stopped, 10 decelerate and hold, 12 zero velocity, 15 brake; <code>driver_moteus/board.py:18</code>). Every proposal has to close this gap.</li>
+<li><b>Commands get no answer.</b> A refused <code>part.command</code> is logged once on the part's <code>log</code> port (<code>PartComponent._call</code>), with no request id. Utilities do get answers. A CLI therefore needs a way to hear a refusal of a command (see each proposal's ergonomics).</li>
+<li><b><code>lk</code> today</b> (<code>cli.py</code>) has <code>ls</code>, <code>top</code> and <code>stub</code>, and nothing that writes. Each driver ships its own socket CLI on the drivers.md pattern: <code>moteus-net send cycle --position RAD --ttl S</code>, <code>obsbot-net goto --pan --tilt --zoom</code> (degrees), <code>belt-net acquire|speed|release</code>. They all print one JSON object per command, use exit codes 0 / 2 refused / 3 no gateway / 5 stale, and kill themselves on a hard deadline.</li>
+<li><b>Measured on this box</b> (warm cache, like_keras venv): importing <code>like_keras.cli + attach</code> takes <b>0.14–0.22 s</b>. Adding <code>like_keras.part</code> + robot_msgs (numpy) takes <b>0.35–0.45 s</b>. A bare stdlib socket client takes <b>0.03 s</b>. So "one process per command" costs a few hundred ms, which is fine for a person or an agent and wrong for a 50 Hz slider.</li>
+<li><b>Proven safe stop:</b> the always-on pendulum on real CAN 11 (2026-11-28, <code>examples/pendulum/README.md</code>) ran five attached scripts, one of them SIGKILLed mid-move: 0 faults. That run used the HardwareInterface path with R5 hold, not the part path.</li>
+</ul>
+
+<h2 id="criteria">Criteria, weighted for Zach's situation</h2>
+<p>Scored 1–5. The weights reflect what the brief puts first: agents drive it unattended (no hang matters most), and both modes and the safe stop are hard requirements.</p>
+<div class="tablewrap">
+<table>
+<tr><th>Criterion</th><th>Weight</th><th>A<br>temporary node</th><th>B<br>daemon</th><th>C<br>one-shot + session</th><th>D<br>node-owned goals</th><th>E<br>Python</th><th>C + D hold<br>(recommended)</th></tr>
+<tr><td>Agents can drive it with no hang (deadline, one JSON reply, exit code)</td><td class="n">25</td><td class="n s3">3</td><td class="n s5">5</td><td class="n s4">4</td><td class="n s4">4</td><td class="n s2">2</td><td class="n s4">4</td></tr>
+<tr><td>One-shot <i>and</i> session, no process per command in a session</td><td class="n">20</td><td class="n s2">2</td><td class="n s5">5</td><td class="n s4">4</td><td class="n s5">5</td><td class="n s3">3</td><td class="n s5">5</td></tr>
+<tr><td>Safe stop when the CLI dies; who owns 50 Hz streams and watchdog resends</td><td class="n">20</td><td class="n s4">4</td><td class="n s4">4</td><td class="n s5">5</td><td class="n s5">5</td><td class="n s3">3</td><td class="n s5">5</td></tr>
+<tr><td>The same line in RobotDx's console and in a shell</td><td class="n">15</td><td class="n s4">4</td><td class="n s5">5</td><td class="n s5">5</td><td class="n s4">4</td><td class="n s2">2</td><td class="n s5">5</td></tr>
+<tr><td>Works within dora 0.5's limits (no late-joining node, multi-machine)</td><td class="n">10</td><td class="n s2">2</td><td class="n s5">5</td><td class="n s4">4</td><td class="n s5">5</td><td class="n s4">4</td><td class="n s4">4</td></tr>
+<tr><td>Build cost in like_keras</td><td class="n">10</td><td class="n s4">4</td><td class="n s2">2</td><td class="n s4">4</td><td class="n s3">3</td><td class="n s5">5</td><td class="n s4">4</td></tr>
+<tr class="pick"><td><b>Weighted score (out of 5)</b></td><td class="n">100</td><td class="n">3.15</td><td class="n">4.50</td><td class="n">4.35</td><td class="n">4.40</td><td class="n">2.90</td><td class="n"><b>4.55</b></td></tr>
+</table>
+</div>
+<p class="cost">B scores almost as well but adds a new always-on process per machine, with its own supervisor, version skew and a "daemon not running" failure. Everything B does better (start-up speed, name lookup, reaching across the LAN) can be added later behind the same lines. That is why it is phase 2 and not the base.</p>
+
+<p class="legend"><span class="lo">long-lived owner of the command</span><span class="lt">temporary process</span><span class="lh">hardware / board</span></p>
+
+<!-- ================================================================ A -->
+<section class="prop" id="A">
+<h2><span class="tag no">not recommended</span>A · A temporary node per command (ROS style)</h2>
+<p class="oneliner">Zach's option 1. Like <code>ros2 topic pub</code>, each call starts a short-lived node that publishes on a port and exits, or keeps publishing at <code>--rate</code> until killed.</p>
+<svg class="dia" viewBox="0 0 760 230" role="img" aria-label="Proposal A process model">
+<defs><marker id="ha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10z"/></marker>
+<marker id="hx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="headx" d="M0,0 L10,5 L0,10z"/></marker></defs>
+<rect class="box" x="10" y="20" width="130" height="52" rx="8"/><text x="75" y="42" text-anchor="middle" class="b">agent shell</text><text x="75" y="60" text-anchor="middle" class="sm">or RobotDx server</text>
+<rect class="tmp" x="170" y="14" width="210" height="64" rx="8"/><text x="275" y="36" text-anchor="middle" class="b">lk pub (one process)</text><text x="275" y="54" text-anchor="middle" class="sm">--once, or --rate 50 until killed</text><text x="275" y="70" text-anchor="middle" class="sm">0.35–0.45 s to start</text>
+<path class="ar" d="M140,46 L168,46" marker-end="url(#ha)"/>
+<rect class="box" x="420" y="10" width="150" height="40" rx="8"/><text x="495" y="35" text-anchor="middle">dora daemon</text>
+<path class="arx" d="M380,30 L418,30" marker-end="url(#hx)"/><text x="399" y="22" text-anchor="middle" class="x">✗</text>
+<text x="580" y="28" class="sm">dora 0.5.0 never answers</text><text x="580" y="44" class="sm">a node that joins late</text><text x="580" y="60" class="sm">(multi-machine)</text>
+<rect class="box" x="420" y="100" width="150" height="46" rx="8"/><text x="495" y="120" text-anchor="middle">gateway</text><text x="495" y="137" text-anchor="middle" class="sm">attach socket</text>
+<path class="ar" d="M275,78 C290,120 370,123 418,123" marker-end="url(#ha)"/><text x="200" y="128" class="sm">so it must be this</text>
+<rect class="box" x="420" y="170" width="150" height="50" rx="8"/><text x="495" y="192" text-anchor="middle">part component</text><text x="495" y="209" text-anchor="middle" class="sm">applies latest each step</text>
+<path class="ar" d="M495,146 L495,168" marker-end="url(#ha)"/>
+<rect class="hw" x="620" y="170" width="130" height="50" rx="8"/><text x="685" y="192" text-anchor="middle">moteus board</text><text x="685" y="209" text-anchor="middle" class="sm">watchdog ~0.1 s</text>
+<path class="ar" d="M570,195 L618,195" marker-end="url(#ha)"/>
+</svg>
+<div class="grid2">
+<div class="card"><h4>1 · Process model</h4><p>A new process for every call, which is the temporary node. It cannot be a dora node (see diagram), so it is really a short-lived attach client that uses <code>lk.attach</code>, the same way <code>examples/pendulum/script.py</code> does.</p></div>
+<div class="card"><h4>2 · One-shot and session</h4><p>One-shot means <code>--once</code>. A "session" is <code>--rate 50</code>, which publishes the same message until killed. There is no interactive session: each change of target is a new process, and a new lease handover between them.</p></div>
+<div class="card"><h4>3 · Continuous commands and the safe stop</h4><p>The temporary process owns its stream. When it dies, the socket closes and the input is retracted at once. The part then stops resending, and the board watchdog trips. A <code>--once</code> position therefore lasts only a fraction of a second, the same trap as <code>ros2 topic pub --once</code> on a velocity topic with a timeout.</p></div>
+<div class="card"><h4>4 · RobotDx</h4><p>The server spawns the same command line as a subprocess. That works for buttons. A slider needs one process per drag, or a long <code>--rate</code> process it kills and restarts on every change.</p></div>
+</div>
+<h3>5 · Syntax: topics and messages (ROS's <code>ros2 topic pub</code>)</h3>
+<div class="tablewrap"><table class="syn">
+<tr><td>lk pub servo.can11/command "{position_deg: 10}" --once</td><td>one message, then exit: the clean disconnect retracts it at once, so the servo barely moves</td></tr>
+<tr><td>lk pub servo.can11/command "{position_deg: 10}" --rate 50 --for 5s</td><td>holds 10° for 5 s by resending</td></tr>
+<tr><td>lk pub obsbot.gimbal/command "{pan_deg: 20, tilt_deg: -5}" --once</td><td>a gimbal is two servo-like joints</td></tr>
+<tr><td>lk pub d435/configure "{exposure_ms: 8}" --once</td><td>a camera has no command port, only <code>configure</code></td></tr>
+<tr class="badline"><td>lk pub servo.can11/command "{position_deg: 200}" --once</td><td><b>the bad line exits 0</b>: the message was published. The part logs <code>command refused</code> on its log port, which this process never reads</td></tr>
+</table></div>
+<div class="term"><span class="bar">agent shell, proposal A</span><span class="p">$</span> <span class="c">lk pub servo.can11/command "{position_deg: 10}" --rate 50 --for 2s</span>
+{<span class="k">"ok"</span>: true, <span class="k">"published"</span>: 100, <span class="k">"port"</span>: <span class="s">"rack.hw.servo_can11__command"</span>, <span class="k">"ms"</span>: 2410}
+<span class="p">$</span> <span class="c">lk pub servo.can11/command "{position_deg: 200}" --once</span>
+{<span class="k">"ok"</span>: true, <span class="k">"published"</span>: 1}          <span class="d"># but the part refused it, and nobody heard</span>
+<span class="p">$</span> <span class="c">echo $?</span>
+0</div>
+<div class="grid2">
+<div class="card"><h4>6 · Agent ergonomics</h4><p>Deadlines are easy, since every process dies by <code>--for</code>. The reply only says "published", never "accepted". That is pub/sub with no answer, the very thing like_keras moved away from on Nov 15. A wait-for-ack flag would make it C.</p></div>
+<div class="card"><h4>7 · Build cost</h4><p><code>cli.py</code> gains <code>pub</code> (+150 lines), plus a YAML/JSON-to-message parser (+200) and tests. About <b>400 lines</b>.</p></div>
+</div>
+<p class="tradeoff"><b>Trade-off:</b> the most familiar to anyone from ROS and the least code, but a one-shot can't hold a servo, nothing confirms a command was accepted, and it can't be a dora node anyway.</p>
+</section>
+
+<!-- ================================================================ B -->
+<section class="prop" id="B">
+<h2><span class="tag part">phase 2</span>B · An always-on <code>lk</code> daemon per machine; the CLI is a thin client</h2>
+<p class="oneliner">Zach's option 2, done the way <code>docker</code> → <code>dockerd</code>, <code>ros2 daemon</code> and <code>ssh</code> ControlMaster do it. One background process per computer keeps connections open to every deployment's socket, and the <code>lk</code> command just relays to it.</p>
+<svg class="dia" viewBox="0 0 760 230" role="img" aria-label="Proposal B process model">
+<defs><marker id="hb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10z"/></marker></defs>
+<rect class="box" x="10" y="14" width="130" height="44" rx="8"/><text x="75" y="41" text-anchor="middle" class="b">agent shell</text>
+<rect class="tmp" x="10" y="74" width="130" height="50" rx="8"/><text x="75" y="96" text-anchor="middle">lk send …</text><text x="75" y="113" text-anchor="middle" class="sm">stdlib only, 0.03 s</text>
+<rect class="box" x="10" y="150" width="130" height="64" rx="8"/><text x="75" y="174" text-anchor="middle" class="b">RobotDx server</text><text x="75" y="192" text-anchor="middle" class="sm">one session</text><text x="75" y="207" text-anchor="middle" class="sm">per browser tab</text>
+<path class="ar" d="M75,58 L75,72" marker-end="url(#hb)"/>
+<rect class="own" x="168" y="40" width="276" height="150" rx="10"/><text x="306" y="64" text-anchor="middle" class="b">lkd (one per computer)</text>
+<text x="180" y="88" class="sm">• open attach connections, describe cache</text><text x="180" y="106" class="sm">• name → address table (servo.can11)</text><text x="180" y="124" class="sm">• leases held for its sessions</text><text x="180" y="142" class="sm">• holds with a deadline, 50 Hz generators</text><text x="180" y="160" class="sm">• LAN listener to peer lkd (allowlist)</text><text x="180" y="178" class="sm">unix:$XDG_RUNTIME_DIR/like_keras/lkd.sock</text>
+<path class="ar" d="M140,99 L166,99" marker-end="url(#hb)"/><path class="ar" d="M140,182 L166,160" marker-end="url(#hb)"/>
+<rect class="box" x="470" y="20" width="140" height="46" rx="8"/><text x="540" y="40" text-anchor="middle">rack gateway</text><text x="540" y="56" text-anchor="middle" class="sm">attach socket</text>
+<rect class="box" x="470" y="90" width="140" height="46" rx="8"/><text x="540" y="110" text-anchor="middle">obsbot gateway</text><text x="540" y="126" text-anchor="middle" class="sm">attach socket</text>
+<rect class="tmp" x="470" y="160" width="140" height="46" rx="8"/><text x="540" y="180" text-anchor="middle">lkd on hyper</text><text x="540" y="196" text-anchor="middle" class="sm">another computer</text>
+<path class="ar" d="M444,70 L468,45" marker-end="url(#hb)"/><path class="ar" d="M444,113 L468,113" marker-end="url(#hb)"/><path class="ar" d="M444,160 L468,180" marker-end="url(#hb)"/>
+<rect class="hw" x="650" y="20" width="100" height="46" rx="8"/><text x="700" y="47" text-anchor="middle">CAN 11</text>
+<rect class="hw" x="650" y="90" width="100" height="46" rx="8"/><text x="700" y="117" text-anchor="middle">gimbal</text>
+<path class="ar" d="M610,43 L648,43" marker-end="url(#hb)"/><path class="ar" d="M610,113 L648,113" marker-end="url(#hb)"/>
+</svg>
+<div class="grid2">
+<div class="card"><h4>1 · Process model</h4><p>A long-lived <code>lkd</code> runs on each computer under systemd. The CLI does not import like_keras. It writes one JSON line to <code>lkd.sock</code> and reads one back. The daemon translates the line into attach-socket messages using the part's contract.</p></div>
+<div class="card"><h4>2 · One-shot and session</h4><p>One-shot: <code>lk send servo.can11 pos 10deg --hold 5s</code> returns in ~30 ms, and the daemon holds the command for 5 s. Session: <code>lk session</code> keeps the connection to the daemon open. You type a line and get a JSON reply, or pipe lines in with <code>--json</code>. Neither starts a process per command.</p></div>
+<div class="card"><h4>3 · Continuous commands and the safe stop</h4><p>The daemon owns generators and timed holds. When a session's connection drops, the daemon ends that session's streams and releases its leases. If the daemon itself dies, its attach connections close and the gateway retracts everything it held. The part's retract rule then applies.</p></div>
+<div class="card"><h4>4 · RobotDx</h4><p>The RobotDx server is just another daemon client: one session per browser tab, the typed line forwarded unchanged, and a slider at 50 Hz sent as <code>stream</code> lines on that session.</p></div>
+</div>
+<h3>5 · Syntax: verbs from the part's contract, vendor verbs as aliases</h3>
+<div class="tablewrap"><table class="syn">
+<tr><td>lk send servo.can11 pos 10deg --hold 5s</td><td>ServoCommand(position=0.1745 rad), held by lkd for 5 s</td></tr>
+<tr><td>lk send servo.can11 d pos 0.0278 0 nan</td><td>tview alias, in revolutions at the output: the same 10°</td></tr>
+<tr><td>lk send obsbot goto 20 -5</td><td>obsbot-net alias for <code>pos pan=20deg tilt=-5deg</code></td></tr>
+<tr><td>lk set d435 exposure 8ms</td><td>configure: CameraSettings(exposure_time=0.008)</td></tr>
+<tr class="badline"><td>lk send servo.can11 pos 200deg</td><td><b>refused, exit 2</b>: the daemon checks against the part's <code>settings</code> before sending</td></tr>
+</table></div>
+<div class="term"><span class="bar">agent shell, proposal B</span><span class="p">$</span> <span class="c">lk send servo.can11 pos 10deg --hold 5s</span>
+{<span class="k">"ok"</span>: true, <span class="k">"part"</span>: <span class="s">"servo.can11"</span>, <span class="k">"at"</span>: <span class="s">"unix:/run/user/1000/like_keras/rack.sock"</span>, <span class="k">"sent"</span>: {<span class="k">"position_deg"</span>: 10.0}, <span class="k">"held_until_s"</span>: 5.0, <span class="k">"ms"</span>: 31}
+<span class="p">$</span> <span class="c">lk send servo.can11 pos 200deg</span>
+{<span class="k">"ok"</span>: false, <span class="k">"refused"</span>: <span class="s">"position 200° is past the joint's max 170° (settings.position_max)"</span>, <span class="k">"exit"</span>: 2}
+<span class="p">$</span> <span class="c">lk session --json</span>
+<span class="p">&gt;</span> <span class="c">stream servo.can11 sine 10deg 0.5Hz --rate 50 --for 10s</span>
+{<span class="k">"ok"</span>: true, <span class="k">"stream"</span>: 1, <span class="k">"owner"</span>: <span class="s">"lkd"</span>, <span class="k">"ends_s"</span>: 10.0}
+<span class="p">&gt;</span> <span class="c">^D</span>                     <span class="d"># session closed, so lkd ends stream 1 and the part holds where measured</span></div>
+<div class="grid2">
+<div class="card"><h4>6 · Agent ergonomics</h4><p>Best of the five. Calls take ~30 ms, completion works offline from the describe cache, and the deadline is enforced in the client (no answer within its deadline is exit 3). Failure modes an agent must learn: "lkd not running" (exit 3, naming <code>systemctl --user start lkd</code>) and a daemon whose like_keras version differs from the deployment's.</p></div>
+<div class="card"><h4>7 · Build cost</h4><p>New <code>src/like_keras/daemon.py</code> (~700 lines: socket server, session table, generators, holds, LAN peer), <code>console.py</code> (the line parser, ~350), a thin <code>cli.py</code> client (+150), a systemd unit, plus tests. About <b>1,400 lines</b>, plus a supervisor and a RobotDx check for the daemon itself.</p></div>
+</div>
+<p class="tradeoff"><b>Trade-off:</b> the fastest and smoothest to use, but it adds a fleet-wide always-on process that has to be supervised, version-matched and diagnosed, on top of the gateway that already exists.</p>
+</section>
+
+<!-- ================================================================ C -->
+<section class="prop" id="C">
+<h2><span class="tag rec">recommended base</span>C · One-shot <code>lk send</code>, plus <code>lk attach &lt;part&gt;</code> for a session that holds the lease</h2>
+<p class="oneliner">Like <code>redis-cli SET k v</code> versus bare <code>redis-cli</code>, or <code>moteus_tool</code> versus <code>moteus_tool --console</code>. The only long-lived thing is the deployment's own gateway. A session is the CLI process staying alive and holding the lease.</p>
+<svg class="dia" viewBox="0 0 760 230" role="img" aria-label="Proposal C process model">
+<defs><marker id="hc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10z"/></marker></defs>
+<rect class="tmp" x="10" y="14" width="215" height="56" rx="8"/><text x="117" y="37" text-anchor="middle" class="b">lk send … (one-shot)</text><text x="117" y="55" text-anchor="middle" class="sm">write, hear the answer, exit</text>
+<rect class="tmp" x="10" y="88" width="215" height="66" rx="8"/><text x="117" y="110" text-anchor="middle" class="b">lk attach servo.can11</text><text x="117" y="128" text-anchor="middle" class="sm">REPL or stdin→JSON</text><text x="117" y="144" text-anchor="middle" class="sm">holds lease, runs its generators</text>
+<rect class="box" x="10" y="170" width="215" height="48" rx="8"/><text x="117" y="191" text-anchor="middle" class="b">RobotDx server</text><text x="117" y="208" text-anchor="middle" class="sm">console.py, one session per tab</text>
+<rect class="own" x="250" y="40" width="200" height="150" rx="10"/><text x="350" y="64" text-anchor="middle" class="b">gateway (exists)</text><text x="265" y="88" class="sm">attach socket, per-input lease</text><text x="265" y="106" class="sm">lease lapse / drop → retract</text><text x="265" y="124" class="sm">new: --hold N s keeps the lease</text><text x="265" y="140" class="sm">after the writer leaves (cap 30 s)</text><text x="265" y="158" class="sm">new: stop accepted from anyone</text>
+<path class="ar" d="M225,42 L248,80" marker-end="url(#hc)"/><path class="ar" d="M225,121 L248,118" marker-end="url(#hc)"/><path class="ar" d="M225,194 L248,160" marker-end="url(#hc)"/>
+<rect class="own" x="500" y="60" width="140" height="110" rx="10"/><text x="570" y="84" text-anchor="middle" class="b">part component</text><text x="512" y="106" class="sm">resends latest</text><text x="512" y="122" class="sm">every step (100 Hz)</text><text x="512" y="142" class="sm">new: retract rule</text><text x="512" y="158" class="sm">servo holds measured</text>
+<path class="ar" d="M450,115 L498,115" marker-end="url(#hc)"/>
+<rect class="hw" x="672" y="90" width="80" height="50" rx="8"/><text x="712" y="112" text-anchor="middle">board</text><text x="712" y="129" text-anchor="middle" class="sm">wd 0.1 s</text>
+<path class="ar" d="M640,115 L670,115" marker-end="url(#hc)"/>
+</svg>
+<div class="grid2">
+<div class="card"><h4>1 · Process model</h4><p>No daemon and no dora node. <code>lk send</code> connects to the attach socket (its address from <code>--at</code> or <code>$LK_AT</code>, echoed in every reply), writes once, listens for the answer, and exits. <code>lk attach &lt;part&gt;</code> stays connected: it is <code>lk.attach</code>'s <code>_Link</code> (heartbeat, lease, latest values) with a line reader in front of it.</p></div>
+<div class="card"><h4>2 · One-shot and session</h4><p>One-shot holds nothing by default: the lease drops when the CLI exits. <code>--hold 5s</code> asks the gateway to keep it for that long (the one change borrowed from D), and <code>--wait</code> blocks until <code>read</code> settles or a deadline passes. A session is interactive with a prompt, or <code>--json</code> for one line in and one JSON object out. One process serves any number of commands.</p></div>
+<div class="card"><h4>3 · Continuous commands and the safe stop</h4><p>Watchdog resends are already owned by the part component, which re-applies the latest command every step. Generators (<code>sine</code>, <code>step</code>, <code>chirp</code>) run in the session process and write at their rate. If the session dies, writes stop: within <code>lease_s</code> (0.25 s) on a crash, at once on a clean close. The input is retracted, and the <b>part's retract rule</b> runs: servo holds at the measured position (R5 extended to parts), belt stops, gimbal stays.</p></div>
+<div class="card"><h4>4 · RobotDx</h4><p>The server imports <code>like_keras.console</code> and runs the typed line in-process. It does not spawn a shell, and the line it accepts is exactly the <code>lk send</code> argument list. Each browser tab holds one session over a websocket, so a slider streams as lines on that session. Closing the tab closes the session, which releases the lease.</p></div>
+</div>
+<h3>5 · Syntax: <code>lk send &lt;part&gt; &lt;verb&gt; &lt;args&gt;</code>; the same line without the prefix inside a session</h3>
+<div class="tablewrap"><table class="syn">
+<tr><td>lk send servo.can11 pos 10deg --hold 3s --wait</td><td>move, hold 3 s, return once <code>read</code> is within tolerance</td></tr>
+<tr><td>lk run servo.can11 identify --dry-run</td><td>a utility: <code>CommandRequest(verb="identify", args=(1.0,))</code>, answered with the request id</td></tr>
+<tr><td>lk send obsbot pos pan=20deg tilt=-5deg</td><td>generic; <code>lk send obsbot goto 20 -5</code> is the vendor alias</td></tr>
+<tr><td>lk set d435 exposure 8ms gain 6dB</td><td>configure; reply carries what the camera kept (<code>settings</code> read back)</td></tr>
+<tr class="badline"><td>lk send servo.can11 pos 10</td><td><b>refused, exit 2</b>: "10 has no unit: say 10deg or 0.1745rad". Angles never take a bare number</td></tr>
+</table></div>
+<div class="term"><span class="bar">agent shell, proposal C</span><span class="p">$</span> <span class="c">export LK_AT=unix:/run/user/1000/like_keras/rack.sock</span>
+<span class="p">$</span> <span class="c">lk send servo.can11 pos 10deg --hold 3s --wait</span>
+{<span class="k">"ok"</span>: true, <span class="k">"line"</span>: <span class="s">"lk send servo.can11 pos 10deg --hold 3s --wait"</span>, <span class="k">"at"</span>: <span class="s">"unix:/run/user/1000/like_keras/rack.sock"</span>,
+ <span class="k">"sent"</span>: {<span class="k">"position_deg"</span>: 10.0}, <span class="k">"read"</span>: {<span class="k">"position_deg"</span>: 9.96, <span class="k">"velocity_deg_s"</span>: 0.1}, <span class="k">"held_until_s"</span>: 3.0, <span class="k">"ms"</span>: 612}
+<span class="p">$</span> <span class="c">lk attach servo.can11</span>
+<span class="d">servo.can11  ServoPart  lease held  read 9.96°  (help: verbs, Ctrl-D leaves and releases)</span>
+<span class="p">servo.can11&gt;</span> <span class="c">sine 10deg 0.5Hz --rate 50 --for 10s</span>
+{<span class="k">"ok"</span>: true, <span class="k">"stream"</span>: <span class="s">"sine"</span>, <span class="k">"owner"</span>: <span class="s">"this session (pid 48211)"</span>, <span class="k">"ends_s"</span>: 10.0}
+<span class="p">servo.can11&gt;</span> <span class="c">pos 10</span>
+<span class="bad">{"ok": false, "refused": "10 has no unit: say 10deg or 0.1745rad", "exit": 2}</span>
+<span class="p">servo.can11&gt;</span> <span class="c">stop</span>
+{<span class="k">"ok"</span>: true, <span class="k">"sent"</span>: {<span class="k">"mode"</span>: <span class="s">"stop"</span>}}
+<span class="p">$</span> <span class="c">lk send servo.can11 pos 20deg</span>          <span class="d"># from another shell while a session holds the lease</span>
+<span class="bad">{"ok": false, "refused": "lease held", "holder": "pid 48211 (lk attach)", "exit": 4}</span></div>
+<div class="grid2">
+<div class="card"><h4>6 · Agent ergonomics</h4><p>One JSON object per line, always with <code>line</code>, <code>at</code> and <code>ok</code>. Exit codes follow drivers.md (0 ok, 2 refused, 3 no gateway or no answer, 5 stale) plus <b>4 lease held</b>. A <code>threading.Timer</code> hard-kills the process at <code>--timeout × 2 + 5</code>, as in <code>moteus-net</code>. A command's refusal is heard by subscribing to the part's <code>log</code> and <code>diagnostics</code> for one step after the write, until commands get a request id. Values are checked locally first: the robot_msgs constructor checks types, and the part's <code>settings</code> on the socket give the limits.</p></div>
+<div class="card"><h4>7 · Build cost</h4><p><code>console.py</code> (new: grammar, units, per-contract verbs, alias tables, generators; ~450), <code>cli.py</code> <code>send / set / run / attach</code> (+250), <code>attach.py</code> hold-after-leave and stop-for-anyone (+60), <code>part.py</code> retract rule per contract (+50), tests on the moteus firmware twin. About <b>900 lines</b>, all in existing seams.</p></div>
+</div>
+<p class="tradeoff"><b>Trade-off:</b> it reuses the proven lease and retract mechanism with no new long-lived process, but each one-shot pays a 0.2–0.45 s start-up and reaches only the same computer until attach gets TCP (for now, <code>ssh -L</code> forwards the socket).</p>
+</section>
+
+<!-- ================================================================ D -->
+<section class="prop" id="D">
+<h2><span class="tag part">its hold rule is taken</span>D · The drivers.md gateway, generalised: the part's node owns every command as a goal with a deadline</h2>
+<p class="oneliner">The belt and OBSBOT pattern made generic. Every command is a <i>goal</i> with a deadline (<code>ttl_s</code>), carried as one JSON line, and the part's own node keeps it alive or runs it as a signal. "A safety rule lives in the node, not in the caller."</p>
+<svg class="dia" viewBox="0 0 760 230" role="img" aria-label="Proposal D process model">
+<defs><marker id="hd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10z"/></marker></defs>
+<rect class="tmp" x="10" y="14" width="160" height="50" rx="8"/><text x="90" y="36" text-anchor="middle" class="b">lk-net send …</text><text x="90" y="53" text-anchor="middle" class="sm">exits at once</text>
+<rect class="tmp" x="10" y="82" width="160" height="50" rx="8"/><text x="90" y="104" text-anchor="middle" class="b">nc -U / socat</text><text x="90" y="121" text-anchor="middle" class="sm">the session is the socket</text>
+<rect class="box" x="10" y="150" width="160" height="50" rx="8"/><text x="90" y="172" text-anchor="middle" class="b">RobotDx server</text><text x="90" y="189" text-anchor="middle" class="sm">relays JSON lines</text>
+<rect class="box" x="230" y="60" width="160" height="100" rx="10"/><text x="310" y="84" text-anchor="middle" class="b">gateway</text><text x="245" y="106" class="sm">JSON lines in and out</text><text x="245" y="124" class="sm">pure relay: no heartbeat,</text><text x="245" y="140" class="sm">no stop of its own</text>
+<path class="ar" d="M170,39 L228,80" marker-end="url(#hd)"/><path class="ar" d="M170,107 L228,110" marker-end="url(#hd)"/><path class="ar" d="M170,175 L228,140" marker-end="url(#hd)"/>
+<rect class="own" x="440" y="30" width="200" height="170" rx="10"/><text x="540" y="54" text-anchor="middle" class="b">part node</text><text x="455" y="78" class="sm">• goal table: one goal per part</text><text x="455" y="96" class="sm">• ttl_s per goal (cap 30 s),</text><text x="455" y="112" class="sm">  then its retract rule</text><text x="455" y="132" class="sm">• generators run here:</text><text x="455" y="148" class="sm">  {"op":"wave","shape":"sine",...}</text><text x="455" y="168" class="sm">• stop accepted from anyone</text><text x="455" y="186" class="sm">• every goal logged (sender)</text>
+<path class="ar" d="M390,110 L438,110" marker-end="url(#hd)"/>
+<rect class="hw" x="672" y="90" width="80" height="50" rx="8"/><text x="712" y="112" text-anchor="middle">board</text><text x="712" y="129" text-anchor="middle" class="sm">wd 0.1 s</text>
+<path class="ar" d="M640,115 L670,115" marker-end="url(#hd)"/>
+</svg>
+<div class="grid2">
+<div class="card"><h4>1 · Process model</h4><p>The gateway node (normal dora node, one per machine, exactly drivers.md) serves newline-delimited JSON next to the binary attach framing. The part component grows a <b>goal table</b>: the newest goal per part, its sender, its deadline. The CLI is a stdlib-only <code>lk-net</code>, ~0.03 s.</p></div>
+<div class="card"><h4>2 · One-shot and session</h4><p>One-shot is true fire-and-forget: <code>lk-net send servo.can11 pos 10deg --ttl 5</code> returns as soon as the node accepts, and the node holds it for 5 s. A session is just keeping the socket open (<code>nc -U</code>, or <code>lk-net session</code>): JSON lines in, JSON lines out.</p></div>
+<div class="card"><h4>3 · Continuous commands and the safe stop</h4><p>The node owns everything continuous. It resends to the board, and it runs a 50 Hz sine itself from one <code>wave</code> goal, so the stream never crosses a socket. When the client dies nothing changes until <code>ttl_s</code> runs out, then the retract rule runs. The deadline cap is the safety, as in the belt's 1 s freshness rule.</p></div>
+<div class="card"><h4>4 · RobotDx</h4><p>The server relays the JSON line the GUI built, and shows the CLI form beside it. The JSON is the source of truth, so the console line and the wire differ (the OBSBOT mock's proposal C hit this: "typing JSON is wordy").</p></div>
+</div>
+<h3>5 · Syntax: protocol operations (<code>obsbot-net/1</code> generalised); the CLI is flags over them</h3>
+<div class="tablewrap"><table class="syn">
+<tr><td>{"op":"pos","part":"servo.can11","position_deg":10,"ttl_s":5}</td><td>held by the node for 5 s, then the servo holds where measured</td></tr>
+<tr><td>{"op":"wave","part":"servo.can11","shape":"sine","amp_deg":10,"hz":0.5,"ttl_s":10}</td><td>the node generates 50 Hz itself</td></tr>
+<tr><td>lk-net send obsbot goto --pan 20 --tilt -5</td><td>the same flags obsbot-net has today, degrees</td></tr>
+<tr><td>{"op":"configure","part":"d435","exposure_ms":8}</td><td>a camera's settings goal, no deadline (settings persist)</td></tr>
+<tr class="badline"><td>{"op":"pos","part":"servo.can11","position_deg":10,"ttl_s":120}</td><td><b>refused, exit 2</b>: "ttl_s 120 is over this part's 30 s cap; resend within 30 s, or use a session"</td></tr>
+</table></div>
+<div class="term"><span class="bar">agent shell, proposal D</span><span class="p">$</span> <span class="c">lk-net send servo.can11 pos --deg 10 --ttl 5</span>
+{<span class="k">"ok"</span>: true, <span class="k">"goal"</span>: 812, <span class="k">"sender"</span>: <span class="s">"claude@ubuntu"</span>, <span class="k">"position_deg"</span>: 10.0, <span class="k">"expires_s"</span>: 5.0, <span class="k">"ms"</span>: 9}
+<span class="p">$</span> <span class="c">printf '%s\n' '{"op":"wave","part":"servo.can11","shape":"sine","amp_deg":10,"hz":0.5,"ttl_s":10}' | nc -U -q1 $LK_NET</span>
+{<span class="k">"ok"</span>: true, <span class="k">"goal"</span>: 813, <span class="k">"replaces"</span>: 812, <span class="k">"owner"</span>: <span class="s">"node rack.hw.servo_can11"</span>}
+<span class="p">$</span> <span class="c">lk-net send servo.can11 stop</span>        <span class="d"># anyone may stop, whoever set the goal</span>
+{<span class="k">"ok"</span>: true, <span class="k">"goal"</span>: 814, <span class="k">"replaces"</span>: 813, <span class="k">"mode"</span>: <span class="s">"stop"</span>}</div>
+<div class="grid2">
+<div class="card"><h4>6 · Agent ergonomics</h4><p>Very good: instant replies, everything is <code>status --json</code>-shaped, and <code>nc</code> works from any language. The catch is that goals outlive their sender by design, so an agent can leave a part moving for up to the cap. Every goal is logged with its sender, as OBSBOT's <code>moves.jsonl</code> is.</p></div>
+<div class="card"><h4>7 · Build cost</h4><p><code>attach.py</code> JSON-lines side door (+250), <code>part.py</code> goal table, deadlines and generators (+250; generators inside a part step blur "components hold zero functional code", Nov 29), <code>console.py</code> (+350 for the CLI and alias forms), <code>cli.py</code> (+150). About <b>1,000 lines</b>. Touching the part ports is a <b>contract barrier</b> (CONTRACT §1).</p></div>
+</div>
+<p class="tradeoff"><b>Trade-off:</b> it gives true fire-and-forget and the strongest node-side safety, but it puts behaviour (goals, generators) into the part component and makes the wire a second protocol next to attach.</p>
+</section>
+
+<!-- ================================================================ E -->
+<section class="prop" id="E">
+<h2><span class="tag no">escape hatch only</span>E · In-process: the line <i>is</i> Python, run against <code>like_keras.attach_hardware()</code></h2>
+<p class="oneliner">Like <code>python -c</code> or a Jupyter kernel over the attached hardware tree. <code>lk py "hw.servo_can11.pos(deg(10))"</code> one-shot, and <code>lk py -i</code> for a REPL with <code>hw</code> already attached. This is what the RealSense mock echoes today (driver calls).</p>
+<svg class="dia" viewBox="0 0 760 200" role="img" aria-label="Proposal E process model">
+<defs><marker id="he" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10z"/></marker></defs>
+<rect class="box" x="10" y="20" width="140" height="46" rx="8"/><text x="80" y="48" text-anchor="middle" class="b">agent shell</text>
+<rect class="box" x="10" y="120" width="140" height="56" rx="8"/><text x="80" y="143" text-anchor="middle" class="b">RobotDx server</text><text x="80" y="161" text-anchor="middle" class="sm">a kernel per tab</text>
+<rect class="tmp" x="210" y="40" width="250" height="120" rx="10"/><text x="335" y="64" text-anchor="middle" class="b">python process</text><text x="225" y="88" class="sm">hw = lk.attach_hardware(LK_AT, rd)</text><text x="225" y="106" class="sm">eval(line) with deadline 5 s</text><text x="225" y="124" class="sm">threads for streams (sine at 50 Hz)</text><text x="225" y="142" class="sm">0.35–0.45 s import per call</text>
+<path class="ar" d="M150,43 L208,70" marker-end="url(#he)"/><path class="ar" d="M150,148 L208,130" marker-end="url(#he)"/>
+<rect class="own" x="510" y="55" width="130" height="90" rx="10"/><text x="575" y="80" text-anchor="middle" class="b">gateway +</text><text x="575" y="98" text-anchor="middle" class="b">part component</text><text x="575" y="122" text-anchor="middle" class="sm">lease, retract</text>
+<path class="ar" d="M460,100 L508,100" marker-end="url(#he)"/>
+<rect class="hw" x="672" y="75" width="80" height="50" rx="8"/><text x="712" y="105" text-anchor="middle">board</text>
+<path class="ar" d="M640,100 L670,100" marker-end="url(#he)"/>
+</svg>
+<div class="grid2">
+<div class="card"><h4>1 · Process model</h4><p>In-process. Each <code>lk py</code> starts Python, attaches the part tree, evaluates the expression under a deadline, prints the result as JSON and exits. <code>lk py -i</code> is the same namespace as an interactive interpreter.</p></div>
+<div class="card"><h4>2 · One-shot and session</h4><p>One-shot pays the full import every call (0.35–0.45 s measured). The session is a Python REPL: unbeatable for an engineer, but the reply is whatever the expression returns, not a fixed JSON shape.</p></div>
+<div class="card"><h4>3 · Continuous commands and the safe stop</h4><p>Streams are Python threads in that process (<code>hw.servo_can11.stream(sine(deg(10), 0.5), hz=50)</code>). A process death releases the lease as in C. A <i>hung</i> thread that keeps heartbeating is not dead, though, and keeps the lease: that safe stop rests on the user's code.</p></div>
+<div class="card"><h4>4 · RobotDx</h4><p>The browser would send Python to the server to <code>eval</code>. That is arbitrary code execution reachable from a web page, so it needs a sandboxed kernel per tab. The echo is nice (it pastes into a script), but it is no longer a shell line.</p></div>
+</div>
+<h3>5 · Syntax: Python expressions</h3>
+<div class="tablewrap"><table class="syn">
+<tr><td>lk py "hw.servo_can11.pos(deg(10), hold=3)"</td><td>returns the read-back as JSON</td></tr>
+<tr><td>lk py "hw.servo_can11.run('identify', dry_run=True)"</td><td>a utility result</td></tr>
+<tr><td>lk py "hw.obsbot.pos(pan=deg(20), tilt=deg(-5))"</td><td>gimbal</td></tr>
+<tr><td>lk py "hw.d435.configure(exposure_time=0.008)"</td><td>the RealSense mock's echo style</td></tr>
+<tr class="badline"><td>lk py "while True: hw.servo_can11.pos(deg(10))"</td><td><b>killed at the 5 s deadline, exit 3</b>; and <code>pos(10)</code> is a TypeError only if the API refuses bare floats</td></tr>
+</table></div>
+<div class="term"><span class="bar">agent shell, proposal E</span><span class="p">$</span> <span class="c">lk py "hw.servo_can11.pos(deg(10), hold=3)"</span>
+{<span class="k">"ok"</span>: true, <span class="k">"value"</span>: {<span class="k">"position_deg"</span>: 9.96}, <span class="k">"ms"</span>: 3480}
+<span class="p">$</span> <span class="c">lk py -i</span>
+<span class="d">like_keras 0.1.0 · hw attached at unix:/run/user/1000/like_keras/rack.sock · lease on first write</span>
+<span class="p">&gt;&gt;&gt;</span> <span class="c">hw.servo_can11.read().position</span>
+0.17384
+<span class="p">&gt;&gt;&gt;</span> <span class="c">hw.servo_can11.pos(10)</span>
+<span class="bad">TypeError: pos() takes an angle: deg(10) or rad(0.1745)</span></div>
+<div class="grid2">
+<div class="card"><h4>6 · Agent ergonomics</h4><p>Agents write Python fluently, but the reply shape is unbounded and a line can hang or loop. It needs a deadline that kills the process, and then a stuck stream is indistinguishable from a slow one.</p></div>
+<div class="card"><h4>7 · Build cost</h4><p><code>cli.py</code> <code>py</code> (+80), a namespace module with <code>deg / rad / sine</code> and part methods (+200), deadline wrapper, tests. About <b>300 lines</b>. Cheapest, because Python is the parser.</p></div>
+</div>
+<p class="tradeoff"><b>Trade-off:</b> the cheapest and most powerful, but not a shell line, unsafe behind a web page, and its safe stop depends on the user's code. Keep <code>lk py -i</code> as the engineer's escape hatch, not as the console.</p>
+</section>
+
+<h2 id="rec">Recommendation: C, plus D's hold rule; B later if measured</h2>
+<p><b>Why C is the base.</b> It reuses the one mechanism already proven on real hardware: lease, heartbeat and retract, with a SIGKILLed script mid-move and 0 faults. It adds no always-on process. The resend to the moteus watchdog already lives in the right place, the part component's step. It fits Zach's "fire and forget, or open a little thing if you want to send lots" word for word: <code>lk send</code> versus <code>lk attach</code>.</p>
+<p><b>What it takes from D.</b> Not D's goals or generators inside the part. Just two rules at the gateway and part edge, a few dozen lines each:</p>
+<ul class="tight">
+<li><b>Hold after leave:</b> a write may carry <code>hold_s</code> (capped, e.g. 30 s). The gateway keeps the lease and the input for that long after the writer disconnects, then retracts. This makes <code>lk send … pos 10deg --hold 5s</code> fire-and-forget without the CLI staying alive.</li>
+<li><b>A retract rule per contract, in the part component:</b> servo and conveyor hold at the measured position (R5, as <code>hardware_interface.py</code> already does), gripper holds, camera and gimbal do nothing. This replaces today's "stop resending and let each board's watchdog decide".</li>
+<li><b>Stop for anyone:</b> a <code>stop</code> (ServoCommand <code>mode="stop"</code>) is accepted from any client, whoever holds the lease, as the belt allows.</li>
+</ul>
+<p><b>What RobotDx does.</b> RobotDx imports <code>like_keras.console</code> and calls <code>run_line(line, session)</code>. The GUI builds a line string (<code>pos 10deg</code>), shows it in the console, and sends it through the tab's session. Paste that line after <code>lk send servo.can11</code> in a shell and it does the same thing. A 50 Hz slider sends <code>pos</code> lines on the open session, or one <code>sine</code> line that the session generates.</p>
+<p><b>When to build B.</b> If agents or RobotDx measure the 0.2–0.45 s one-shot start-up as the bottleneck, or when a part must be reached from another computer before attach gets TCP. <code>lkd</code> then becomes a cache and relay in front of the same gateways. The lines, replies and exit codes stay as they are, because the grammar lives in <code>console.py</code> and both front ends import it.</p>
+<p><b>The grammar every front end shares</b> (from the part's contract, never from a vendor):</p>
+<ul class="tight">
+<li><code>lk send &lt;part&gt; &lt;verb&gt; [args]</code>: servo verbs come from ServoCommand (<code>pos</code>, <code>vel</code>, <code>effort</code>, <code>stop</code>, <code>brake</code>, with <code>kp= kd= max=</code>). <code>lk set</code> → <code>configure</code>, <code>lk get</code> → <code>settings</code>, <code>lk read</code> → <code>read</code>, <code>lk run</code> → <code>utility_request</code>.</li>
+<li>Units are required on every physical value and shown back in degrees (<code>10deg</code>, <code>30deg/s</code>, <code>0.5Nm</code>, <code>8ms</code>). SI goes on the wire.</li>
+<li>Vendor verbs come from an alias table per part type that names its source: tview <code>d pos / d stop</code> (moteus, revolutions at the output), obsbot-net <code>goto / look / zoom / center</code>, realsense option names for <code>set</code>. An alias is expanded and the reply shows the generic line too, so people and agents learn one syntax.</li>
+<li>Replies are one JSON object with <code>ok</code>, <code>line</code>, <code>at</code>, <code>sent</code>, <code>read</code>, <code>ms</code>. Exit codes: 0 ok, 2 refused, 3 no gateway or no answer, 4 lease held, 5 stale. The deadline is enforced by a self-kill timer.</li>
+</ul>
+
+<h2 id="prior">Prior art, and what each proposal took</h2>
+<div class="tablewrap"><table>
+<tr><th>Tool</th><th>What it does</th><th>Taken where</th></tr>
+<tr><td><code>ros2 topic pub</code></td><td>Starts a temporary node and publishes <code>--once</code>, <code>-t N</code> times or at <code>-r RATE</code> until Ctrl-C. A one-shot to a watchdogged controller does nothing useful. There is no acknowledgement.</td><td>A, and its weakness</td></tr>
+<tr><td><code>ros2 service call</code> / <code>ros2 param set</code></td><td>Request with a reply: blocks until the server answers, prints the response.</td><td>C's <code>lk run</code> (utility request id) and <code>lk set</code> (settings read back)</td></tr>
+<tr><td><code>ros2 daemon</code></td><td>A background process that caches the graph so CLI calls skip discovery; the CLI falls back to direct discovery if it is not running.</td><td>B</td></tr>
+<tr><td>tview / <code>moteus_tool --console</code></td><td>The board's text protocol (<code>d pos p v t</code>, <code>d stop</code>, <code>conf set</code>, <code>tel get</code>) typed in a console beside live telemetry. Each <code>d pos</code> can carry its own watchdog timeout.</td><td>Alias table; C's REPL; the per-command hold idea</td></tr>
+<tr><td><code>dora</code> CLI</td><td><code>dora start / stop / list / logs</code>: a client of the coordinator, not a node. Data never flows through the CLI.</td><td>Why every proposal talks to a gateway, not to dora</td></tr>
+<tr><td>Zenoh</td><td>Sessions with <i>liveliness tokens</i>: a token disappears when its session dies, and watchers are told. Queryables answer gets.</td><td>The lease plus retract is the same idea on the attach socket</td></tr>
+<tr><td><code>docker exec</code> vs <code>docker attach</code></td><td><code>exec</code> starts a new process inside a container; <code>attach</code> joins the stdio of the one already running. The <code>docker</code> CLI is a thin client of <code>dockerd</code>'s socket.</td><td>B (thin client of a daemon); C's <code>lk attach</code> naming</td></tr>
+<tr><td><code>redis-cli</code></td><td>Arguments run one command and exit; no arguments open a REPL; <code>--pipe</code> streams commands from stdin.</td><td>C's one-shot / session / <code>--json</code> stdin split</td></tr>
+<tr><td><code>ssh</code> ControlMaster</td><td>The first <code>ssh</code> opens a persistent multiplex socket (<code>ControlPersist</code>); later one-shots reuse it with no handshake.</td><td>B, and the "add the daemon later without changing lines" path</td></tr>
+<tr><td>drivers.md (belt-net, obsbot-net, moteus-net)</td><td>Gateway as a normal node, socket-only CLIs, <code>status --json</code>, exit codes, hard deadlines, <code>--ttl</code>, lease or last-writer-wins, safety in the node.</td><td>D whole; exit codes and deadlines in all; C's hold rule</td></tr>
+</table></div>
+
+<h2 id="decide">Decision surface</h2>
+<ul class="tight">
+<li><b>Done:</b> this report, built from reading like_keras (<code>attach.py</code>, <code>part.py</code>, <code>hardware_interface.py</code>, <code>cli.py</code>, CONTRACT §4.4–4.5 and §9), robotparts' drivers.md, <code>driver_moteus</code> (<code>cli.py</code>, <code>board.py</code>), <code>driver_obsbot</code>'s net CLI, robot_msgs' ServoCommand and CameraCommand, and the four RobotDx command-page mocks. Start-up times were measured here.</li>
+<li><b>Decided for you:</b> option 1 is answered as "not a dora node", because of the 0.5.0 gap. Exit code 4 is "lease held". Bare numbers are refused for angles. The hold cap is 30 s, an illustrative number to set per part type. The refusal texts and limits in the examples (e.g. the 170° max) are illustrative, not CAN 11's real config. Undo: edit this report.</li>
+<li><b>Gaps the build must close, whatever is picked:</b> (1) a part command has no answer, only a log line, so it needs a request id or a one-step log watch; (2) a part's retract does nothing explicit today, unlike the HardwareInterface's R5 hold; (3) CONTRACT §9.3 says addresses are "never discovered", so a short <code>servo.can11</code> needs <code>$LK_AT</code> or a small amendment; (4) attach is same-host only until TCP (v1).</li>
+<li><b>Left:</b> building C + hold rule (~900 lines). The part-port change is a contract barrier: land <code>part.py</code>'s retract rule and <code>attach.py</code>'s hold alone, before the CLI and RobotDx lanes.</li>
+<li><b>Needs Zach:</b> only the pick. Default if nothing is said: C + D's hold rule.</li>
+<li><b>Not done, on purpose:</b> no code, no commit, no hardware, no dora run. Nothing was started, so nothing is left running.</li>
+</ul>
+<p class="foot">Source: like_keras @ d8af487 · robotparts docs/drivers.md · io-diagnostics reports/command-page-*-2026-12-10.html · written 2026-12-10</p>
+</main>
+<script>
+(function(){
+  var b=document.getElementById('themebtn'),modes=['auto','light','dark'],i=0;
+  try{var s=localStorage.getItem('part-cli-theme');if(s&&modes.indexOf(s)>=0)i=modes.indexOf(s);}catch(e){}
+  function apply(){var m=modes[i];if(m==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',m);b.textContent='Theme: '+m;}
+  apply();
+  b.addEventListener('click',function(){i=(i+1)%3;apply();try{localStorage.setItem('part-cli-theme',modes[i]);}catch(e){}});
+})();
+</script>
+</body>
+</html>
