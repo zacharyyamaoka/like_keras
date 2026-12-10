@@ -29,7 +29,7 @@ SRC = REPO / "src" / "like_keras"
 FACILITIES = ("std/Header", "std/LogRecord", "std/DiagnosticRecord", "std/Metrics")
 # The robot adapter: the two modules that put robot_models parts and a robot_msgs HardwareInterface on ports, and
 # the catalogue's built-in robot_msgs adapter (used when robot_msgs declares no entry point).
-ROBOT_ADAPTER = {"part.py", "hardware_interface.py", "catalogue.py"}
+ROBOT_ADAPTER = {"part.py", "part_types.py", "hardware_interface.py", "catalogue.py"}  # part_types.py: CONTRACT §15 A71
 
 
 def run(code: str, *arguments: str) -> subprocess.CompletedProcess:

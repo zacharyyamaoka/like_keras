@@ -208,7 +208,13 @@ def contract_of(part: Any) -> Any:
 
 
 def part_component(part: Any, contract: Any = None, *, robot: str = "", hz: float | None = None) -> PartComponent:
-    """`part` (any robot_models part) as a component of its contract's class. `hz` defaults to 1 / part.period_s."""
+    """`part` (any robot_models part) as a component of its contract's class. `hz` defaults to 1 / part.period_s.
+
+    WHY the old path, kept (2026-12-10): Zach's outside contract is now one hand-written Component subclass per part
+    type with the driver inside (`like_keras.part_types`: ServoComponent(driver=...), CameraComponent,
+    RgbdCameraComponent), which forwards, holds state and computes diagnostics itself; this generated wrapper only
+    passes the part's own answers on. `hardware()`, `serve_hardware()` and pendulum_bringup still build on it, so it
+    stays until they move (CONTRACT §15 A71, proposed)."""
     contract = contract_of(part) if contract is None else contract
     period = getattr(part, "period_s", None)
     rate = float(hz) if hz is not None else 1.0 / float(period) if period else DEFAULT_HZ

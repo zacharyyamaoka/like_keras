@@ -118,6 +118,12 @@ def obsbot_twin():
     return twin_part()
 
 
+def obsbot_spec_case():
+    from driver_obsbot.spec import SPEC
+
+    return SPEC.case()
+
+
 SERVO_DRIVERS = [
     pytest.param(generic_servo, id="generic"),
     pytest.param(moteus_twin, id="moteus_twin", marks=needs("driver_moteus")),
@@ -316,8 +322,13 @@ def test_a_camera_driver_passes_conformance_through_the_component(make):
     contract = rm.CAMERA_RGBD if driver.kind == "rgbd" else rm.CAMERA_RGB
     driver.close()
     component = pt.RgbdCameraComponent if driver.kind == "rgbd" else pt.CameraComponent
-    assert not conformance_failures(Case("driver alone", contract, make=make))
-    through = Case(f"through {component.__name__}", contract, make=lambda: ThroughCamera(component(driver=make())))
+    # WHY the driver's own change/refused when it ships a spec: the OBSBOT's exposure is inactive under auto exposure,
+    # so the suite's derived change is refused by the real camera too (driver_obsbot.spec names the one it accepts)
+    spec = obsbot_spec_case() if make is obsbot_twin else None
+    extra = {"change": spec.change, "refused": spec.refused} if spec is not None else {}
+    assert not conformance_failures(Case("driver alone", contract, make=make, **extra))
+    through = Case(f"through {component.__name__}", contract, make=lambda: ThroughCamera(component(driver=make())),
+                   **extra)
     assert not conformance_failures(through)
 
 
@@ -396,7 +407,8 @@ def test_drivers_swap_with_identical_port_types_in_a_running_system():
             commander(servo_state=servo_out.servo_state)
         port_types.append(ports_of(type(cell.servo)))
         deployment = lk.Deployment(cell)
-        deployment.place(cell.commander, cell.servo, hz=200)
+        deployment.place(cell.commander, hz=100)  # a group each: the loop between them crosses a group boundary
+        deployment.place(cell.servo, hz=200)
         deployment.start(until=1.0)
         deployment.stop()
         assert commander.seen and float(commander.seen[-1].position[0]) == pytest.approx(TARGET_RAD, abs=5e-3)
@@ -551,3 +563,15 @@ def test_the_diagnostic_thresholds_are_config_not_constants():
     servo = pt.ServoComponent(driver=StateOnlyServo(), max_temperature_c=50.0)
     assert servo.config.max_temperature_c == 50.0
     assert math.isfinite(pt.ServoComponent.Config().saturation_fraction)
+
+
+def test_a_component_that_drops_commands_fails_the_conformance_suite():
+    """The ruler can say no: a ServoComponent that never forwards its command fails robot_models' `command` check."""
+
+    class Deaf(pt.ServoComponent):
+        def forward(self, command, configure, utility_request):
+            return super().forward(None, configure, utility_request)
+
+    failed = {o.check for o in run_case(Case("deaf", rm.SERVO, make=lambda: ThroughServo(Deaf(driver=generic_servo()))))
+              if o.result == "fail"}
+    assert "command" in failed
