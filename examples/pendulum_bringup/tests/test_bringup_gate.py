@@ -36,7 +36,7 @@ from pendulum_bringup.bringup import home, track_and_hold
 from pendulum_bringup.twin import firmware_twin_part, open_interface, plain_backend
 from pendulum_bringup.twin_values import PendulumTwinValues
 
-from shims import CountingServoPart, DroppingServoPart
+from shims import CountingServoPart, DroppingServoPart, TimedWrites
 
 DEG = math.pi / 180.0
 EXAMPLE = Path(__file__).resolve().parents[1]
@@ -50,6 +50,13 @@ TRACK_P95_DEG = 1.0
 HOLD_DEG = 0.1
 DROP_SHARE = 0.05
 CYCLE_TOLERANCE = 0.01
+# WHY these three (verify round 1, 2026-12-10: a loop that slept 1 s on every lost reply passed the old checks, because the
+# rung runs a fixed number of cycles and only the twin's clock was compared): a lost reply's write may cost at most one
+# period more than an answered one, judged inside the same run so host load cancels; no lost-reply write may take longer
+# than LOST_WAIT_MAX_S; and the dropping run's wall time stays within WALL_TOLERANCE of the clean run's.
+LOST_EXTRA_PERIODS = 1.0
+LOST_WAIT_MAX_S = 0.25
+WALL_TOLERANCE = 0.25
 FRAME_DEG = 0.05
 
 
@@ -89,9 +96,11 @@ def rung_on_fresh_twin(*, feedforward: bool = True, part_class=None, seed: int =
     part.clock_start_s = part.clock.monotonic()  # WHY: the twin's virtual clock does not start at 0
     backend = PartComponentBackend(part, key="can#11")
     with open_interface(backend) as hw:
+        timed = TimedWrites(hw, lambda: getattr(part, "dropped", 0))
         started = time.monotonic()
-        rung = track_and_hold(hw, VALUES, feedforward=feedforward)
+        rung = track_and_hold(timed, VALUES, feedforward=feedforward)
         wall_s = time.monotonic() - started
+    backend.timed_writes = timed  # the test's own per-write clock, beside the backend's counters
     return rung, backend, part, wall_s
 
 
@@ -203,6 +212,15 @@ def test_dropped_replies_never_stall_the_loop(clean_rung, dropping_rung):
     elapsed = part.clock.monotonic() - part.clock_start_s
     assert elapsed == pytest.approx(backend.cycles * VALUES.period_s, rel=CYCLE_TOLERANCE)
     assert backend.longest_wait_s < 2.0
+    # never waited on, measured by the test itself (the cycle count above is fixed by the rung, so it cannot see a wait)
+    timed = backend.timed_writes
+    assert len(timed.lost_s) == part.dropped and len(timed.answered_s) == backend.cycles - part.dropped
+    lost_mean, answered_mean = float(np.mean(timed.lost_s)), float(np.mean(timed.answered_s))
+    print(f"write wall time: lost-reply cycles mean {1000 * lost_mean:.2f} ms (longest {1000 * max(timed.lost_s):.2f} ms), "
+          f"answered cycles mean {1000 * answered_mean:.2f} ms")
+    assert lost_mean <= answered_mean + LOST_EXTRA_PERIODS * VALUES.period_s
+    assert max(timed.lost_s) <= LOST_WAIT_MAX_S
+    assert dropped_wall <= (1.0 + WALL_TOLERANCE) * clean_wall
 
 
 def test_the_clean_loop_loses_nothing(clean_rung):

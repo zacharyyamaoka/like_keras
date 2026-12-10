@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import time
 
 from driver_moteus.part import MoteusServoPart
 
@@ -38,3 +39,26 @@ class DroppingServoPart(MoteusServoPart):
             self.dropped += 1
             raise TimeoutError(f"{self.name!r}: no reply within the bound (dropped by the test shim)")
         return state
+
+
+class TimedWrites:
+    """Wraps a HardwareInterface and times every ``write()`` on the test's own clock, split by whether the part's shim
+    dropped that cycle's reply (``lost_count()`` reads the shim's own tally, never the adapter's counters). So the gate
+    sees a wait wherever the adapter hides it: in the loop thread, in ``write()``, or in a retry."""
+
+    def __init__(self, hw, lost_count) -> None:
+        self._hw, self._lost_count = hw, lost_count
+        self.answered_s: list[float] = []
+        self.lost_s: list[float] = []
+
+    def __getattr__(self, name):
+        return getattr(self._hw, name)
+
+    def read(self):
+        return self._hw.read()
+
+    def write(self, *args, **options) -> None:
+        lost_before, started = self._lost_count(), time.monotonic()
+        self._hw.write(*args, **options)
+        took = time.monotonic() - started
+        (self.lost_s if self._lost_count() > lost_before else self.answered_s).append(took)
