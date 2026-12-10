@@ -40,7 +40,9 @@ if str(ROBOT_MODELS / "src") not in sys.path:
 import robot_models.interfaces as rm  # noqa: E402
 from robot_msgs.control import ServoCommand  # noqa: E402
 
-from like_keras import attach as lk_attach  # noqa: E402
+import importlib  # noqa: E402
+
+lk_attach = importlib.import_module("like_keras.attach")  # the module (the package attribute is lk.attach)
 from like_keras import cli, console  # noqa: E402
 from like_keras import part as lkp  # noqa: E402
 
@@ -71,8 +73,8 @@ class LimitedServo(rm.IdealServo):
     """The twin servo, slowed, with a joint limit it refuses past (as a board's position limit), recording every
     command it accepted so a test can see what the part was told after its writer left."""
 
-    def __init__(self, name: str) -> None:
-        super().__init__(name, max_velocity=SLOW_RAD_S)
+    def __init__(self, name: str, max_velocity: float = SLOW_RAD_S) -> None:
+        super().__init__(name, max_velocity=max_velocity)
         self.commands: list[ServoCommand] = []
 
     def _command(self, command: ServoCommand) -> None:
@@ -84,8 +86,8 @@ class LimitedServo(rm.IdealServo):
 
 
 @pytest.fixture
-def core():
-    servo = LimitedServo("j1")
+def core(request):
+    servo = LimitedServo("j1", getattr(request, "param", SLOW_RAD_S))
     deployment = lkp.serve_hardware(lkp.hardware(RD, {"s1": servo}, name=f"cli_{uuid.uuid4().hex[:8]}"))
     deployment.start()
     try:
@@ -134,12 +136,12 @@ def is_hold(command: ServoCommand, servo: LimitedServo) -> bool:
 
 def test_send_moves_and_answers_in_one_json_line(capsys, core):
     address, servo = core
-    code, reply = send(capsys, address, "pos", "10deg", "--hold", "3s", "--wait", "--timeout", "4s")
+    code, reply = send(capsys, address, "pos", "10deg", "--hold", "10s", "--wait", "--timeout", "10s")
     assert code == 0 and reply["ok"], reply
-    assert reply["line"] == "pos 10deg --hold 3s --wait --timeout 4s" and reply["part"] == "arm.j1"
+    assert reply["line"] == "pos 10deg --hold 10s --wait --timeout 10s" and reply["part"] == "arm.j1"
     assert reply["sent"]["position_deg"] == pytest.approx(10.0)
     assert reply["read"]["position_deg"] == pytest.approx(10.0, abs=0.5), "--wait returns once read settles"
-    assert reply["held_until_s"] == 3.0 and reply["ms"] > 0
+    assert reply["held_until_s"] == 10.0 and reply["ms"] > 0
 
 
 def test_a_bad_line_is_refused_before_anything_is_written(capsys, core):
@@ -199,15 +201,20 @@ def test_the_hello_offers_the_hold_and_its_cap(core):
     assert hello["hold_max_s"] == console.HOLD_MAX_S
 
 
+@pytest.mark.parametrize("core", [0.05], indirect=True)  # 10° takes 3.5 s: the 2 s hold ends well short of it
 def test_the_hold_expires_into_a_safe_stop(capsys, core):
+    """WHY a 2 s hold on a slower servo (not 0.4 s): on a loaded host (load 60, nice 19) `lk send` takes up to 0.7 s
+    to hear its answer, and the hold runs from when the gateway got it, so a short one could end before the CLI did."""
     address, servo = core
-    code, reply = send(capsys, address, "pos", "10deg", "--hold", "0.4s")
-    assert code == 0 and reply["held_until_s"] == 0.4
+    started = time.monotonic()
+    code, reply = send(capsys, address, "pos", "10deg", "--hold", "2s")
+    assert code == 0 and reply["held_until_s"] == 2.0
     left = time.monotonic()  # the CLI has exited: only the hold keeps the command
+    assert left - started < 1.5, "the CLI answered well inside the hold"
     time.sleep(0.15)
     assert float(servo.commands[-1].position[0]) == pytest.approx(math.radians(10.0)), "held after the CLI left"
-    assert wait_for(lambda: is_hold(servo.commands[-1], servo), 3.0), "the hold expired into a hold at measured"
-    assert time.monotonic() - left >= 0.4 - 0.05
+    assert wait_for(lambda: is_hold(servo.commands[-1], servo), 5.0), "the hold expired into a hold at measured"
+    assert time.monotonic() - started >= 2.0 - 0.05
     stopped_at = position_deg(servo)
     assert stopped_at < 9.0, "stopped where it was, not carried on to the target"
     count = len(servo.commands)
@@ -281,7 +288,9 @@ def test_a_session_reads_stdin_and_answers_each_line_with_one_json_object(core):
 
 def test_a_second_writer_is_told_who_holds_the_lease(capsys, core):
     address, _ = core
-    session = lk("attach", "arm.j1", "--at", address)
+    # WHY --lease 1: the session must keep its lease while this test sends; a 0.25 s lease lapses when a starved
+    # session (load 60, nice 19) misses its heartbeats, which is the lease working, not what this test is about
+    session = lk("attach", "arm.j1", "--at", address, "--lease", "1")
     try:
         session.stdin.write("pos 5deg\n")
         session.stdin.flush()
