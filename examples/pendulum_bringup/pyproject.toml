@@ -1,0 +1,46 @@
+# The pendulum bring-up through a like_keras part component (examples/pendulum_bringup/README.md). Its own environment, so
+# like_keras's core keeps no dependency (CONTRACT §2.1): driver_moteus, robot_skills, robot_controllers and sim2real are this
+# example's, never like_keras's.
+[project]
+name = "lk-pendulum-bringup"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "like_keras",
+    "robot-msgs",
+    "robot-models-lib",
+    "driver-moteus",
+    "robot-skills",
+    "robot-controllers",
+    "sim2real",
+    "numpy>=1.26",
+    "pytest>=8",
+]
+
+[tool.uv]
+package = false
+# WHY overrides: robot_models', robot_skills' and robot_controllers' own [tool.uv.sources] point their dependencies at local
+# paths, which uv follows inside their git checkouts; an override names one copy of each for the whole graph. robot_msgs is the
+# rev driver_moteus pins; robot_probe and robot_grasp_selector are robot_skills' own two (numpy + robot_msgs each), which
+# `import robot_skills` never loads since cca3e7d.
+override-dependencies = [
+    "robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@55da777",
+    "robot-models-lib @ git+https://github.com/zacharyyamaoka/robot_models@934a046",
+    "robot-controllers @ git+https://github.com/zacharyyamaoka/robot_controllers@0a8eaba",
+    "robot-probe @ git+https://github.com/zacharyyamaoka/robot_probe@b31dc8c",
+    "robot-grasp-selector @ git+https://github.com/zacharyyamaoka/robot_grasp_selector@a27570e",
+]
+
+[tool.uv.sources]
+# WHY git revs and not local paths: each is that repo's origin/main on 2026-12-10, so the example runs the same from any
+# checkout or worktree. Bump a rev to take a newer one.
+like_keras = { path = "../..", editable = true }
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "934a046" }
+driver-moteus = { git = "https://github.com/zacharyyamaoka/driver_moteus", rev = "873f8a8" }
+robot-skills = { git = "https://github.com/zacharyyamaoka/robot_skills", rev = "cca3e7d" }
+robot-controllers = { git = "https://github.com/zacharyyamaoka/robot_controllers", rev = "0a8eaba" }
+sim2real = { git = "https://github.com/zacharyyamaoka/sim2real", rev = "130af5b" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
