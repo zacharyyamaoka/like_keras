@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Part-type components</title>
+<style>
+:root { --bg:#fbfaf7; --fg:#1f2328; --muted:#5d6670; --card:#ffffff; --line:#d8dde3; --accent:#2f6fb3;
+  --ok:#1f7a3a; --bad:#b42318; --code-bg:#f3f4f6; --comp:#e8f0fb; --proto:#f4efe2; --drv:#eaf5ec; --base:#efeff1; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#16181b; --fg:#e6e8eb; --muted:#9aa3ad;
+  --card:#1e2125; --line:#353a41; --accent:#7fb0ea; --ok:#62c27e; --bad:#ff8a80; --code-bg:#23272c; --comp:#1f2c3d;
+  --proto:#332d1f; --drv:#1f3324; --base:#2a2c30; } }
+:root[data-theme="dark"] { --bg:#16181b; --fg:#e6e8eb; --muted:#9aa3ad; --card:#1e2125; --line:#353a41; --accent:#7fb0ea;
+  --ok:#62c27e; --bad:#ff8a80; --code-bg:#23272c; --comp:#1f2c3d; --proto:#332d1f; --drv:#1f3324; --base:#2a2c30; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6rem; margin: 0 0 4px; } h2 { font-size: 1.15rem; margin: 32px 0 8px; }
+.lead { font-size: 1.05rem; } .muted { color: var(--muted); }
+blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--accent); background: var(--card); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 12px 0; }
+.diagram { width: 100%; height: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.diagram .box rect { stroke: var(--line); } .diagram .component rect { fill: var(--comp); }
+.diagram .protocol rect { fill: var(--proto); } .diagram .driver rect { fill: var(--drv); } .diagram .base rect { fill: var(--base); }
+.diagram text { fill: var(--fg); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diagram .title { font-weight: 700; font-size: 13px; } .diagram .sub { fill: var(--muted); font-size: 11px; }
+.diagram line { stroke: var(--line); } .diagram .in { fill: var(--accent); } .diagram .out { fill: var(--ok); }
+.diagram .ty { fill: var(--muted); } .diagram .edge { stroke: var(--muted); stroke-width: 1.3; }
+.diagram .edge.conforms { stroke-dasharray: 5 4; } .diagram .edge.holds { stroke: var(--accent); }
+.diagram .m-inherit { fill: var(--bg); stroke: var(--muted); } .diagram .m-conforms { fill: var(--bg); stroke: var(--muted); }
+.diagram .m-holds { fill: none; stroke: var(--accent); } .diagram .edge-label { fill: var(--accent); font-size: 11px; }
+.legend { display:flex; gap:18px; flex-wrap:wrap; font-size: .85rem; color: var(--muted); margin-top: 6px; }
+pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.hl { border-radius: 8px; border: 1px solid var(--line); overflow-x: auto; } .hl pre { margin: 0; padding: 12px 14px; }
+pre.out { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; } th, td { text-align: left; padding: 6px 8px;
+  border-bottom: 1px solid var(--line); vertical-align: top; } th { color: var(--muted); font-weight: 600; }
+.ok { color: var(--ok); } .bad { color: var(--bad); }
+.scroll { overflow-x: auto; }
+ul { padding-left: 20px; } li { margin: 3px 0; }
+
+pre { line-height: 125%; }
+td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.hl .hll { background-color: #ffffcc }
+.hl { background: #f8f8f8; }
+.hl .c { color: #3D7B7B; font-style: italic } /* Comment */
+.hl .err { border: 1px solid #F00 } /* Error */
+.hl .k { color: #008000; font-weight: bold } /* Keyword */
+.hl .o { color: #666 } /* Operator */
+.hl .ch { color: #3D7B7B; font-style: italic } /* Comment.Hashbang */
+.hl .cm { color: #3D7B7B; font-style: italic } /* Comment.Multiline */
+.hl .cp { color: #9C6500 } /* Comment.Preproc */
+.hl .cpf { color: #3D7B7B; font-style: italic } /* Comment.PreprocFile */
+.hl .c1 { color: #3D7B7B; font-style: italic } /* Comment.Single */
+.hl .cs { color: #3D7B7B; font-style: italic } /* Comment.Special */
+.hl .gd { color: #A00000 } /* Generic.Deleted */
+.hl .ge { font-style: italic } /* Generic.Emph */
+.hl .ges { font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.hl .gr { color: #E40000 } /* Generic.Error */
+.hl .gh { color: #000080; font-weight: bold } /* Generic.Heading */
+.hl .gi { color: #008400 } /* Generic.Inserted */
+.hl .go { color: #717171 } /* Generic.Output */
+.hl .gp { color: #000080; font-weight: bold } /* Generic.Prompt */
+.hl .gs { font-weight: bold } /* Generic.Strong */
+.hl .gu { color: #800080; font-weight: bold } /* Generic.Subheading */
+.hl .gt { color: #04D } /* Generic.Traceback */
+.hl .kc { color: #008000; font-weight: bold } /* Keyword.Constant */
+.hl .kd { color: #008000; font-weight: bold } /* Keyword.Declaration */
+.hl .kn { color: #008000; font-weight: bold } /* Keyword.Namespace */
+.hl .kp { color: #008000 } /* Keyword.Pseudo */
+.hl .kr { color: #008000; font-weight: bold } /* Keyword.Reserved */
+.hl .kt { color: #B00040 } /* Keyword.Type */
+.hl .m { color: #666 } /* Literal.Number */
+.hl .s { color: #BA2121 } /* Literal.String */
+.hl .na { color: #687822 } /* Name.Attribute */
+.hl .nb { color: #008000 } /* Name.Builtin */
+.hl .nc { color: #00F; font-weight: bold } /* Name.Class */
+.hl .no { color: #800 } /* Name.Constant */
+.hl .nd { color: #A2F } /* Name.Decorator */
+.hl .ni { color: #717171; font-weight: bold } /* Name.Entity */
+.hl .ne { color: #CB3F38; font-weight: bold } /* Name.Exception */
+.hl .nf { color: #00F } /* Name.Function */
+.hl .nl { color: #767600 } /* Name.Label */
+.hl .nn { color: #00F; font-weight: bold } /* Name.Namespace */
+.hl .nt { color: #008000; font-weight: bold } /* Name.Tag */
+.hl .nv { color: #19177C } /* Name.Variable */
+.hl .ow { color: #A2F; font-weight: bold } /* Operator.Word */
+.hl .w { color: #BBB } /* Text.Whitespace */
+.hl .mb { color: #666 } /* Literal.Number.Bin */
+.hl .mf { color: #666 } /* Literal.Number.Float */
+.hl .mh { color: #666 } /* Literal.Number.Hex */
+.hl .mi { color: #666 } /* Literal.Number.Integer */
+.hl .mo { color: #666 } /* Literal.Number.Oct */
+.hl .sa { color: #BA2121 } /* Literal.String.Affix */
+.hl .sb { color: #BA2121 } /* Literal.String.Backtick */
+.hl .sc { color: #BA2121 } /* Literal.String.Char */
+.hl .dl { color: #BA2121 } /* Literal.String.Delimiter */
+.hl .sd { color: #BA2121; font-style: italic } /* Literal.String.Doc */
+.hl .s2 { color: #BA2121 } /* Literal.String.Double */
+.hl .se { color: #AA5D1F; font-weight: bold } /* Literal.String.Escape */
+.hl .sh { color: #BA2121 } /* Literal.String.Heredoc */
+.hl .si { color: #A45A77; font-weight: bold } /* Literal.String.Interpol */
+.hl .sx { color: #008000 } /* Literal.String.Other */
+.hl .sr { color: #A45A77 } /* Literal.String.Regex */
+.hl .s1 { color: #BA2121 } /* Literal.String.Single */
+.hl .ss { color: #19177C } /* Literal.String.Symbol */
+.hl .bp { color: #008000 } /* Name.Builtin.Pseudo */
+.hl .fm { color: #00F } /* Name.Function.Magic */
+.hl .vc { color: #19177C } /* Name.Variable.Class */
+.hl .vg { color: #19177C } /* Name.Variable.Global */
+.hl .vi { color: #19177C } /* Name.Variable.Instance */
+.hl .vm { color: #19177C } /* Name.Variable.Magic */
+.hl .il { color: #666 } /* Literal.Number.Integer.Long */
+@media (prefers-color-scheme: dark) {
+pre { line-height: 125%; }
+td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.hl .hll { background-color: #49483e }
+.hl { background: #272822; color: #F8F8F2 }
+.hl .c { color: #959077 } /* Comment */
+.hl .err { color: #ED007E; background-color: #1E0010 } /* Error */
+.hl .esc { color: #F8F8F2 } /* Escape */
+.hl .g { color: #F8F8F2 } /* Generic */
+.hl .k { color: #66D9EF } /* Keyword */
+.hl .l { color: #AE81FF } /* Literal */
+.hl .n { color: #F8F8F2 } /* Name */
+.hl .o { color: #FF4689 } /* Operator */
+.hl .x { color: #F8F8F2 } /* Other */
+.hl .p { color: #F8F8F2 } /* Punctuation */
+.hl .ch { color: #959077 } /* Comment.Hashbang */
+.hl .cm { color: #959077 } /* Comment.Multiline */
+.hl .cp { color: #959077 } /* Comment.Preproc */
+.hl .cpf { color: #959077 } /* Comment.PreprocFile */
+.hl .c1 { color: #959077 } /* Comment.Single */
+.hl .cs { color: #959077 } /* Comment.Special */
+.hl .gd { color: #FF4689 } /* Generic.Deleted */
+.hl .ge { color: #F8F8F2; font-style: italic } /* Generic.Emph */
+.hl .ges { color: #F8F8F2; font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.hl .gr { color: #FF4689 } /* Generic.Error */
+.hl .gh { color: #F8F8F2 } /* Generic.Heading */
+.hl .gi { color: #A6E22E } /* Generic.Inserted */
+.hl .go { color: #66D9EF } /* Generic.Output */
+.hl .gp { color: #FF4689; font-weight: bold } /* Generic.Prompt */
+.hl .gs { color: #F8F8F2; font-weight: bold } /* Generic.Strong */
+.hl .gu { color: #959077 } /* Generic.Subheading */
+.hl .gt { color: #66D9EF } /* Generic.Traceback */
+.hl .kc { color: #66D9EF } /* Keyword.Constant */
+.hl .kd { color: #66D9EF } /* Keyword.Declaration */
+.hl .kn { color: #FF4689 } /* Keyword.Namespace */
+.hl .kp { color: #66D9EF } /* Keyword.Pseudo */
+.hl .kr { color: #66D9EF } /* Keyword.Reserved */
+.hl .kt { color: #66D9EF } /* Keyword.Type */
+.hl .ld { color: #E6DB74 } /* Literal.Date */
+.hl .m { color: #AE81FF } /* Literal.Number */
+.hl .s { color: #E6DB74 } /* Literal.String */
+.hl .na { color: #A6E22E } /* Name.Attribute */
+.hl .nb { color: #A6E22E } /* Name.Builtin */
+.hl .nc { color: #A6E22E } /* Name.Class */
+.hl .no { color: #66D9EF } /* Name.Constant */
+.hl .nd { color: #A6E22E } /* Name.Decorator */
+.hl .ni { color: #F8F8F2 } /* Name.Entity */
+.hl .ne { color: #A6E22E } /* Name.Exception */
+.hl .nf { color: #A6E22E } /* Name.Function */
+.hl .nl { color: #F8F8F2 } /* Name.Label */
+.hl .nn { color: #F8F8F2 } /* Name.Namespace */
+.hl .nx { color: #A6E22E } /* Name.Other */
+.hl .py { color: #F8F8F2 } /* Name.Property */
+.hl .nt { color: #FF4689 } /* Name.Tag */
+.hl .nv { color: #F8F8F2 } /* Name.Variable */
+.hl .ow { color: #FF4689 } /* Operator.Word */
+.hl .pm { color: #F8F8F2 } /* Punctuation.Marker */
+.hl .w { color: #F8F8F2 } /* Text.Whitespace */
+.hl .mb { color: #AE81FF } /* Literal.Number.Bin */
+.hl .mf { color: #AE81FF } /* Literal.Number.Float */
+.hl .mh { color: #AE81FF } /* Literal.Number.Hex */
+.hl .mi { color: #AE81FF } /* Literal.Number.Integer */
+.hl .mo { color: #AE81FF } /* Literal.Number.Oct */
+.hl .sa { color: #E6DB74 } /* Literal.String.Affix */
+.hl .sb { color: #E6DB74 } /* Literal.String.Backtick */
+.hl .sc { color: #E6DB74 } /* Literal.String.Char */
+.hl .dl { color: #E6DB74 } /* Literal.String.Delimiter */
+.hl .sd { color: #E6DB74 } /* Literal.String.Doc */
+.hl .s2 { color: #E6DB74 } /* Literal.String.Double */
+.hl .se { color: #AE81FF } /* Literal.String.Escape */
+.hl .sh { color: #E6DB74 } /* Literal.String.Heredoc */
+.hl .si { color: #E6DB74 } /* Literal.String.Interpol */
+.hl .sx { color: #E6DB74 } /* Literal.String.Other */
+.hl .sr { color: #E6DB74 } /* Literal.String.Regex */
+.hl .s1 { color: #E6DB74 } /* Literal.String.Single */
+.hl .ss { color: #E6DB74 } /* Literal.String.Symbol */
+.hl .bp { color: #A6E22E } /* Name.Builtin.Pseudo */
+.hl .fm { color: #A6E22E } /* Name.Function.Magic */
+.hl .vc { color: #F8F8F2 } /* Name.Variable.Class */
+.hl .vg { color: #F8F8F2 } /* Name.Variable.Global */
+.hl .vi { color: #F8F8F2 } /* Name.Variable.Instance */
+.hl .vm { color: #F8F8F2 } /* Name.Variable.Magic */
+.hl .il { color: #AE81FF } /* Literal.Number.Integer.Long */
+}
+.hl, .hl pre { background: var(--code-bg) !important; }</style></head>
+<body><main>
+<h1>One component per part type, the driver inside it</h1>
+<p class="muted">like_keras · branch <code>lane/part-type-components</code>, code @ <code>feafe02</code>, not merged (the brief: no merge to main) ·
+CONTRACT §15 A71, status <b>proposed</b> · 2026-12-10</p>
+<p class="lead"><b>Built and green:</b> <code>ServoComponent</code>, <code>CameraComponent</code> and
+<code>RgbdCameraComponent</code> are plain <code>lk.Component</code> subclasses with typed robot_msgs ports. Each takes
+<code>driver=</code>, forwards messages to and from it, holds the last state, and computes diagnostics itself. The same
+class runs robot_models' generic driver, the moteus firmware twin, the RealSense twin and the OBSBOT twin; like_keras
+imports none of them. Tests: <b>31 passed in 10.23s</b>.</p>
+<blockquote>Zach, 2026-12-10: “for the outside contract, 100%, just working from the outside in as simple as possible, we should just have the like keras component. And for each component, we should define like a camera component. And that&#x27;s a class that is subclassing component, and the camera component is going to have certain things that then you&#x27;re going to implement. ... internally, you&#x27;re now going to put the [moteus] driver basically within that. ... maybe you just make the ... drivers interchangeable. So if you just give it the [moteus] driver, it already conforms ... And then internally, you&#x27;re basically just forwarding ... the messages to and from the driver. And then the component also does things like hold state. And ... we calculate the diagnostics in the component ... So the driver kind of just provides the state, and then within the component, we can calculate diagnostics and stuff.”</blockquote>
+
+<h2>Class diagram, generated from the code</h2>
+<p class="muted">Drawn from each class's <code>_lk_ports</code> and the protocols' calls (<code>DRIVER_CALLS</code>);
+the driver boxes are the drivers this page actually ran. Every component also has the facility ports on
+<code>lk.Component</code>.</p>
+<div class="scroll"><svg class="diagram" viewBox="0 0 950 646" role="img" aria-label="class diagram generated from the ports"><defs><marker id="inherit" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="m-inherit"/></marker><marker id="holds" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10" class="m-holds"/></marker><marker id="conforms" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="m-conforms"/></marker></defs><line class="edge inherit" x1="310" y1="151" x2="310" y2="111" marker-end="url(#inherit)"/><line class="edge inherit" x1="310" y1="350" x2="310" y2="111" marker-end="url(#inherit)"/><line class="edge inherit" x1="50" y1="549" x2="50" y2="519" marker-end="url(#inherit)"/><line class="edge holds" x1="340" y1="175" x2="400" y2="175" marker-end="url(#holds)"/><text class="edge-label" x="370.0" y="170.0" text-anchor="middle">driver=</text><line class="edge holds" x1="340" y1="374" x2="400" y2="374" marker-end="url(#holds)"/><text class="edge-label" x="370.0" y="369.0" text-anchor="middle">driver=</text><line class="edge conforms" x1="690" y1="173.0" x2="630" y2="181" marker-end="url(#conforms)"/><line class="edge conforms" x1="690" y1="229.0" x2="630" y2="191" marker-end="url(#conforms)"/><line class="edge conforms" x1="690" y1="372.0" x2="630" y2="400" marker-end="url(#conforms)"/><line class="edge conforms" x1="690" y1="428.0" x2="630" y2="410" marker-end="url(#conforms)"/><line class="edge conforms" x1="690" y1="484.0" x2="630" y2="420" marker-end="url(#conforms)"/><g class="box base"><rect x="10" y="10" width="330" height="101" rx="6"/><text class="title" x="20" y="28">lk.Component</text><text class="sub" x="20" y="42">like_keras.component</text><line x1="10" y1="46" x2="340" y2="46"/><text class="row" x="20" y="60"><tspan class="out">out</tspan> log: <tspan class="ty">LogRecord</tspan></text><text class="row" x="20" y="77"><tspan class="out">out</tspan> health: <tspan class="ty">DiagnosticRecord</tspan></text><text class="row" x="20" y="94"><tspan class="out">out</tspan> metrics: <tspan class="ty">Metrics</tspan></text></g><g class="box component"><rect x="10" y="151" width="330" height="169" rx="6"/><text class="title" x="20" y="169">ServoComponent</text><text class="sub" x="20" y="183">driver: ServoDriver  ·  Config, State</text><line x1="10" y1="187" x2="340" y2="187"/><text class="row" x="20" y="201"><tspan class="in">in </tspan> command: <tspan class="ty">ServoCommand</tspan></text><text class="row" x="20" y="218"><tspan class="in">in </tspan> configure: <tspan class="ty">ServoSettings</tspan></text><text class="row" x="20" y="235"><tspan class="in">in </tspan> utility_request: <tspan class="ty">CommandRequest</tspan></text><text class="row" x="20" y="252"><tspan class="out">out</tspan> servo_state: <tspan class="ty">ServoState</tspan></text><text class="row" x="20" y="269"><tspan class="out">out</tspan> settings: <tspan class="ty">ServoSettings</tspan></text><text class="row" x="20" y="286"><tspan class="out">out</tspan> diagnostics: <tspan class="ty">DiagnosticRecord</tspan></text><text class="row" x="20" y="303"><tspan class="out">out</tspan> utility_response: <tspan class="ty">UserResponse</tspan></text></g><g class="box component"><rect x="10" y="350" width="330" height="169" rx="6"/><text class="title" x="20" y="368">CameraComponent</text><text class="sub" x="20" y="382">driver: CameraDriver  ·  Config, State</text><line x1="10" y1="386" x2="340" y2="386"/><text class="row" x="20" y="400"><tspan class="in">in </tspan> configure: <tspan class="ty">CameraSettings</tspan></text><text class="row" x="20" y="417"><tspan class="in">in </tspan> utility_request: <tspan class="ty">CommandRequest</tspan></text><text class="row" x="20" y="434"><tspan class="out">out</tspan> image: <tspan class="ty">Image</tspan></text><text class="row" x="20" y="451"><tspan class="out">out</tspan> camera_info: <tspan class="ty">CameraInfo</tspan></text><text class="row" x="20" y="468"><tspan class="out">out</tspan> settings: <tspan class="ty">CameraSettings</tspan></text><text class="row" x="20" y="485"><tspan class="out">out</tspan> diagnostics: <tspan class="ty">DiagnosticRecord</tspan></text><text class="row" x="20" y="502"><tspan class="out">out</tspan> utility_response: <tspan class="ty">UserResponse</tspan></text></g><g class="box component"><rect x="10" y="549" width="330" height="67" rx="6"/><text class="title" x="20" y="567">RgbdCameraComponent</text><text class="sub" x="20" y="581">extends CameraComponent</text><line x1="10" y1="585" x2="340" y2="585"/><text class="row" x="20" y="599"><tspan class="out">out</tspan> depth: <tspan class="ty">Image</tspan></text></g><g class="box protocol"><rect x="400" y="151" width="230" height="135" rx="6"/><text class="title" x="410" y="169">ServoDriver</text><text class="sub" x="410" y="183">typing.Protocol (no diagnostics)</text><line x1="400" y1="187" x2="630" y2="187"/><text class="row" x="410" y="201">name: str</text><text class="row" x="410" y="218">read()</text><text class="row" x="410" y="235">command()</text><text class="row" x="410" y="252">settings()</text><text class="row" x="410" y="269">configure()</text></g><g class="box protocol"><rect x="400" y="350" width="230" height="135" rx="6"/><text class="title" x="410" y="368">CameraDriver</text><text class="sub" x="410" y="382">typing.Protocol (no diagnostics)</text><line x1="400" y1="386" x2="630" y2="386"/><text class="row" x="410" y="400">name: str</text><text class="row" x="410" y="417">read()</text><text class="row" x="410" y="434">camera_info()</text><text class="row" x="410" y="451">settings()</text><text class="row" x="410" y="468">configure()</text></g><g class="box driver"><rect x="690" y="151" width="250" height="50" rx="6"/><text class="title" x="700" y="169">GenericServo</text><text class="sub" x="700" y="183">robot_models.interfaces.generic</text><line x1="690" y1="187" x2="940" y2="187"/></g><g class="box driver"><rect x="690" y="207" width="250" height="50" rx="6"/><text class="title" x="700" y="225">MoteusServoPart</text><text class="sub" x="700" y="239">driver_moteus.part</text><line x1="690" y1="243" x2="940" y2="243"/></g><g class="box driver"><rect x="690" y="350" width="250" height="50" rx="6"/><text class="title" x="700" y="368">GenericCamera</text><text class="sub" x="700" y="382">robot_models.interfaces.generic</text><line x1="690" y1="386" x2="940" y2="386"/></g><g class="box driver"><rect x="690" y="406" width="250" height="50" rx="6"/><text class="title" x="700" y="424">RealSenseCameraPart</text><text class="sub" x="700" y="438">driver_realsense.part</text><line x1="690" y1="442" x2="940" y2="442"/></g><g class="box driver"><rect x="690" y="462" width="250" height="50" rx="6"/><text class="title" x="700" y="480">ObsbotPart</text><text class="sub" x="700" y="494">driver_obsbot.part</text><line x1="690" y1="498" x2="940" y2="498"/></g></svg></div>
+<div class="legend"><span>━▷ subclasses</span><span>━› holds <code>driver=</code></span>
+<span>┅▷ conforms (structural, no import)</span></div>
+
+<h2>Swapping drivers: one argument</h2>
+<p>The servo: the same <code>ServoComponent</code> on robot_models' generic driver and on the moteus firmware twin,
+both told to go to 0.05 rad (2.865°). Run as written, when this page was built:</p>
+<div class="hl"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_msgs.control</span><span class="w"> </span><span class="kn">import</span> <span class="n">ServoCommand</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">like_keras.part_types</span><span class="w"> </span><span class="kn">import</span> <span class="n">ServoComponent</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_models.interfaces.generic</span><span class="w"> </span><span class="kn">import</span> <span class="n">GenericServo</span>          <span class="c1"># robot_models' generic driver (the reference)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_models.interfaces.joint_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">joint_model_part</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_models.joint_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">RigidJointModel</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">driver_moteus</span><span class="w"> </span><span class="kn">import</span> <span class="n">MoteusConfig</span><span class="p">,</span> <span class="n">MoteusPidConfig</span>            <span class="c1"># the moteus firmware twin</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">driver_moteus</span><span class="w"> </span><span class="kn">import</span> <span class="n">RigidJointModel</span> <span class="k">as</span> <span class="n">MoteusRigidJoint</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">driver_moteus.part</span><span class="w"> </span><span class="kn">import</span> <span class="n">MoteusServoPart</span>
+
+<span class="n">drivers</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"generic (ideal firmware)"</span><span class="p">:</span> <span class="n">GenericServo</span><span class="p">(</span><span class="s2">"hinge"</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="n">joint_model_part</span><span class="p">(</span><span class="n">RigidJointModel</span><span class="p">(),</span> <span class="n">name</span><span class="o">=</span><span class="s2">"hinge"</span><span class="p">)),</span>
+    <span class="s2">"moteus firmware twin"</span><span class="p">:</span> <span class="n">MoteusServoPart</span><span class="p">(</span>
+        <span class="s2">"hinge"</span><span class="p">,</span> <span class="n">MoteusConfig</span><span class="p">(</span><span class="n">pid</span><span class="o">=</span><span class="n">MoteusPidConfig</span><span class="p">(</span><span class="n">kp</span><span class="o">=</span><span class="mf">200.0</span><span class="p">,</span> <span class="n">ki</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">kd</span><span class="o">=</span><span class="mf">4.0</span><span class="p">,</span> <span class="n">ilimit</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)),</span>
+        <span class="n">model</span><span class="o">=</span><span class="n">MoteusRigidJoint</span><span class="p">(</span><span class="n">inertia_kg_m2</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">damping_nm_s_rad</span><span class="o">=</span><span class="mf">0.05</span><span class="p">)),</span>
+<span class="p">}</span>
+<span class="n">command</span> <span class="o">=</span> <span class="n">ServoCommand</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="p">(</span><span class="s2">"hinge"</span><span class="p">,),</span> <span class="n">position</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">0.05</span><span class="p">]),</span> <span class="n">velocity</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
+<span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">driver</span> <span class="ow">in</span> <span class="n">drivers</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="n">servo</span> <span class="o">=</span> <span class="n">ServoComponent</span><span class="p">(</span><span class="n">driver</span><span class="o">=</span><span class="n">driver</span><span class="p">)</span>          <span class="c1"># the one line a swap changes: the driver</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">300</span><span class="p">):</span>
+        <span class="n">out</span> <span class="o">=</span> <span class="n">servo</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">command</span><span class="o">=</span><span class="n">command</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">label</span><span class="si">:</span><span class="s2">26</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">degrees</span><span class="p">(</span><span class="n">out</span><span class="o">.</span><span class="n">servo_state</span><span class="o">.</span><span class="n">position</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span><span class="si">:</span><span class="s2">6.3f</span><span class="si">}</span><span class="s2"> deg   "</span>
+          <span class="sa">f</span><span class="s2">"diagnostics </span><span class="si">{</span><span class="n">out</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">level</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</pre></div>
+
+<pre class="out">generic (ideal firmware)    2.865 deg   diagnostics ok
+moteus firmware twin        2.865 deg   diagnostics ok</pre>
+<p>The camera: the same <code>CameraComponent</code> on three camera drivers (an RGBD driver's colour goes on
+<code>image</code>; <code>RgbdCameraComponent</code> adds <code>depth</code>):</p>
+<div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">like_keras.part_types</span><span class="w"> </span><span class="kn">import</span> <span class="n">CameraComponent</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_models.interfaces.camera_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">camera_model_part</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_models.interfaces.generic</span><span class="w"> </span><span class="kn">import</span> <span class="n">GenericCamera</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_models.sensors.camera_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">IdealScene</span><span class="p">,</span> <span class="n">PinholeCameraModel</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">driver_realsense</span><span class="w"> </span><span class="kn">import</span> <span class="n">FirmwareTwin</span><span class="p">,</span> <span class="n">IdealScene</span> <span class="k">as</span> <span class="n">RealsenseScene</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">driver_realsense.part</span><span class="w"> </span><span class="kn">import</span> <span class="n">RealSenseCameraPart</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">driver_obsbot.spec</span><span class="w"> </span><span class="kn">import</span> <span class="n">twin_part</span> <span class="k">as</span> <span class="n">obsbot_twin</span>
+
+<span class="n">drivers</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"generic (ideal firmware)"</span><span class="p">:</span> <span class="n">GenericCamera</span><span class="p">(</span><span class="s2">"front"</span><span class="p">,</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"rgbd"</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="n">camera_model_part</span><span class="p">(</span>
+        <span class="n">PinholeCameraModel</span><span class="o">.</span><span class="n">ideal</span><span class="p">(),</span> <span class="n">IdealScene</span><span class="p">(),</span> <span class="n">name</span><span class="o">=</span><span class="s2">"front"</span><span class="p">)),</span>
+    <span class="s2">"RealSense twin"</span><span class="p">:</span> <span class="n">RealSenseCameraPart</span><span class="p">(</span><span class="s2">"front"</span><span class="p">,</span> <span class="n">FirmwareTwin</span><span class="p">(</span><span class="n">RealsenseScene</span><span class="p">(</span><span class="n">depth_m</span><span class="o">=</span><span class="mf">0.5</span><span class="p">))),</span>
+    <span class="s2">"OBSBOT twin"</span><span class="p">:</span> <span class="n">obsbot_twin</span><span class="p">(),</span>
+<span class="p">}</span>
+<span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">driver</span> <span class="ow">in</span> <span class="n">drivers</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="n">camera</span> <span class="o">=</span> <span class="n">CameraComponent</span><span class="p">(</span><span class="n">driver</span><span class="o">=</span><span class="n">driver</span><span class="p">)</span>        <span class="c1"># same class, same ports, any camera</span>
+    <span class="n">out</span> <span class="o">=</span> <span class="n">camera</span><span class="o">.</span><span class="n">update</span><span class="p">()</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">label</span><span class="si">:</span><span class="s2">26</span><span class="si">}</span><span class="s2"> image </span><span class="si">{</span><span class="n">out</span><span class="o">.</span><span class="n">image</span><span class="o">.</span><span class="n">width</span><span class="si">}</span><span class="s2">x</span><span class="si">{</span><span class="n">out</span><span class="o">.</span><span class="n">image</span><span class="o">.</span><span class="n">height</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">out</span><span class="o">.</span><span class="n">image</span><span class="o">.</span><span class="n">encoding</span><span class="si">:</span><span class="s2">5</span><span class="si">}</span><span class="s2">  "</span>
+          <span class="sa">f</span><span class="s2">"diagnostics </span><span class="si">{</span><span class="n">out</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">level</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</pre></div>
+
+<pre class="out">generic (ideal firmware)   image 64x48 rgb8   diagnostics ok
+RealSense twin             image 640x480 rgb8   diagnostics ok
+OBSBOT twin                image 64x36 bgr8   diagnostics ok</pre>
+
+<h2>Diagnostics are the component's, computed from the driver's state</h2>
+<p>The driver only provides state. The rules are pure functions over it, so a script can call them without a component;
+the thresholds are the component's <code>Config</code>. A test driver with no <code>diagnostics()</code> method at all
+gets a full record. The component never calls the driver's own <code>diagnostics()</code>.</p>
+<div class="hl"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_msgs.control</span><span class="w"> </span><span class="kn">import</span> <span class="n">ServoSettings</span><span class="p">,</span> <span class="n">ServoState</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">robot_msgs.std</span><span class="w"> </span><span class="kn">import</span> <span class="n">Header</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">like_keras.part_types</span><span class="w"> </span><span class="kn">import</span> <span class="n">ServoComponent</span><span class="p">,</span> <span class="n">servo_finding</span>
+
+<span class="n">settings</span> <span class="o">=</span> <span class="n">ServoSettings</span><span class="p">(</span><span class="n">max_effort</span><span class="o">=</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">max_velocity</span><span class="o">=</span><span class="mf">3.0</span><span class="p">)</span>
+<span class="n">config</span> <span class="o">=</span> <span class="n">ServoComponent</span><span class="o">.</span><span class="n">Config</span><span class="p">()</span>
+<span class="k">for</span> <span class="n">label</span><span class="p">,</span> <span class="n">state</span> <span class="ow">in</span> <span class="p">{</span>
+    <span class="s2">"healthy"</span><span class="p">:</span> <span class="n">ServoState</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="p">(</span><span class="s2">"j1"</span><span class="p">,),</span> <span class="n">position</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">effort</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">0.5</span><span class="p">]),</span> <span class="n">header</span><span class="o">=</span><span class="n">Header</span><span class="p">(</span><span class="n">stamp</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)),</span>
+    <span class="s2">"fault 33"</span><span class="p">:</span> <span class="n">ServoState</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="p">(</span><span class="s2">"j1"</span><span class="p">,),</span> <span class="n">position</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">fault</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">33</span><span class="p">]),</span> <span class="n">header</span><span class="o">=</span><span class="n">Header</span><span class="p">(</span><span class="n">stamp</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)),</span>
+    <span class="s2">"hot"</span><span class="p">:</span> <span class="n">ServoState</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="p">(</span><span class="s2">"j1"</span><span class="p">,),</span> <span class="n">position</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">temperature</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">95.0</span><span class="p">]),</span> <span class="n">header</span><span class="o">=</span><span class="n">Header</span><span class="p">(</span><span class="n">stamp</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)),</span>
+    <span class="s2">"pushing its limit"</span><span class="p">:</span> <span class="n">ServoState</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="p">(</span><span class="s2">"j1"</span><span class="p">,),</span> <span class="n">position</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="n">effort</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.99</span><span class="p">]),</span>
+                                    <span class="n">header</span><span class="o">=</span><span class="n">Header</span><span class="p">(</span><span class="n">stamp</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)),</span>
+<span class="p">}</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">label</span><span class="si">:</span><span class="s2">18</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">servo_finding</span><span class="p">(</span><span class="n">state</span><span class="p">,</span><span class="w"> </span><span class="n">settings</span><span class="p">,</span><span class="w"> </span><span class="n">config</span><span class="p">,</span><span class="w"> </span><span class="n">unchanged_steps</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</pre></div>
+
+<pre class="out">healthy            None
+fault 33           (&#x27;error&#x27;, &#x27;ServoFault.33&#x27;, &#x27;the driver reports fault 33&#x27;)
+hot                (&#x27;warn&#x27;, &#x27;OverTemperature&#x27;, &#x27;95.0 C is over 80.0 C&#x27;)
+pushing its limit  (&#x27;warn&#x27;, &#x27;EffortSaturated&#x27;, &#x27;effort 1.990 N.m is at its limit 2.000 N.m&#x27;)</pre>
+<div class="card"><b>Servo rules</b>, worst first: NoState, ServoFault.&lt;n&gt;, OverTemperature (80 °C), StateStale
+(3 steps with the same stamp), EffortSaturated (98 % of max_effort), OverSpeed (110 % of max_velocity).<br>
+<b>Camera rules</b>: NoFrame, NoDepth (RGBD), FrameStale, BlankImage, DepthMostlyInvalid (under 50 % valid).<br>
+A driver that raises on <code>read()</code> becomes an <code>error / ReadFailed</code> record, never a crashed group.</div>
+
+<h2>Proof</h2>
+<ul>
+<li><b>Conformance through the component:</b> robot_models' conformance suite runs with every read, command, configure
+and utility going through <code>component.update()</code>. Result: 14 checks pass and 3 n/a on each servo driver; 15 pass
+and 2 n/a on each camera driver (n/a: checks that do not apply to the type). None fail. A component that drops its
+commands fails the suite's <code>command</code> check, so the suite can catch a broken component.</li>
+<li><b>Drivers swap with identical port types</b>, in a running System on an <code>inproc</code> Deployment (two groups,
+100 and 200 Hz) as well as eagerly.</li>
+<li><b>No driver or robot_models import:</b> an AST scan of <code>part_types.py</code> allows only stdlib, like_keras
+and robot_msgs. Importing it loads no robot_msgs, numpy or robot_models until a component runs.</li>
+<li><b><code>part_component</code> still works</b> and is marked as the old path in a WHY comment.</li>
+</ul>
+<details><summary>31 tests in tests/test_part_type_components.py</summary><ul><li><code>test_each_part_type_is_a_component_subclass_with_typed_robot_msgs_ports</code></li><li><code>test_the_ports_are_robot_models_outside_contract_types</code></li><li><code>test_the_driver_protocol_is_the_part_outside_minus_diagnostics</code></li><li><code>test_a_driver_missing_a_call_is_refused_at_activate_naming_the_call</code></li><li><code>test_a_component_without_a_driver_is_refused_at_activate</code></li><li><code>test_a_servo_driver_passes_conformance_through_the_component[generic]</code></li><li><code>test_a_servo_driver_passes_conformance_through_the_component[moteus_twin]</code></li><li><code>test_a_camera_driver_passes_conformance_through_the_component[generic_rgbd]</code></li><li><code>test_a_camera_driver_passes_conformance_through_the_component[generic_rgb]</code></li><li><code>test_a_camera_driver_passes_conformance_through_the_component[realsense_twin]</code></li><li><code>test_a_camera_driver_passes_conformance_through_the_component[obsbot_twin]</code></li><li><code>test_the_same_servo_component_runs_the_generic_driver_and_the_moteus_twin</code></li><li><code>test_the_same_camera_component_runs_every_camera_driver[generic_rgbd]</code></li><li><code>test_the_same_camera_component_runs_every_camera_driver[generic_rgb]</code></li><li><code>test_the_same_camera_component_runs_every_camera_driver[realsense_twin]</code></li><li><code>test_the_same_camera_component_runs_every_camera_driver[obsbot_twin]</code></li><li><code>test_the_rgbd_camera_component_adds_depth[generic_rgbd]</code></li><li><code>test_the_rgbd_camera_component_adds_depth[realsense_twin]</code></li><li><code>test_an_rgb_only_driver_is_refused_by_the_rgbd_component</code></li><li><code>test_drivers_swap_with_identical_port_types_in_a_running_system</code></li><li><code>test_diagnostics_are_computed_in_the_component_from_the_drivers_state</code></li><li><code>test_a_stale_state_is_diagnosed_by_the_component</code></li><li><code>test_the_component_health_mirrors_its_diagnostics</code></li><li><code>test_a_refused_configure_is_held_and_logged_never_raised</code></li><li><code>test_the_diagnostic_rules_are_pure_functions</code></li><li><code>test_a_driver_that_raises_on_read_is_an_error_diagnostic_not_a_crash</code></li><li><code>test_like_keras_imports_no_driver_package_and_no_robot_models</code></li><li><code>test_importing_part_types_loads_no_robot_msgs_until_a_component_is_built</code></li><li><code>test_part_component_the_old_path_keeps_working_and_says_so</code></li><li><code>test_the_diagnostic_thresholds_are_config_not_constants</code></li><li><code>test_a_component_that_drops_commands_fails_the_conformance_suite</code></li></ul></details>
+<h3>Full suite, this branch vs origin/main</h3>
+<p class="muted">Both trees as clean archives on one native build, so only the code differs. Dora, live, attach and real-time ladder tests are left out (this lane starts no dora). Since then origin/main has gained only f4d8f98 (examples/pendulum_bringup); the branch is rebased onto it.</p>
+<table><tr><th>tree</th><th>result</th></tr><tr><td>origin/main at the branch point (788de09)</td><td>5 failed, 442 passed, 9 skipped, 287 deselected, 7 errors in 108.73s (0:01:48)</td></tr><tr><td>this branch</td><td>4 failed, 474 passed, 9 skipped, 287 deselected, 7 errors in 141.45s (0:02:21)</td></tr></table><p class="ok">No test fails here that passes on origin/main.</p><p>Red on the base run but green here (timing-sensitive under load; this work does not touch it): tests/test_usecases.py::test_usecase_communicates[multi_arm-inproc]</p><details><summary>11 failures that are already red on origin/main (not this work)</summary><ul><li><code>tests/test_cpp_box.py::test_a_component_exports_the_c_abi_and_nothing_else</code></li><li><code>tests/test_cpp_box.py::test_box_tests_pass</code></li><li><code>tests/test_log_readers.py::test_in_real_time_a_reader_gets_a_native_line_before_the_next_facility_round</code></li><li><code>tests/test_log_readers.py::test_under_lockstep_a_reader_gets_a_native_line_at_the_step_that_logged_it[inproc]</code></li><li><code>tests/test_native_params.py::test_nested_tables_given_in_part_run_as_described[inproc]</code></li><li><code>tests/test_optional_queue.py::test_a_wired_optional_queue_gates_as_a_python_queue_input[inproc]</code></li><li><code>tests/test_optional_queue.py::test_an_unwired_optional_queue_never_gates[inproc]</code></li><li><code>tests/test_part_components.py::test_ports_without_a_wire_layout_stay_off_the_socket_and_are_named</code></li><li><code>tests/test_servo_truth.py::test_a_cpp_servo_state_reaches_python_with_truth_null[inproc]</code></li><li><code>tests/test_servo_truth.py::test_a_present_truth_crosses_into_cpp_and_back_unchanged[inproc]</code></li><li><code>tests/test_trajectory_names.py::test_the_committed_views_are_current</code></li></ul></details>
+
+<h2>Decided for you</h2>
+<ul>
+<li><b>Port names:</b> <code>servo_state</code>, not <code>state</code>. A component that declares a <code>State</code>
+cannot also have a port called <code>state</code> (your 2026-11-29 rule). Undo: drop the nested State and rename the
+port.</li>
+<li><b>One camera class for every camera, with <code>image</code> as the colour frame.</b> An RGBD frame is split into
+two robot_msgs Images, so the OBSBOT and the RealSense share one port type. Undo: give each kind its own read port.</li>
+<li><b>Utilities kept as a request stream</b> (<code>utility_request</code> / <code>utility_response</code>, as
+<code>like_keras.part</code> has them), so reset, identify and check_comms go through the component too.</li>
+<li><b>The driver protocol is robot_models' part surface minus diagnostics.</b> It includes <code>read</code>,
+<code>command</code>, <code>settings</code>, <code>configure</code> and <code>camera_info</code>; <code>run</code> and
+<code>status</code> are used when a driver has them.</li>
+<li><b>A refused configure or command is held in <code>state.refusal</code> and logged, never raised</b>, like
+<code>part.py</code>: one bad command must not stop the group.</li>
+<li><b><code>tests/test_catalogue.py</code>'s list of robot-adapter modules now includes <code>part_types.py</code></b>
+(A61's lean-core rule).</li>
+</ul>
+<h2>Left, and not done</h2>
+<ul>
+<li><b>Gimbal left out.</b> The OBSBOT's pan and tilt are joints. When they are needed, they become a servo-type
+component beside the camera, not GimbalJoints.</li>
+<li><code>hardware()</code>, <code>serve_hardware()</code>, the attach socket and pendulum_bringup still build on
+<code>part_component</code>. Moving them is the next step if A71 is accepted.</li>
+<li>Not run: real hardware (twins only, behind <code>no_device_run.py</code>) and the dora transport (never started from
+this lane).</li>
+<li>A failure that is already red on origin/main and unrelated to this work:
+<code>test_part_components.py::test_ports_without_a_wire_layout_stay_off_the_socket_and_are_named</code>. It still
+asserts that ServoSettings has no wire layout, but robot_msgs now carries one.</li>
+</ul>
+</main></body></html>
