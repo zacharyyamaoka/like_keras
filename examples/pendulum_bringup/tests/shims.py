@@ -41,6 +41,19 @@ class DroppingServoPart(MoteusServoPart):
         return state
 
 
+class LimitedServoPart(MoteusServoPart):
+    """Every reply carries the board's torque-cap limit (code 102), built by the driver's own mapping
+    (``messages.to_servo_state``): the limit goes to ``header.meta`` and ``fault`` stays 0."""
+
+    def _read(self):
+        from driver_moteus import messages
+
+        state = super()._read()
+        feedback = messages.from_servo_state(state)
+        return messages.to_servo_state(self.name, messages.MoteusFeedback(**{**feedback.__dict__, "fault": 102}),
+                                       seq=state.seq, stamp=state.header.stamp)
+
+
 class TimedWrites:
     """Wraps a HardwareInterface and times every ``write()`` on the test's own clock, split by whether the part's shim
     dropped that cycle's reply (``lost_count()`` reads the shim's own tally, never the adapter's counters). So the gate

@@ -37,8 +37,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import like_keras as lk
-import numpy as np
-from driver_moteus.safety import LIMITER_CODES
+from driver_moteus import messages
 from like_keras.part import part_component
 from robot_msgs.control import ServoCommand, ServoState
 
@@ -65,23 +64,17 @@ class PartComponentBackend:
     - ``wake_hz``: how often the loop thread wakes; None = the part's own rate, 1 / period_s.
     - ``reply_timeout_s``: how long ``write()`` waits for its step to come round before it says the loop is dead (a dead
       thread, never a lost reply: a lost reply returns at once).
-    - ``limiter_codes``: codes the part reports in ``ServoState.fault`` that only say a limit is active (moteus 96-105,
-      102 = the torque cap); read here as no fault and counted in ``limited_reads``. WHY (found here, 2026-12-10):
-      driver_moteus' part copies the board's fault register into ``fault`` as it is, and robot_msgs' sequence
-      controller ends a sequence on any nonzero fault, so HomePendulumBottom's sweep and lifts, which reach the 3 N.m
-      cap on purpose, ended "faulted" at 102 on the firmware twin (and would on CAN 11). Belongs in driver_moteus'
-      ServoState mapping; kept here until it is.
 
     Counters: ``cycles`` (writes), ``lost_replies``, ``steps`` (host steps, the first one included), ``longest_wait_s``,
-    ``limited_reads``.
+    ``limited_reads`` (replies that carried a board limit, ``messages.limit_code``: moteus 96-105, 102 = the torque cap;
+    the part keeps them out of ``ServoState.fault``, so they are a count and never a fault).
     """
 
     def __init__(self, part: Any, *, key: str, simulated: bool = True, wake_hz: float | None = None,
-                 reply_timeout_s: float = 10.0, limiter_codes: Any = LIMITER_CODES) -> None:
+                 reply_timeout_s: float = 10.0) -> None:
         self.part, self.key, self.simulated = part, str(key), bool(simulated)
         self.period_s = float(part.period_s)
         self.reply_timeout_s = float(reply_timeout_s)
-        self.limiter_codes = frozenset(int(code) for code in limiter_codes)
         self.cycles = self.lost_replies = self.steps = self.limited_reads = 0
         self.longest_wait_s = 0.0
         self.shift_rad = 0.0
@@ -168,7 +161,7 @@ class PartComponentBackend:
             self.lost_replies += 1
         else:
             self._raw = reply
-            if reply.fault is not None and int(reply.fault[0]) in self.limiter_codes:
+            if messages.limit_code(reply) != 0:
                 self.limited_reads += 1
 
     def _define(self, defines: Mapping[str, float]) -> None:
@@ -183,29 +176,10 @@ class PartComponentBackend:
         if tuple(command.name) != (self.key,):
             raise ValueError(f"this backend drives {self.key!r}; the command names {tuple(command.name)}")
         moved = command.replace(name=(self.part.name,))
-        if _no_torque(command):
-            return ServoCommand(name=(self.part.name,), position=np.array([math.nan]), mode=("stop",))
         if command.position is not None:
             moved = moved.replace(position=command.position - self.shift_rad)
         return moved
 
     def _joint_frame(self, state: ServoState) -> ServoState:
-        moved = state.replace(name=(self.key,), position=state.position + self.shift_rad)
-        if state.fault is not None and int(state.fault[0]) in self.limiter_codes:
-            moved = moved.replace(fault=np.zeros(1, dtype=np.asarray(state.fault).dtype))
-        return moved
+        return state.replace(name=(self.key,), position=state.position + self.shift_rad)
 
-
-def _no_torque(command: ServoCommand) -> bool:
-    """robot_msgs' limp: a position-mode command with a max_effort of 0 (robot_msgs JointCommandController sends limp as
-    position NaN, effort 0, cap 0).
-
-    WHY sent as the part's stop (found here, 2026-12-10): driver_moteus' firmware-twin part maps a cap of 0 to "no cap"
-    (messages.to_moteus_command: maximum_torque None) and a NaN position to a zero-velocity hold, so a limp release held
-    the pendulum still at full torque and HomePendulumBottom's releases never swung. Its real commanding part already
-    sends the board's stop for exactly this command (part.py: "a non-finite position or a max_effort of 0 is the board's
-    stop"); this keeps the twin path the same. Belongs in driver_moteus' twin part; kept here until it is."""
-    if command.mode is not None and command.mode[0] != "position":
-        return False
-    cap = command.max_effort
-    return cap is not None and len(cap) > 0 and float(cap[0]) == 0.0

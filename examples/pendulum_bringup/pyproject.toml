@@ -36,7 +36,7 @@ override-dependencies = [
 # checkout or worktree. Bump a rev to take a newer one.
 like_keras = { path = "../..", editable = true }
 robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "934a046" }
-driver-moteus = { git = "https://github.com/zacharyyamaoka/driver_moteus", rev = "873f8a8" }
+driver-moteus = { git = "https://github.com/zacharyyamaoka/driver_moteus", rev = "b420c3c" }
 robot-skills = { git = "https://github.com/zacharyyamaoka/robot_skills", rev = "cca3e7d" }
 robot-controllers = { git = "https://github.com/zacharyyamaoka/robot_controllers", rev = "0a8eaba" }
 sim2real = { git = "https://github.com/zacharyyamaoka/sim2real", rev = "130af5b" }

@@ -36,7 +36,7 @@ from pendulum_bringup.bringup import home, track_and_hold
 from pendulum_bringup.twin import firmware_twin_part, open_interface, plain_backend
 from pendulum_bringup.twin_values import PendulumTwinValues
 
-from shims import CountingServoPart, DroppingServoPart, TimedWrites
+from shims import CountingServoPart, DroppingServoPart, LimitedServoPart, TimedWrites
 
 DEG = math.pi / 180.0
 EXAMPLE = Path(__file__).resolve().parents[1]
@@ -190,6 +190,21 @@ def test_one_part_transaction_per_cycle():
     assert reads == 50
     assert backend.cycles == 50
     assert part.commands - commands_before <= 51
+
+
+def test_a_limit_code_is_counted_and_never_a_fault():
+    """A reply carrying a board limit (102, the torque cap) counts in limited_reads and leaves the joint state's fault 0."""
+    part, _model = firmware_twin_part(VALUES, 0.0, 0.0, part_class=LimitedServoPart)
+    backend = PartComponentBackend(part, key="can#11")
+    with open_interface(backend) as hw:
+        state = hw.read()
+        for _ in range(5):
+            state = hw.read()
+            hw.write(state_hold(state))
+        state = hw.read()
+    assert backend.limited_reads >= 5
+    assert state.header.meta["limit_code"] == "102"
+    assert state.fault is not None and int(state.fault[0]) == 0
 
 
 def state_hold(state):

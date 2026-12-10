@@ -32,7 +32,7 @@ wheels = [
 [[package]]
 name = "driver-moteus"
 version = "0.1.0"
-source = { git = "https://github.com/zacharyyamaoka/driver_moteus?rev=873f8a8#873f8a83ac8645f7c1e8df9bf356651c302fadde" }
+source = { git = "https://github.com/zacharyyamaoka/driver_moteus?rev=b420c3c#b420c3cfdf22c9f95037d5d9b78026c0c3bf3932" }
 dependencies = [
     { name = "moteus" },
     { name = "robot-models-lib" },
@@ -114,7 +114,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "driver-moteus", git = "https://github.com/zacharyyamaoka/driver_moteus?rev=873f8a8" },
+    { name = "driver-moteus", git = "https://github.com/zacharyyamaoka/driver_moteus?rev=b420c3c" },
     { name = "like-keras", editable = "../../" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pytest", specifier = ">=8" },
