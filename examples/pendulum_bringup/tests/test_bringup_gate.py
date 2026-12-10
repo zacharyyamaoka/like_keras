@@ -86,6 +86,7 @@ def rung_on_fresh_twin(*, feedforward: bool = True, part_class=None, seed: int =
     """The hold rung alone on a twin whose bottom is already at 0 (homed by construction), through the component."""
     options = {} if part_class is None else {"part_class": part_class, "seed": seed}
     part, _model = firmware_twin_part(VALUES, 0.0, 0.0, **options)
+    part.clock_start_s = part.clock.monotonic()  # WHY: the twin's virtual clock does not start at 0
     backend = PartComponentBackend(part, key="can#11")
     with open_interface(backend) as hw:
         started = time.monotonic()
@@ -157,8 +158,8 @@ def test_the_rung_goes_red_with_the_feed_forward_zeroed():
 def test_no_command_carries_an_integrator(clean_rung):
     """PD + feed-forward only: the twin's board runs ki = 0, ilimit = 0 (ServoCommand has no integral field at all)."""
     _rung, _backend, part, _wall = clean_rung
-    pid = part.twin.board.config.pid
-    assert pid.ki == 0.0 and pid.ilimit == 0.0
+    board = part.twin.board.config  # the board's position loop (driver_moteus firmware.ServoConfig)
+    assert board.ki == 0.0 and board.ilimit == 0.0
 
 
 # ---------------------------------------------------------------------------------------------------- the loop
@@ -173,9 +174,13 @@ def test_one_part_transaction_per_cycle():
         for _ in range(50):
             state = hw.read()
             hw.write(state_hold(state))
-    assert part.commands - commands_before == 50
-    assert part.reads - reads_before == 50
+        # WHY counted before the close: the part component applies its newest command on every step (like_keras' latest
+        # input, a bus stream), so the one step that runs while the deployment stops re-sends the last command
+        commands, reads = part.commands - commands_before, part.reads - reads_before
+    assert commands == 50
+    assert reads == 50
     assert backend.cycles == 50
+    assert part.commands - commands_before <= 51
 
 
 def state_hold(state):
@@ -195,7 +200,8 @@ def test_dropped_replies_never_stall_the_loop(clean_rung, dropping_rung):
     assert 0.03 <= share <= 0.07
     assert abs(backend.cycles - clean_backend.cycles) <= CYCLE_TOLERANCE * clean_backend.cycles
     # the twin's clock ran one period per cycle: a lost reply cost one period, never a wait-and-retry
-    assert part.clock.monotonic() == pytest.approx(backend.cycles * VALUES.period_s, rel=CYCLE_TOLERANCE)
+    elapsed = part.clock.monotonic() - part.clock_start_s
+    assert elapsed == pytest.approx(backend.cycles * VALUES.period_s, rel=CYCLE_TOLERANCE)
     assert backend.longest_wait_s < 2.0
 
 
