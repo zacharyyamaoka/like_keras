@@ -1,5 +1,5 @@
 """Build reports/part-type-components-2026-12-10.html: one like_keras component per part type, the driver inside it
-(CONTRACT §15 A71, proposed). Every number and diagram in the page comes from a run made here: the class diagram is
+(CONTRACT §15 A71, accepted). Every number and diagram in the page comes from a run made here: the class diagram is
 drawn from the classes' own ports (`_lk_ports`) and the drivers' calls, the swap example is executed, and the tests run.
 
 Twins only. Run it behind the device-free wrapper (it imports driver_moteus, driver_realsense and driver_obsbot):
@@ -344,8 +344,8 @@ def page(diagram: str, servo_out: str, camera_out: str, diag_out: str, tests: tu
 <style>{CSS}\n{highlight_css()}</style></head>
 <body><main>
 <h1>One component per part type, the driver inside it</h1>
-<p class="muted">like_keras · branch <code>lane/part-type-components</code>, code @ <code>{esc(sha)}</code>, not merged (the brief: no merge to main) ·
-CONTRACT §15 A71, status <b>proposed</b> · 2026-12-10</p>
+<p class="muted">like_keras · on main, code @ <code>{esc(sha)}</code> ·
+CONTRACT §15 A71, status <b>accepted</b> (Zach picked this direction) · 2026-12-10</p>
 <p class="lead"><b>Built and green:</b> <code>ServoComponent</code>, <code>CameraComponent</code> and
 <code>RgbdCameraComponent</code> are plain <code>lk.Component</code> subclasses with typed robot_msgs ports. Each takes
 <code>driver=</code>, forwards messages to and from it, holds the last state, and computes diagnostics itself. The same

@@ -214,7 +214,7 @@ def part_component(part: Any, contract: Any = None, *, robot: str = "", hz: floa
     type with the driver inside (`like_keras.part_types`: ServoComponent(driver=...), CameraComponent,
     RgbdCameraComponent), which forwards, holds state and computes diagnostics itself; this generated wrapper only
     passes the part's own answers on. `hardware()`, `serve_hardware()` and pendulum_bringup still build on it, so it
-    stays until they move (CONTRACT §15 A71, proposed)."""
+    stays until they move (CONTRACT §15 A71, accepted)."""
     contract = contract_of(part) if contract is None else contract
     period = getattr(part, "period_s", None)
     rate = float(hz) if hz is not None else 1.0 / float(period) if period else DEFAULT_HZ
