@@ -12,7 +12,7 @@ send queue fills is dropped; the deployment never waits on a client. Each expose
 heartbeat LEASE, each lease_s / 3, renew every lease the client holds); a holder silent for lease_s loses them, and
 each input it held is retracted, so the controller holds (R5).
 
-Hold after leave (CONTRACT §15 A71, proposed): a LEASE whose payload is JSON {"hold_s": h} keeps every input its
+Hold after leave (CONTRACT §15 A72, proposed): a LEASE whose payload is JSON {"hold_s": h} keeps every input its
 client holds, with its last value, for min(h, HOLD_MAX_S) after the client leaves or goes silent; then the input is
 retracted as above. A new WRITE on an input ends that input's hold; any client may take over an input whose holder has
 left. HELLO's reply carries `hold_max_s`, so a client can tell a server that holds from one that does not. WHY (report
@@ -116,7 +116,7 @@ class Server:
         # WHY per exposed input (CONTRACT §15 A36, consumer-019): a planner holding `trajectory` and a guard holding
         # `verdict` are two processes; one lease per socket refused the guard while the planner wrote
         self.leases: dict[str, tuple[_Client, float]] = {}  # input -> (holder, when its lease lapses)
-        self.holds: dict[str, float] = {}  # input -> until when its value outlives its holder (A71, proposed)
+        self.holds: dict[str, float] = {}  # input -> until when its value outlives its holder (A72, proposed)
         self.refused = collections.Counter()
         self.granted = 0  # leases granted: the tick of the socket's own LogRecords
         self.heard = {name: time.monotonic() for name, port in self.ports.items() if port["dir"] == "out"}
@@ -352,7 +352,7 @@ class Server:
             (slot.push if hasattr(slot, "ready") else slot.write)(value, sent)
 
     def _hold(self, client: _Client, hold_s: float) -> None:
-        """Keep every input `client` holds for min(hold_s, HOLD_MAX_S) after it leaves (A71, proposed)."""
+        """Keep every input `client` holds for min(hold_s, HOLD_MAX_S) after it leaves (A72, proposed)."""
         if not hold_s > 0:
             raise ValueError(f"hold_s {hold_s!r}: a hold is a time > 0 s")
         until = time.monotonic() + min(hold_s, HOLD_MAX_S)

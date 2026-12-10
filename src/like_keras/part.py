@@ -191,7 +191,7 @@ class PartComponent(Component):
         the part's own diagnostics say what state it is in, and the group keeps serving the other ports. Returns
         `_REFUSED` when the call raised.
 
-        WHY once per value, not once per text (CONTRACT §15 A71, proposed): a held command is re-applied every step,
+        WHY once per value, not once per text (CONTRACT §15 A72, proposed): a held command is re-applied every step,
         so its refusal is said once; but a NEW command refused for the same reason is a new answer a writer waits for
         (`lk send` hears a command's refusal on this log), and saying it only once left the second one unanswered."""
         if args and args[0] is None:

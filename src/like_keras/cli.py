@@ -8,7 +8,7 @@
     lk attach PART      a session: one line per stdin line, one JSON reply each; holds the write lease while it lives
 
 `send` and `attach` take the address from `--at unix:<path>` or $LK_AT; the line's grammar is like_keras.console's
-(CONTRACT §15 A71, proposed). Exit codes: 0 ok, 2 refused, 3 no gateway or no answer, 4 lease held, 5 stale.
+(CONTRACT §15 A72, proposed). Exit codes: 0 ok, 2 refused, 3 no gateway or no answer, 4 lease held, 5 stale.
 
 ADDRESS is the explicit `unix:<path>` that describe() prints. `lk ls` without one lists the sockets under
 $XDG_RUNTIME_DIR/like_keras as a convenience, never as the source of truth. `lk top` prints plain text, one block a
@@ -300,7 +300,7 @@ class PartClient:
         started = time.monotonic()
         deadline = started + parsed.timeout_s
         if parsed.hold_s is not None and "hold_max_s" not in self.hello:
-            raise Answer(REFUSED, refused=f"{self.address} does not hold after leave (its like_keras predates A71); "
+            raise Answer(REFUSED, refused=f"{self.address} does not hold after leave (its like_keras predates A72); "
                                           "use a session (lk attach) instead of --hold")
         reply: dict = {"part": self.part_path}
         if parsed.alias_of:

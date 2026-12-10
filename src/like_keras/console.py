@@ -1,4 +1,4 @@
-"""The part command line: one line typed at one robot part, parsed into the message its port takes (CONTRACT §15 A71,
+"""The part command line: one line typed at one robot part, parsed into the message its port takes (CONTRACT §15 A72,
 proposed; report reports/part-cli-2026-12-10.html, proposal C).
 
     part = console.Part.from_params(sheet["components"][leaf]["params"])   # what the datasheet says about the part
