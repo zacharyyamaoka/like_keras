@@ -27,7 +27,8 @@ The script homes on both twins, runs the hold rung, and prints one JSON line (an
 env -u VIRTUAL_ENV uv run --project /home/bam/like_keras/examples/pendulum_bringup --directory /home/bam/like_keras/examples python -m pendulum_bringup.bringup
 ```
 
-The gate (device-free; a few minutes, most of it the 159 s homing run through the firmware twin):
+The gate (device-free; about two minutes of wall time on a loaded host, most of it the two homing runs: in twin time,
+159 s on the plain analytical twin and 76 s through the part component on the firmware twin):
 
 ```bash
 env -u VIRTUAL_ENV uv run --project /home/bam/like_keras/examples/pendulum_bringup pytest -q -s /home/bam/like_keras/examples/pendulum_bringup/tests
@@ -45,9 +46,11 @@ env -u VIRTUAL_ENV uv run --project /home/bam/like_keras/examples/pendulum_bring
   hidden bottom.
 - **The hold rung**, after homing: three min-jerk moves (0 -> +30 -> -30 -> 0 deg) within 1.0 deg p95 and every hold within
   0.1 deg, judged on the encoder.
-- **It can fail**: the same rung with the feed-forward zeroed is red (a 30 deg hold sags 0.19 deg).
+- **It can fail**: the same rung with the feed-forward zeroed is red (the +30 and -30 deg holds miss by 0.25 deg).
 - **The loop**: one part command and one part read per cycle. With 5 % of replies dropped by a test shim the cycle count
-  stays within 1 % of the clean run, every lost reply is counted, and none is waited on.
+  stays within 1 % of the clean run, every lost reply is counted, and none is waited on: the test times each write
+  itself, and a lost-reply write may cost at most one period more than an answered one (none over 0.5 s, the whole run
+  within 50 % of the clean run's wall time).
 - **No device, no viewer**: the part is the firmware-twin backend, never `backend="real"`; nothing imports a viewer.
 
 ## How the adapter works
