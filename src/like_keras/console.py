@@ -89,10 +89,6 @@ def seconds(token: str, what: str) -> float:
         return quantity(token, TIME, what)
 
 
-def _show(value: float, factor: float) -> float:
-    return value / factor if math.isfinite(value) else value
-
-
 def _fmt(value: float) -> str:
     return f"{value:.6g}"
 
@@ -254,7 +250,7 @@ def parse(line: str | Sequence[str], part: Part) -> Parsed:
             raise Refused(f"--hold {hold:g} s: a hold is a time > 0 s")
         if hold > HOLD_MAX_S:
             raise Refused(f"--hold {hold:g} s is over this part's {HOLD_MAX_S:g} s cap; resend within "
-                          f"{HOLD_MAX_S:g} s, or use a session (lk attach {part.name})")
+                          f"{HOLD_MAX_S:g} s, or use a session (lk attach <part>)")
     if not options["timeout"] > 0:
         raise Refused("--timeout is a time > 0 s")
     generic = " ".join(tokens) if alias_of else " ".join(_split(typed))
@@ -298,7 +294,10 @@ def _verb(verb: str, args: list[str], part: Part, dry_run: bool) -> tuple[Any, .
 def _servo_command(verb: str, args: list[str], part: Part) -> tuple[Any, ...]:
     position_units, velocity_units, effort_units, length_word, show_factor = _KINDS[part.kind]
     pos_unit, vel_unit = ("deg", "deg_s") if part.kind == "servo" else ("mm", "mm_s")
-    to_shown = (lambda si: _show(si, math.pi / 180.0)) if part.kind == "servo" else (lambda si: si * 1e3)
+    scale = 180.0 / math.pi if part.kind == "servo" else 1e3
+
+    def to_shown(si: float) -> float:
+        return round(si * scale, 6) if math.isfinite(si) else si
     name = (part.name,)
     if verb in ("stop", "brake"):
         if args:
