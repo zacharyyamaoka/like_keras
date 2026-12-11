@@ -141,7 +141,7 @@ def test_a_lead_with_no_match_is_skipped_and_counted():
     grasp(joints=reading(0.10))
     assert grasp(frame=Frame(0.05, 2)) is None, "the readings either side are 40 and 50 ms away: past within=0.020"
     assert tally(grasp)["skipped"] == {"frame": 2} and tally(grasp)["matched"] == 0
-    assert grasp._lk.custom["skipped.frame"] == 2.0, "the count goes out on the metrics port with the standard ones"
+    assert grasp._lk.custom["skipped.frame"] == 2.0, "the count goes in the runtime's report with the standard ones"
 
 
 def test_within_is_how_far_a_reading_may_be_from_the_stamp():
@@ -423,6 +423,10 @@ def cell(grasp, hz: float | None, tap=None, realtime: bool = False, until: float
 def run_cell(hz, match="interpolate", **options):
     pairs = []
     Grasp = grasp_class(match, forward=lambda self, frame, joints: pairs.append(paired(frame, joints)))
+    if options.get("tap") is not None:  # A75: the metrics port is a domain's (the ruler's reference domain here)
+        from kpi.support.reporting import METRICS, Reporting
+
+        Grasp = type("Grasp", (Reporting, Grasp), {"metrics": lk.Out(METRICS, monitor=True), "__module__": __name__})
     grasp = Grasp()
     dep = cell(grasp, hz, **options)
     dep.start(until=options.get("until", 2.0))

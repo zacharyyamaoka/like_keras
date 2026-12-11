@@ -21,6 +21,8 @@ import like_keras as lk
 from like_keras.backends import inproc
 from like_keras.component import ComponentState
 
+from kpi.support.reporting import Reporting, ports  # A75: log, health and metrics are a domain's (the ruler's here)
+
 LIBRARY = pathlib.Path(__file__).resolve().parents[1] / "build" / "kpi" / "libempty.so"
 
 
@@ -46,12 +48,13 @@ class Source(lk.Component):
         return Header(stamp=self.now())
 
 
-class Talker(lk.Component):
+class Talker(Reporting, lk.Component):
     value = lk.Out(Header)
+    log, health, metrics = ports()
 
     def forward(self):
         self.log.info("step at %s", self.now())
-        return Header(stamp=self.now())
+        return Header(stamp=self.now()), None, None, None
 
 
 class Keep(lk.Component):
@@ -68,10 +71,11 @@ class KeepHealth(Keep):
     value = lk.In(DiagnosticRecord, queue=100)
 
 
-class Refused(lk.Component):
-    """From 0.25 s on it reports an error with its own code, as the attach proxy does on REFUSED (LeaseHeld)."""
+class Refused(Reporting, lk.Component):
+    """From 0.25 s on it reports an error with its own code, as the attach proxy did on REFUSED (LeaseHeld) until A75."""
 
     value = lk.Out(Header)
+    log, health, metrics = ports()
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -83,7 +87,7 @@ class Refused(lk.Component):
         if self.now() >= 0.25:
             if self.params.holder:
                 self.log.error(f"write refused: the lease is held by {self.params.holder} (lease held)")
-            self.health("error", self.params.code)  # CONTRACT §15 A22, replacing A11's internal state.code
+            self.own_health("error", self.params.code)  # CONTRACT §15 A22 (A75: the domain's own_health)
         if self.params.then_raise and self.now() >= 1.25:
             raise RuntimeError("forward failed after the refusal")
 
@@ -164,9 +168,9 @@ def test_a_forward_that_raises_reports_exception_whatever_code_was_set():
 
 def test_reset_clears_the_code():
     state = ComponentState("proxy")
-    state.own, state.logged_error = ("error", "LeaseHeld"), "write refused"
+    state.logged_error, state.error, state.custom = "write refused", "RuntimeError: x", {"n": 1.0}
     state.reset()
-    assert state.own is None and state.logged_error is None
+    assert state.logged_error is None and state.error is None and state.custom == {}
 
 
 # ---------------------------------------------------------------- (c) run.subscribe: the one seam readers use

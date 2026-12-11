@@ -10,7 +10,7 @@ import signal
 import threading
 
 from examples.hw_parts import station
-from like_keras import part as lkp
+from robot_components import hardware as lkp
 
 
 def main() -> None:

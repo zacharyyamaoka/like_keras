@@ -30,7 +30,7 @@ import types
 from typing import Any
 
 PAUSES = ("wait_for", "sleep", "publish")  # the calls that give the thread back, on any receiver
-PLAIN_CALLS = ("print", "now", "period", "metric", "health")  # self.<these>(...) never pause
+PLAIN_CALLS = ("print", "now", "period", "metric", "send")  # self.<these>(...) never pause
 _UNKNOWN = object()
 _TREES: dict[str, tuple[list[str], dict[tuple[str, int], ast.AST]]] = {}
 

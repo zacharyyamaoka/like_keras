@@ -18,7 +18,8 @@ the block closes each child is named after the local variable holding it (else a
 are bound in the order they were written, exactly as `add`/`wire` bind them.
 
 A System is a component: the ports it exposes are its ports when a parent adds it (closure under composition), and
-its own `log`, `health` and `metrics` carry every component inside it, as a native box's do (CONTRACT §15 A21).
+a port it does not expose, named as a source, is that port of every component inside it that has one: `cell.log`,
+`cell.diagnostics` (CONTRACT §15 A21, by name since A75).
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from like_keras.component import (
-    FACILITY_PORTS,
     Component,
     In,
     PortRef,
@@ -112,7 +112,7 @@ PROBLEMS = {
     "scenario_real": "{system}: a scenario is sim-only, but {children} drive real hardware (simulated=False) (deployed at {at}). Fix: do not reset(scenario) a real robot (the scene still goes in: scene=...), or bind a simulated implementation, Deployment(..., bind={{...}})",
     "record_input": "{port} is an input (recorded at {at}). Fix: record the Out that feeds it",
     "record_type": "{port} carries {got} (recorded at {at}). Fix: record ports of robot_msgs types; only they have a wire layout",
-    "exposed_facility": "{port} is exposed by {system} (at {at}), but a System's {name} carries every component inside it and v0 exposes one leaf's port. Fix: expose each child's {name} under its own name, or wire {port} into a component",
+    "exposed_facility": "{port} is exposed by {system} (at {at}), but a System's {name} carries every component inside it that has one, and v0 exposes one leaf's port. Fix: expose each child's {name} under its own name, or wire {port} into a component",
 }
 
 
@@ -453,8 +453,8 @@ class System(Component):
         feed it (batch_wire, a list of ports); a latest input holds the newest write, a queue input every message
         once, in the order sent, and a leaf with wired queue inputs steps once per message of each (as a rate-less
         group steps), never on a held one. A log record goes to the components wired to read it in the step that
-        logs it, as placed. health and metrics are published once a second, and an eager step has no clock (now()
-        is 0.0): wired consumers of those get nothing here, only when placed."""
+        logs it, as placed, and so does anything else a leaf `send`s in its step. The runtime's reports (the
+        `runtime_report` hook) come once a second, and an eager step has no clock (now() is 0.0): none here."""
         from like_keras.deployment import Group, _derive_order
 
         found = graph(self)
@@ -524,15 +524,15 @@ class System(Component):
                         waiting = queues.setdefault((id(leaf), name), collections.deque())
                         values[name] = list(waiting)
                         waiting.clear()
-                logs = routes.get((id(leaf), "log"))
-                if logs:  # WHY (A52): inline == placed log records; the sink is the placed run's (component._LogPort)
-                    held = leaf._lk.log_sinks
-                    leaf._lk.log_sinks = (lambda record, sent, leaf=leaf: deliver(leaf, "log", record),)
+                # WHY (A52, A75): inline == placed: what the leaf `send`s in its step (a domain's log line from its
+                # log_record hook) reaches its readers in this step, as a placed run's sinks deliver it
+                held = leaf._lk.sinks
+                leaf._lk.sinks = {port: [lambda value, sent, leaf=leaf, port=port: deliver(leaf, port, value)]
+                                  for port in type(leaf)._lk_outs if (id(leaf), port) in routes}
                 try:
                     result = leaf.forward(**values)
                 finally:
-                    if logs:
-                        leaf._lk.log_sinks = held
+                    leaf._lk.sinks = held
                 leaf._lk.steps += 1  # a log record's tick, as a placed step counts it
                 names = type(leaf)._lk_outs
                 for port, value in zip(names, (result,) if len(names) == 1 else result or (None,) * len(names)):
@@ -608,6 +608,8 @@ class System(Component):
                 return self._children[name]
             if name in self.__dict__.get("_exposed", ()):
                 return PortRef(self, name)
+            if self.__dict__.get("_children") and _fanned_port(self, name) is not None:
+                return PortRef(self, name)  # every inside component's port of that name (A21, by name since A75)
             block = self.__dict__.get("_block")
             if block is not None:  # an open block: a child named by add(), a port expose() has promised
                 for component, given, _ in block.members.values():
@@ -633,8 +635,8 @@ class System(Component):
             first = self._children[name]._lk.site if name in self._children else self._exposed[name][1]
             code = "taken_port" if isinstance(value, PortRef) else "taken"  # expose() and add() have different fixes
             raise ValueError(problem(code, port=f"{path(self)}.{name}", name=name, first=first, at=at))
-        if name in FACILITY_PORTS:  # a child or exposed port of that name replaces the System's own (A21): the
-            self.__dict__[name] = value  # instance attribute must win over the Component class's port descriptor
+        if name == "log":  # WHY: self.log is the System's logger, an instance attribute; a child or exposed port
+            self.__dict__[name] = value  # named log takes its place, or the logger would hide it
         elif hasattr(System, name) or name in ("params", "config"):
             raise ValueError(problem("member", port=f"{path(self)}.{name}", at=at))
 
@@ -745,15 +747,15 @@ def _identifier(name: str, at: str) -> None:
 
 
 def port_of(ref: PortRef, at: str = ""):
-    """The declared port behind a PortRef, through a System's exposed ports; a System's own facility port is the
-    Component's (CONTRACT §15 A21)."""
+    """The declared port behind a PortRef, through a System's exposed ports; a System's port it does not expose is that
+    output of the components inside it (CONTRACT §15 A21, by name since A75)."""
     owner = ref.owner
     if isinstance(owner, System) and ref.name in owner._exposed:
         return port_of(owner._exposed[ref.name][0], at)
-    if isinstance(owner, System) and ref.name in FACILITY_PORTS:
-        return vars(Component)[ref.name]
-    # A System's own class ports beyond the facilities: a Deployment's declared ports nothing inside backs (A58)
+    # A System's own class ports: a Deployment's declared ports nothing inside backs (A58)
     port = type(owner)._lk_ports.get(ref.name)
+    if port is None and isinstance(owner, System):
+        port = _fanned_port(owner, ref.name)
     if port is None:
         ports = owner._exposed if isinstance(owner, System) else type(owner)._lk_ports
         ins = [name for name in ports if not port_of(PortRef(owner, name)).output]
@@ -828,15 +830,26 @@ def leaves_of(component: Component) -> list[Component]:
     return [leaf for child in component._children.values() for leaf in leaves_of(child)]
 
 
+def _fanned_port(system: Component, name: str):
+    """The Out `name` of the first leaf inside `system` that has one, else None (CONTRACT §15 A21's fan-in)."""
+    for leaf in leaves_of(system):
+        port = type(leaf)._lk_ports.get(name)
+        if port is not None and port.output:
+            return port
+    return None
+
+
 def out_leaves(ref: PortRef) -> list[PortRef]:
-    """The leaf Outs behind an Out, down through exposed Outs. A System's own log, health or metrics is that port of
-    every leaf inside it (CONTRACT §15 A21). WHY: a Python <-> C++ swap must not change how a chain's facilities are
-    read; a native box's facility ports carry every inner component's records, so a Python System's do too. A
-    boundary input met on the way (an exposed In used as a source) is returned as it is."""
+    """The leaf Outs behind an Out, down through exposed Outs. A System's port it does not expose is that port of every
+    leaf inside it that has one (CONTRACT §15 A21; by name since A75, so `cell.diagnostics` fans in every robot
+    component's diagnostics). WHY: a Python <-> C++ swap must not change how a chain's streams are read; a native box's
+    log, health and metrics carry every inner component's records, so a Python System's do too. A boundary input met
+    on the way (an exposed In used as a source) is returned as it is."""
     while isinstance(ref.owner, System):
         exposed = ref.owner._exposed.get(ref.name)
         if exposed is None:
-            return [PortRef(leaf, ref.name) for leaf in leaves_of(ref.owner)]
+            return [PortRef(leaf, ref.name) for leaf in leaves_of(ref.owner)
+                    if (port := type(leaf)._lk_ports.get(ref.name)) is not None and port.output]
         if not port_of(exposed[0]).output:
             return [ref]
         ref = exposed[0]
@@ -868,7 +881,7 @@ def graph(top: System) -> Graph:
 
     def leaf_outs(ref: PortRef) -> list[PortRef]:
         """Down through exposed Outs (and up through boundary inputs used as sources) to the leaf Outs: one, or
-        every leaf's for a System's own facility port; none when an attach client writes the top's boundary input."""
+        every leaf's for a System's fanned-in port; none when an attach client writes the top's boundary input."""
         while len(refs := out_leaves(ref)) == 1 and isinstance(refs[0].owner, System):
             binding, ref = find_writer(refs[0])
             if binding is None:
@@ -906,7 +919,7 @@ def graph(top: System) -> Graph:
                     failures.append(problem("unbound", port=ref, name=name, at=leaf._lk.site))
             elif not (sources := leaf_outs(binding.src)):
                 exposed_in.setdefault(find_writer(binding.src)[1].name, []).append(ref)
-            else:  # several sources only for a System's own facility port, fanned in to this one input (A21)
+            else:  # several sources only for a System's port fanned in from every leaf that has it (A21)
                 edges += [Edge(src.owner, src.name, leaf, name, binding.at, binding.order) for src in sources]
     exposed_out = {}
     for name, (inner, at) in top._exposed.items():

@@ -197,7 +197,7 @@ class Answer(Exception):
 
 
 class PartClient:
-    """One part of a served tree (like_keras.part.serve_hardware) over its deployment's attach socket, synchronous:
+    """One part of a served tree (robot_components.hardware.serve_hardware) over its deployment's attach socket, synchronous:
     write a port, then pump the socket until the part answers. It reads the part's own outputs and the part's log on
     lk.facilities, which is where a refused command is said (PartComponent._call), so a writer hears the refusal.
     WHY not attach._Link: a CLI wants each line's answer before the next, on one thread it can bound with a deadline."""

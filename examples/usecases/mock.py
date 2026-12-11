@@ -15,9 +15,12 @@ So a use case here is only its wiring and its placement; every box is a `Mock`:
   on the class, `servo_state(box) -> ServoState`.
 - **What a Mock counts, on its own clock:** its steps, the wall time between its first and last step, and how many
   times each input held a value. It writes them to `<report dir>/<its path>.json` when it deactivates. WHY its own
-  file and not the `metrics` port: the harness checks like_keras's facilities against it, so it must not travel
-  through them (an independent oracle), and a file written in `deactivate` is also the proof that every process
-  stopped cleanly.
+  file and not the `metrics` port: the harness checks what the runtime reported against it, so it must not travel
+  through the same path (an independent oracle), and a file written in `deactivate` is also the proof that every
+  process stopped cleanly.
+- **What a Mock reports:** like_keras gives a component no port (CONTRACT §15 A75), so a Mock declares its own
+  `metrics` and `health` (monitor streams, std/* types) and fills them from the runtime's report (`runtime_report`)
+  and from an exception in its step (`forward_raised`), the rule like_keras's health facility had until A75.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import like_keras as lk
-from like_keras.component import FACILITY_PORTS, message_type, path
+from like_keras.component import message_type, path
 
 WORDS = ("pet", "paper", "can", "glass", "film", "residue")
 
@@ -82,6 +85,9 @@ class Mock(lk.Component):
     message on every Out (with probability `chance`: below 1.0 it is an event source, a user or a detection)."""
 
     make: typing.ClassVar[dict[str, Any]] = {}  # out port -> function(box) -> message, where random will not do
+    # its own reporting streams (CONTRACT §15 A75): the harness fans every box's in, `.metrics` and `.health`
+    metrics = lk.Out("std/Metrics", monitor=True)
+    health = lk.Out("std/DiagnosticRecord", monitor=True)
 
     @dataclasses.dataclass(frozen=True)
     class Config:
@@ -117,8 +123,19 @@ class Mock(lk.Component):
         outs = type(self)._lk_outs
         if not outs or self.rng.random() >= self.config.chance:
             return None
-        made = tuple(self.message(name) for name in outs)
+        made = tuple(None if name in REPORTS else self.message(name) for name in outs)
         return made[0] if len(made) == 1 else made
+
+    def runtime_report(self, report) -> None:
+        Header, Metrics = message_type("std/Header"), message_type("std/Metrics")
+        self.send("metrics", Metrics(header=Header(stamp=report.now), path=report.path, names=tuple(report.numbers),
+                                     values=[float(value) for value in report.numbers.values()]))
+        self.send("health", health_record(report.path, report.now, report.mode, report.uptime_s, *_condition(report),
+                                          report.stale_inputs))
+
+    def forward_raised(self, error: BaseException) -> None:
+        self.send("health", health_record(path(self), self.now(), "operational", 0.0, "error", "Exception",
+                                          f"{type(error).__name__}: {error}", ()))
 
     def message(self, port: str) -> Any:
         maker = type(self).make.get(port)
@@ -141,6 +158,31 @@ class Mock(lk.Component):
         folder = report_dir(where.split(".")[0])
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{where}.json").write_text(json.dumps(row))
+
+
+REPORTS = ("metrics", "health")  # a Mock's own reporting ports: never a random message
+
+
+def _condition(report) -> tuple[str, str, str]:
+    """(level, code, message) from the runtime's report: like_keras's health facility's rule until A75."""
+    if report.error:
+        return "error", "Exception", report.error
+    if report.logged_error:
+        return "error", "ErrorLogged", report.logged_error
+    if report.stale_inputs:
+        return "warn", "InputStale", f"stale: {', '.join(report.stale_inputs)}"
+    if report.overruns:
+        return "warn", "Overrun", f"{report.overruns} ticks skipped"
+    if report.warning:
+        return "warn", "WarningLogged", report.warning
+    return ("ok" if report.mode != "initialization" else "unknown"), "", ""
+
+
+def health_record(where: str, stamp: float, mode: str, uptime_s: float, level: str, code: str, message: str,
+                  stale: tuple[str, ...]):
+    Header, DiagnosticRecord = message_type("std/Header"), message_type("std/DiagnosticRecord")
+    return DiagnosticRecord(header=Header(stamp=stamp), path=where, level=level, code=code, message=message, mode=mode,
+                            expected_period_s=1.0, uptime_s=uptime_s, stale_inputs=tuple(stale))
 
 
 class _Tap(lk.Component):
@@ -171,4 +213,4 @@ class HealthTap(_Tap):
                     "message": value.message, "stale_inputs": list(value.stale_inputs)})
 
 
-__all__ = ["FACILITY_PORTS", "HealthTap", "MetricsTap", "Mock", "random_message", "report_dir"]
+__all__ = ["REPORTS", "HealthTap", "MetricsTap", "Mock", "random_message", "report_dir"]

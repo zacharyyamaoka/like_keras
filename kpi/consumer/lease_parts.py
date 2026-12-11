@@ -19,6 +19,8 @@ import signal
 import time
 
 import like_keras as lk
+
+from kpi.support.reporting import reporting_proxy  # A75: the proxy's health is the domain's
 from robot_msgs.sensor import JointState
 from robot_msgs.std import Header
 
@@ -74,7 +76,7 @@ def serve(arguments) -> lk.Deployment:
 
 def write(arguments) -> lk.Deployment:
     s = lk.System(arguments.name)
-    proxy = s.add(lk.attach(arguments.address), "arm")
+    proxy = s.add(reporting_proxy(lk.attach(arguments.address)), "arm")
     counter = s.add(Count(base=arguments.base), "count")
     s.wire(proxy, **{arguments.port: counter.value})
     dep = lk.Deployment(s)

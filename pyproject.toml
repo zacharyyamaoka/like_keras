@@ -5,7 +5,8 @@
 #   file (the core lane turns the project into a package: [build-system], the `lk` script), but must keep the
 #   ruler's sections as they are, because kpi/ runs through them.
 # - CORE owns: [project] metadata, `dependencies` (the lean-core gate allows `robot-msgs` and nothing else; since
-#   CONTRACT §15 A61 there is none), the `robot` and `wire` extras, the `dora` extra (CONTRACT §2.2), [build-system] and [project.scripts] once src/like_keras exists.
+#   CONTRACT §15 A61 there is none), the `wire` extra (the `robot` extra left with the robot adapter, §15 A75), the
+#   `dora` extra (CONTRACT §2.2), [build-system] and [project.scripts] once src/like_keras exists.
 
 [project]
 name = "like_keras"
@@ -28,9 +29,9 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 # WHY none (CONTRACT §15 A61; Zach, 2026-11-30: "Like keras should be a separate systems modelling package"): like_keras
-# names no domain. Message types come from catalogues (like_keras.catalogue): robot_msgs is the first, behind the
-# `robot` extra. The lean-core gate (CONTRACT §2.1, kpi/deps.py) allows robot_msgs and nothing else, so numpy
-# (like_keras.codec, imported lazily when a plan is built) is the `wire` extra, not a dependency; `robot` brings it too.
+# names no domain. Message types come from catalogues (like_keras.catalogue): robot_msgs is the first, found through its
+# own entry point. The lean-core gate (CONTRACT §2.1, kpi/deps.py) allows robot_msgs and nothing else, so numpy
+# (like_keras.codec, imported lazily when a plan is built) is the `wire` extra, not a dependency.
 dependencies = []
 
 [project.urls]
@@ -38,8 +39,8 @@ Homepage = "https://github.com/zacharyyamaoka/like_keras"
 Repository = "https://github.com/zacharyyamaoka/like_keras"
 
 [project.optional-dependencies]
-# A61: the first message catalogue, and what like_keras.part and like_keras.hardware_interface (the robot adapter) need.
-robot = ["robot-msgs>=0.3.0"]
+# WHY no `robot` extra (CONTRACT §15 A75; Zach, 2026-12-10: "like keras should not depend on robot_msgs!!!"): the robot
+# adapter (part.py, hardware_interface.py) moved to robot_components, which depends on robot-msgs itself.
 # A61: numpy alone, for a deployment of another domain's catalogue (describing and wiring a System needs nothing).
 wire = ["numpy>=1.26"]
 # CONTRACT §2.2: backends/dora only. dora-rs-cli is the `dora` CLI the backend drives (backends/dora check_version

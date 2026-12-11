@@ -31,14 +31,12 @@ from like_keras import backends, implementations, slot
 from like_keras.backends import LiveChangeUnsupported, inproc
 from like_keras.component import (
     ABI,
-    FACILITY_PORTS,
     Component,
     ComponentState,
     In,
     Migration,
     Out,
     PortRef,
-    _Health,
     _Log,
     as_ref,
     is_message,
@@ -136,9 +134,9 @@ DEPLOYMENT_PORTS = (
 )
 
 
-# What backs a declared port the System inside does not expose under its name: its own facility ports (A21), which
-# carry every component inside it, are the uplink's diagnostics and logs.
-_FACILITY_BACKING = {"diagnostics": "health", "logs": "log"}
+# WHY no backing table any more (CONTRACT §15 A75): diagnostics and logs used to default to the System's health and log
+# facility ports. A declared port is now backed by the System's port of the same name, exposed or fanned in from every
+# component inside that has one (A21): a robot's `diagnostics` (robot_components.RobotComponent) backs the uplink's.
 
 
 # WHY a System (A58; Zach, 2026-11-29): "a deployment actually is just as much a system as everything else. it also
@@ -257,12 +255,16 @@ class Deployment(System):
         super()._lk_fill(given, at)
 
     def _declare(self) -> None:
-        """A58: back each declared port with the deployed System's exposed port of its name (diagnostics and logs:
-        its own health and log); refuse one exposed the wrong way round or with another message type."""
+        """A58: back each declared port with the deployed System's port of its name, exposed or fanned in from the
+        components inside that have one (A21, A75); refuse one exposed the wrong way round or with another type."""
+        from like_keras.system import _fanned_port
+
         exposed = {}
         for declared in DEPLOYMENT_PORTS:
             given = getattr(self._system, "_exposed", {})  # a leaf deployed alone exposes nothing
-            inner = declared.name if declared.name in given else _FACILITY_BACKING.get(declared.name)
+            fanned = declared.direction == "out" and isinstance(self._system, System) and _fanned_port(
+                self._system, declared.name) is not None
+            inner = declared.name if declared.name in given or fanned else None
             if inner is None:
                 continue
             ref = PortRef(self._system, inner)
@@ -522,13 +524,18 @@ class Deployment(System):
                 steps = " -> ".join(short(leaf) for leaf in group["order"])
                 lines.append(f"  {where:<{wide}}  {rate(group['hz']):>10}  {steps}{extra}")
         crossing = [edge for edge in sheet["edges"] if edge["crosses"] != "none"]
-        # log, health and metrics fanned into a reader are one line per reader, not one per box
+        # monitor streams (Out(monitor=True): a domain's log, health, metrics) fanned into a reader are one line per
+        # reader, not one per box
+        def monitored(edge) -> bool:
+            leaf, _, port = edge["src"].rpartition(".")
+            return bool(sheet["components"].get(leaf, {}).get("ports", {}).get(port, {}).get("monitor"))
+
         fans: dict[tuple[str, str], int] = {}
         for edge in crossing:
-            if edge["src"].rpartition(".")[2] in FACILITY_PORTS:
+            if monitored(edge):
                 key = (edge["src"].rpartition(".")[2], edge["dst"])
                 fans[key] = fans.get(key, 0) + 1
-        crossing = [edge for edge in crossing if edge["src"].rpartition(".")[2] not in FACILITY_PORTS]
+        crossing = [edge for edge in crossing if not monitored(edge)]
         if crossing:
             lines.append(f"  between threads ({len(crossing)} edges):")
         names = max((len(short(edge["src"])) + len(short(edge["dst"])) for edge in crossing), default=0) + 4
@@ -697,11 +704,11 @@ class Deployment(System):
 
 
 def _every_out(found: Graph) -> list[tuple[Component, str, str]]:
-    """(leaf, Out port, topic) for every message-typed Out of every leaf, its log, health and metrics included: what
-    the data recorder subscribes (every edge, same thread or not, and every exposed Out)."""
+    """(leaf, Out port, topic) for every message-typed Out of every leaf, a domain's log and health included: what the
+    data recorder subscribes (every edge, same thread or not, and every exposed Out)."""
     channels = []
     for leaf in found.leaves:
-        for name in (*type(leaf)._lk_outs, *FACILITY_PORTS):
+        for name in type(leaf)._lk_outs:
             kind = type(leaf)._lk_ports[name].type
             if is_message(kind):
                 channels.append((leaf, name, f"{path(leaf)}.{name}"))
@@ -930,7 +937,7 @@ def _implementation(value, how: str, system: System, node: Component, node_path:
         # component in another process; nothing is shared but the frozen params (state is made in activate)
         implementation = copy.copy(value)
         implementation._lk = ComponentState(value._lk.name)
-        implementation.log, implementation.health = _Log(implementation), _Health(implementation, "health")
+        implementation.log = _Log(implementation)
     else:
         failures.append(problem("bind_value", how=how, got=type(value).__name__, at=at))
         return None
@@ -969,7 +976,7 @@ def _ports(component: Component) -> dict[str, Any]:
     if isinstance(component, System):
         names = list(component._exposed)
     else:
-        names = [name for name in type(component)._lk_ports if name not in FACILITY_PORTS]
+        names = list(type(component)._lk_ports)
     return {name: port_of(PortRef(component, name)) for name in names}
 
 
@@ -991,7 +998,7 @@ def _swap(system: System, name: str, old: Component, new: Component) -> None:
     """`new` takes `old`'s place in `system`: its name, its site, every binding and exposure that named it."""
     system._children[name] = new
     new._lk.name, new._lk.parent, new._lk.site = name, system, old._lk.site
-    if name in FACILITY_PORTS:  # as System._claim does: the child wins over the class's facility port
+    if name == "log":  # as System._claim does: a child named log takes the System logger's place
         system.__dict__[name] = new
 
     def moved(ref: PortRef) -> PortRef:
@@ -1682,6 +1689,7 @@ def _port_sheet(port) -> dict[str, Any]:
         "lagged": port.lagged,
         "fresh": port.fresh,
         "optional": port.optional,
+        **({"monitor": True} if getattr(port, "monitor", False) else {}),  # CONTRACT §15 A75: only when set
     }
 
 

@@ -486,7 +486,7 @@ def remote_backend(table: JointTable, config: RemoteConfig, description: Pendulu
     """like_keras's AttachedBackend to a core serving one of 1-5 (`serve` below). Never a second protocol: if like_keras has no
     AttachedBackend yet, this backend is unavailable (the parallel agent builds it in like_keras src/)."""
     try:
-        from like_keras.hardware_interface import AttachedBackend  # noqa: PLC0415
+        from robot_components.hardware_interface import AttachedBackend  # noqa: PLC0415
     except ImportError as error:
         raise BackendUnavailable(f"like_keras has no AttachedBackend yet ({error}): the remote backend waits on it") from None
     return AttachedBackend(table, address=config.address, robot=config.robot, description=config.fingerprint,
@@ -495,7 +495,7 @@ def remote_backend(table: JointTable, config: RemoteConfig, description: Pendulu
 
 def serve(hw: HardwareInterface, name: str = ROBOT, **options: Any):
     """A core: `hw` (any of 1-5) served on like_keras's attach socket, fingerprinted with the robot's fingerprint."""
-    from like_keras.hardware_interface import serve_hardware_interface  # noqa: PLC0415
+    from robot_components.hardware_interface import serve_hardware_interface  # noqa: PLC0415
 
     return serve_hardware_interface(hw, name, description=robot_fingerprint(hw.joints), **options)
 

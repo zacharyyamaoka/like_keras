@@ -77,7 +77,7 @@ sim2real's MuJoCo backend do.
 ## Left
 
 - The adapter is generic over any servo part. It lives here for now. Once the seam is decided it belongs in
-  `like_keras.part` or robot_models' adapters.
+  `robot_components.hardware` or robot_models' adapters.
 - The hold needs 700 N.m/rad. moteus takes per-command gains only as scales of its configured gains, and driver_moteus
   clamps a scale to [0, 1]. CAN 11's as-found gain is 800 N.m/rev (127.3 N.m/rad; the old 63.7 was stale after the 11-30 re-flash), so a command can never ask for 700. The real joint limit-cycles above about 254.6 N.m/rad (509 oscillates at 10 deg/s, 700 limit-cycles); 254.6 is the kept quiet rung. This twin
   runs its board at 700 N.m/rad. On the rig, either the configured gain is raised or the driver lets a scale go above 1.

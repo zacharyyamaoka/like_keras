@@ -172,7 +172,8 @@ way one file at a time (each file's docstring has its line).
 Zach, 2026-11-30: *"Like keras should be a separate systems modelling package ... that way the blackbox viewers and
 stuff can literally work for any domain."* Components, ports, Systems, slots and deployments never named a domain; since
 CONTRACT §15 A61 the message types do not either. They come from **catalogues** (`like_keras.catalogue`): robot_msgs is
-the first (`pip install like_keras[robot]`), and any package of frozen dataclasses is another.
+the first (`pip install robot-msgs`: it announces itself through an entry point), and any package of frozen dataclasses
+is another.
 
 ```python
 import dataclasses
@@ -196,8 +197,8 @@ class Baler(lk.Component):
 ```
 
 `examples/material_flow/plant.py` is a material-recovery line (feeder, sorter, baler, ledger) built this way. It is
-described, run under lockstep with logs, health and metrics, recorded and replayed with no robot package importable;
-`tests/test_catalogue.py` runs it with `import robot_msgs` made to raise.
+described, run under lockstep, reports on ports of its own (`notes`, `status`), recorded and replayed with no robot
+package importable; `tests/test_catalogue.py` runs it with `import robot_msgs` made to raise.
 
 ```bash
 python examples/material_flow/plant.py
@@ -210,5 +211,11 @@ An installed package announces its catalogue with an entry point, without import
 robot_msgs = "robot_msgs._like_keras:catalogue"
 ```
 
-`like_keras.part` and `like_keras.hardware_interface` are the robot adapter (robot_models parts and a robot_msgs
-HardwareInterface on ports); they need the `robot` extra. Nothing else in the package imports a robot package.
+No module of like_keras imports a robot package (CONTRACT §15 A75). The robot adapter, robot_models parts and a robot_msgs
+HardwareInterface on ports, is `robot_components.hardware` and `robot_components.hardware_interface`.
+
+**A Component declares only its own ports** (A75): like_keras gives it no `log`, `health` or `metrics`. What the
+runtime sees (step times, stale inputs, a logged error, an exception) reaches it through hooks that name no port
+(`runtime_report`, `log_record`, `forward_raised`), and it sends on ports it declares with `self.send(port, value)`;
+`lk.Out(T, monitor=True)` marks a stream `lk top` should show. The robotics domain's standard ports, `diagnostics`
+("dx"), `log` and `metrics` among them, are `robot_components.RobotComponent`'s.

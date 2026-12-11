@@ -18,7 +18,7 @@ import pathlib
 import sys
 import time
 
-from like_keras.component import FACILITY_PORTS, message_type, path
+from like_keras.component import NATIVE_STREAMS, message_type, path
 
 GATEWAY = "lk_gateway"
 HELLO = "lk_hello"
@@ -177,9 +177,11 @@ def plan_document(plan, until: float | None, directory: pathlib.Path, here: str 
                 "deliver": [],
                 "queue": 1,
                 # a native box names its inner components; the reader prefixes the box's own path (abi.h)
-                "prefix": leaf if port in FACILITY_PORTS and sheet["components"][leaf]["language"] == "native" else "",
+                "prefix": leaf if port in NATIVE_STREAMS and sheet["components"][leaf]["language"] == "native" else "",
             },
         )
+        if sheet["components"][leaf]["ports"][port].get("monitor"):  # the gateway hands it to lk top (A75)
+            spec["monitor"] = True
         spec["queue"] = max(spec["queue"], queue)
         if deliver is not None:
             spec["deliver"].append(deliver)
@@ -221,10 +223,11 @@ def plan_document(plan, until: float | None, directory: pathlib.Path, here: str 
             spec["queue"] = max(spec["queue"], type(ref.owner)._lk_ports[ref.name].queue or 1)
             nodes[reader]["peers"].add(GATEWAY)
             nodes[GATEWAY]["peers"].add(reader)
-    if gateway:  # lk top reads every component's health and metrics (CONTRACT §9.3)
-        for leaf in sheet["components"]:
-            for port in ("health", "metrics"):
-                connect(leaf, port, GATEWAY, queue=FACILITY_QUEUE)
+    if gateway:  # lk top reads every component's monitor streams (CONTRACT §9.3; Out(monitor=True) since §15 A75)
+        for leaf, component in sheet["components"].items():
+            for port, spec in component["ports"].items():
+                if spec.get("monitor"):
+                    connect(leaf, port, GATEWAY, queue=FACILITY_QUEUE)
     recordings = []
     for file, channels in plan.recordings:
         rows = [
@@ -304,7 +307,7 @@ def host_lines(document: dict, process: str) -> str:
     (leaf,) = group["order"]
     component, sheet = document["components"][leaf], document["datasheet"]["components"][leaf]
     ins = [name for name, port in sheet["ports"].items() if port["dir"] == "in"]
-    outs = [name for name, port in sheet["ports"].items() if port["dir"] == "out" and name not in FACILITY_PORTS]
+    outs = [name for name, port in sheet["ports"].items() if port["dir"] == "out" and name not in NATIVE_STREAMS]
     lines = [
         f"so {component['impl']}",
         f"path {leaf}",
@@ -321,7 +324,7 @@ def host_lines(document: dict, process: str) -> str:
     lines += [f"peer {peer}" for peer in node["peers"]]
     for output, kind in node["outputs"].items():
         port = output[len(leaf) + 1 :]
-        index = (outs + list(FACILITY_PORTS)).index(port)
+        index = (outs + list(NATIVE_STREAMS)).index(port)
         lines.append(f"out {index} {output} {sheet['ports'][port]['hash']} {document['schemas'][kind]}")
     for name, spec in node["inputs"].items():
         for target, port in spec["deliver"]:

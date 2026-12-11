@@ -24,6 +24,7 @@ from robot_msgs.interaction import UserResponse
 from robot_msgs.std import DiagnosticRecord, Header
 
 import like_keras as lk
+from kpi.support.reporting import HEALTH, Reporting
 from like_keras.component import PortRef, path, type_name
 from like_keras.slot import Robot, Slot
 from like_keras.system import port_of
@@ -31,10 +32,12 @@ from like_keras.system import port_of
 # ---------------------------------------------------------------------------------------------------- the parts
 
 
-class Joint(lk.Component):
-    """A stand-in hardware part: publishes how many steps it has run."""
+class Joint(Reporting, lk.Component):
+    """A stand-in hardware part: publishes how many steps it has run. Its `diagnostics` is its own port (A75), filled
+    by the ruler's reference domain; it backs the deployment's uplink."""
 
     position = lk.Out(float)
+    diagnostics = lk.Out(HEALTH, monitor=True)
 
     @dataclasses.dataclass
     class State:
@@ -42,15 +45,16 @@ class Joint(lk.Component):
 
     def forward(self):
         self.state.n += 1
-        return float(self.state.n)
+        return float(self.state.n), None
 
 
-class Mind(lk.Component):
+class Mind(Reporting, lk.Component):
     """The software: answers each update the company sends, reading the body's joint."""
 
     updates = lk.In(dict, queue=8)
     position = lk.In(float)
     user_response = lk.Out(UserResponse)
+    diagnostics = lk.Out(HEALTH, monitor=True)
 
     @dataclasses.dataclass
     class State:
@@ -61,7 +65,7 @@ class Mind(lk.Component):
             return None
         self.state.got.append(updates["n"])
         return UserResponse(header=Header(stamp=self.now()), request_id=str(updates["n"]), status="done",
-                            text="applied")
+                            text="applied"), None
 
 
 class Company(lk.Component):

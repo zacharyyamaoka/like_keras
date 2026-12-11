@@ -6,7 +6,7 @@ sensors saw, what the actor commanded and what the actuators measured into one s
    `self`. `__init__` and `__call__` are generated from them (`help(WorldModel)` shows `gain`, the inputs, the outputs).
 2. Outside: `world_model_out = world_model(sensors.obs, actor.action, actuators.feedback)`. Each positional port binds
    to the input of its own name; keywords and one input at a time work too. The call returns ONE object holding every
-   output port, the facility ports included: `world_model_out.state`, `world_model_out.log`. Read it by attribute:
+   output port: `world_model_out.state`. Read it by attribute:
    unpacking works, but a new output port would shift it.
 3. Ports on the component: `world_model.o.state` (`.outputs`) and `world_model.i.obs` (`.inputs`).
 4. `log_sink.batch_wire(".log", [sensors, actor, actuators])`: one output of many, into one input.
@@ -28,6 +28,8 @@ from typing import Any, NamedTuple
 from robot_msgs.std import LogRecord
 
 import like_keras as lk
+
+from examples.log_port import LOG, LogPort
 
 # ---------------------------------------------------------------- the messages (robot_msgs stand-ins, in-process only)
 
@@ -111,7 +113,7 @@ SCRIPT: list[dict[str, Any]] = [  # per tick, what each peer publishes (absent: 
 ]
 
 
-class Scripted(lk.Component):
+class Scripted(LogPort, lk.Component):
     """Replays one SCRIPT column, one row per step (logging what it sent); None once the script ends."""
 
     def activate(self) -> None:
@@ -127,25 +129,28 @@ class Scripted(lk.Component):
 
 class Sensors(Scripted):
     obs = lk.Out(Obs)
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     def forward(self):
-        return self.replay("obs")
+        return self.replay("obs"), None
 
 
 class Actor(Scripted):
     state = lk.In(State, lagged=True)  # WHY lagged: the loop through the world model closes on one thread
     action = lk.Out(Action)
+    log = lk.Out(LOG)
 
     def forward(self, state):
-        return self.replay("action")
+        return self.replay("action"), None
 
 
 class Actuators(Scripted):
     action = lk.In(Action)
     feedback = lk.Out(Feedback)
+    log = lk.Out(LOG)
 
     def forward(self, action):
-        return self.replay("feedback")
+        return self.replay("feedback"), None
 
 
 class Probe(lk.Component):
@@ -201,7 +206,9 @@ def nested_cell(gain: float = 0.3) -> lk.System:
         actor_out = actor(box_out.state)
         actuators(actor_out.action)
         probe(box_out.state)
-        log_sink.batch_wire([sensors, actor, actuators, box], ".log")  # the other order; a System brings its members'
+        # the other order. WHY no `box` (CONTRACT §15 A75): a log port is a component's own, and the world model in the
+        # box declares none, so the box has no log to bring; a System brings only its members' ports of that name
+        log_sink.batch_wire([sensors, actor, actuators], ".log")
     return s
 
 

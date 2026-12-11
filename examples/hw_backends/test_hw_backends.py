@@ -92,7 +92,7 @@ def test_fingerprint_names_the_robot():
 
 def test_remote_refuses_a_wrong_fingerprint(tmp_path):
     """A core serving the pendulum refuses a client that expects another robot, before anything is written."""
-    attached = pytest.importorskip("like_keras.hardware_interface", reason="like_keras AttachedBackend not on main yet")
+    attached = pytest.importorskip("robot_components.hardware_interface", reason="robot_components (A75: the attached hardware interface moved there) not installed")
     from examples.hw_backends.backends import serve
 
     with hardware(KinematicConfig()) as hw:

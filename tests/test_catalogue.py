@@ -3,13 +3,15 @@
 Committed failing first. What must hold:
 - `like_keras.catalogue` loads the standard library only, and a catalogue of plain frozen dataclasses registers types
   by registry name; two catalogues claiming one name are refused, naming both.
-- catalogues are found through the entry-point group `like_keras.catalogues`, and robot_msgs without any entry point
-  (the built-in adapter), so robot code is unchanged.
+- catalogues are found through the entry-point group `like_keras.catalogues` (robot_msgs declares one), so robot code
+  is unchanged.
 - a material-flow System runs, records and replays in a process where importing robot_msgs raises.
-- only the robot adapter modules import robot_* (an AST walk).
-- like_keras's own facility types are used only when no catalogue supplies `std/*`, and their wire layout is
-  robot_msgs' (equal schema hashes: robot_msgs is the oracle).
-- the project has no runtime dependency; `robot` and `wire` are extras; the frozen lean-core gate stays green.
+- no module of like_keras imports robot_* (an AST walk).
+- the project has no runtime dependency; `wire` is an extra; the frozen lean-core gate stays green.
+
+Amended by CONTRACT §15 A75 (2026-12-10): the robot adapter (part.py, hardware_interface.py) moved to robot_components,
+the built-in robot_msgs adapter and like_keras's own std/* copies (`_std`) are gone, and so is the `robot` extra; their
+tests here went with them (tests/test_a75_bare_component.py holds what replaced them).
 """
 
 from __future__ import annotations
@@ -26,10 +28,9 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "like_keras"
-FACILITIES = ("std/Header", "std/LogRecord", "std/DiagnosticRecord", "std/Metrics")
-# The robot adapter: the two modules that put robot_models parts and a robot_msgs HardwareInterface on ports, and
-# the catalogue's built-in robot_msgs adapter (used when robot_msgs declares no entry point).
-ROBOT_ADAPTER = {"part.py", "hardware_interface.py", "catalogue.py"}
+FACILITIES = ("std/Header", "std/LogRecord", "std/DiagnosticRecord", "std/Metrics")  # robot_msgs' std/* types
+# A75: no module of like_keras imports a robot package; the robot adapter moved to robot_components.
+ROBOT_ADAPTER: set[str] = set()
 # Never imported by any module of like_keras, the robot adapter included (CONTRACT §15 A73): robot_models and the driver
 # packages depend on like_keras, never the other way.
 NEVER_IMPORTED = ("robot_models", "driver_")
@@ -136,20 +137,6 @@ def test_robot_msgs_is_a_catalogue_and_robot_code_is_unchanged(catalogue):
     assert codec.decode(codec.lkf(state), ServoState) == state
 
 
-def test_own_facility_types_have_robot_msgs_layout(catalogue):
-    """The oracle: with robot_msgs present, like_keras's own std/* types hash as robot_msgs' do, child for child."""
-    robot_msgs = pytest.importorskip("robot_msgs")
-    from like_keras import codec
-
-    own = catalogue.FALLBACK.types()
-    assert sorted(own) == sorted(FACILITIES)
-    for name in FACILITIES:
-        theirs = robot_msgs.message_types()[name]
-        assert own[name] is not theirs
-        assert codec.preimage(own[name]) == codec.preimage(theirs), name
-        assert codec.schema_hash(own[name]) == codec.schema_hash(theirs), name
-
-
 def test_only_the_robot_adapter_imports_robot_packages():
     found = {}
     for path in sorted(SRC.rglob("*.py")):
@@ -186,15 +173,13 @@ def never_imported(src: pathlib.Path = SRC) -> dict[str, list[str]]:
     return found
 
 
-# WHY one known exception, pinned exactly: part.py's two lazy `robot_models.interfaces` imports (contract_of,
-# utility_result) predate A73 and leave with part.py itself in A75. Any other file, or a driver_* import anywhere, is red.
-UNTIL_A75 = {"part.py": ["robot_models"]}
+# A75 removed the one pinned exception (part.py's lazy robot_models lookups left with part.py): any import is red.
+UNTIL_A75: dict[str, list[str]] = {}
 
 
 def test_like_keras_imports_neither_robot_models_nor_a_driver():
     """CONTRACT §15 A73 (Zach, 2026-12-10: "like_keras 100% shouldn't import robot_models like keras is indepdent
-    package"): no module of src/like_keras imports robot_models or a driver_* package, not even lazily, except
-    part.py's pre-A73 lookup that A75 removes."""
+    package"): no module of src/like_keras imports robot_models or a driver_* package, not even lazily."""
     assert never_imported() == UNTIL_A75
 
 
@@ -207,8 +192,8 @@ def test_the_import_check_goes_red_on_a_planted_import(tmp_path, planted):
 
 
 def test_material_flow_runs_without_robot_msgs():
-    """The domain-free proof: importing robot_msgs or robot_models raises, and the plant still runs, logs, reports
-    health and metrics, crosses the codec, records and replays."""
+    """The domain-free proof: importing robot_msgs or robot_models raises, and the plant still runs, says what happened
+    and how it is doing on its own ports (A75), crosses the codec, records and replays."""
     done = run("import sys\n"
                "sys.modules['robot_msgs'] = sys.modules['robot_models'] = None\n"
                "import runpy\n"
@@ -217,34 +202,23 @@ def test_material_flow_runs_without_robot_msgs():
     assert done.returncode == 0, done.stderr[-3000:]
     summary = json.loads(done.stdout.strip().splitlines()[-1])
     assert summary["robot_msgs_loaded"] is False
-    assert summary["facility_types_from"] == ["like_keras"]
+    assert summary["std_types_loaded"] is False
     assert "plant.baler.bale: flow/Bale" in summary["ports"] and "plant.sorter.stream: flow/Stream" in summary["ports"]
     assert [bale["number"] for bale in summary["bales"]] == list(range(1, len(summary["bales"]) + 1))
     assert len(summary["bales"]) >= 10 and {bale["material"] for bale in summary["bales"]} == {"pet"}
-    assert summary["log"] and all(row["path"] == "plant.baler" and row["level"] == 20 for row in summary["log"])
-    assert ["ok", "operational"] in summary["health"]
-    assert summary["metrics"] and summary["metrics"][0]["path"] == "plant.sorter" and summary["metrics"][0]["sorted_kg"] > 0
+    assert summary["notes"] and all(row["station"] == "plant.baler" and row["level"] == 20 for row in summary["notes"])
+    assert any(row["mode"] == "operational" and row["condition"] == "running" for row in summary["status"])
+    assert any(row["station"] == "plant.sorter" and row["numbers"].get("sorted_kg", 0) > 0 for row in summary["status"])
     assert summary["round_trip"] is True
     assert summary["replayed"] and summary["replayed"] == summary["bales"][: len(summary["replayed"])]
     assert len(summary["replayed"]) >= len(summary["bales"]) - 1
-
-
-def test_robot_adapter_says_which_extra_is_missing():
-    done = run("import sys\n"
-               "sys.modules['robot_msgs'] = None\n"
-               "try:\n"
-               "    import like_keras.hardware_interface\n"
-               "except ImportError as missing:\n"
-               "    print(missing)\n")
-    assert done.returncode == 0, done.stderr
-    assert "like_keras[robot]" in done.stdout
 
 
 def test_no_runtime_dependency_and_the_lean_gate_is_green():
     project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
     assert project["dependencies"] == []
     extras = project["optional-dependencies"]
-    assert any(spec.startswith("robot-msgs") for spec in extras["robot"])
+    assert "robot" not in extras  # A75: the robot adapter and its extra left with robot_components
     assert any(spec.startswith("numpy") for spec in extras["wire"])
     gate = subprocess.run([sys.executable, str(REPO / "kpi" / "deps.py")], text=True, capture_output=True, timeout=120)
     assert gate.returncode == 0 and json.loads(gate.stdout)["pass"] is True, gate.stdout + gate.stderr

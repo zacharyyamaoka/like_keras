@@ -2,7 +2,7 @@
 
 like_keras names no domain. A catalogue is one package's set of message types, each under a registry name
 (`control/ServoState`, `flow/Bale`); a port type is a class or such a name, and the wire, the recorder and the
-facilities ask here for the class behind it. robot_msgs is the first catalogue, not the only one.
+tools ask here for the class behind it. robot_msgs is the first catalogue, not the only one.
 
     from like_keras.catalogue import Catalogue, register
 
@@ -16,18 +16,19 @@ facilities ask here for the class behind it. robot_msgs is the first catalogue, 
 
 A catalogue is found in one of three ways:
 - `register(catalogue)`, as above (plain frozen dataclasses, no base class, no dependency);
-- an installed package's entry point in the group `like_keras.catalogues`. What it names is a Catalogue, a spec, or a
+- an installed package's entry point in the group `like_keras.catalogues` (robot_msgs declares one). What it names is
+  a Catalogue, a spec, or a
   function returning either. A spec is a plain dict, so the package never imports like_keras:
       {"name": "robot_msgs", "version": "0.12.0", "types": callable -> {registry name: class},
        "base": the class every message subclasses (or "owns": callable(class) -> bool),
        "to_dict": callable(message) -> dict with "_type", "from_dict": callable(dict) -> message,
        "adopt": callable(numpy array) -> the array the package keeps without a copy,
        "int64_arrays": [(registry name, field), ...]}       # every key but name and types is optional
-- robot_msgs, when it is importable and no catalogue of that name was found above (the built-in adapter below).
 
-The facility types (`std/Header`, `std/LogRecord`, `std/DiagnosticRecord`, `std/Metrics`) come from whichever
-catalogue supplies those names; with none installed, from like_keras's own copies (`like_keras._std`, the same
-wire layout). Two catalogues claiming one registry name are refused, naming both.
+WHY no built-in robot_msgs adapter and no std/* copies any more (CONTRACT §15 A75; Zach, 2026-12-10: "like keras should
+not depend on robot_msgs!!!"): robot_msgs is found through its own entry point like any catalogue, and like_keras
+declares no port that needs a `std/*` type, so a deployment uses those names only when its domain declares them, and
+gets them from the catalogue that domain installs. Two catalogues claiming one registry name are refused, naming both.
 
 Importing this module loads the standard library only; a catalogue's package loads when a name is first looked up.
 """
@@ -39,7 +40,6 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 GROUP = "like_keras.catalogues"
-STD = ("std/Header", "std/LogRecord", "std/DiagnosticRecord", "std/Metrics")  # the facility types
 
 
 def _same(value):
@@ -173,25 +173,6 @@ def register(catalogue: Catalogue) -> Catalogue:
     return catalogue
 
 
-def _robot_msgs() -> Catalogue | None:
-    """The built-in adapter: robot_msgs as a catalogue when it is importable and declared no entry point."""
-    try:
-        import robot_msgs
-    except ImportError:
-        return None
-    return Catalogue(
-        "robot_msgs",
-        robot_msgs.__version__,
-        types=robot_msgs.message_types,
-        owns=lambda kind: isinstance(kind, type) and issubclass(kind, robot_msgs.Msg),
-        to_dict=lambda value: value.to_dict(),
-        from_dict=robot_msgs.from_dict,
-        adopt=robot_msgs.adopt,
-        # WHY: robot_msgs annotates ServoState.fault as a plain Array and coerces it to int64 in __post_init__.
-        int64_arrays=[("control/ServoState", "fault")],
-    )
-
-
 def _discover() -> None:
     global _discovered
     if _discovered:
@@ -209,25 +190,11 @@ def _discover() -> None:
             # half-removed install) must not stop a System that never names one of its types; a lookup of a name
             # nobody has then says which catalogues did not load (`unloaded`)
             unloaded[point.name] = f"{type(error).__name__}: {error}"
-    if "robot_msgs" not in _catalogues:
-        robot = _robot_msgs()
-        if robot is not None:
-            _catalogues["robot_msgs"] = robot
     _changed()
 
 
-def _facility_types() -> Mapping[str, type]:
-    from like_keras import _std
-
-    return _std.TYPES
-
-
-# like_keras's own facility types: used only for a `std/*` name no registered catalogue supplies.
-FALLBACK = Catalogue("like_keras", "0", types=_facility_types)
-
-
 def catalogues() -> dict[str, Catalogue]:
-    """Every catalogue found, by name (like_keras's own facility fallback is `FALLBACK`, not listed)."""
+    """Every catalogue found, by name."""
     _discover()
     return dict(_catalogues)
 
@@ -244,8 +211,6 @@ def lookup(name: str) -> type:
         owners = " and ".join(catalogue.name for catalogue, _ in hits)
         raise LookupError(f"{name} is claimed by two catalogues, {owners}. Fix: rename the type in one of them; "
                           "a registry name means one class")
-    if not hits and name in STD:
-        hits = [(FALLBACK, FALLBACK.types()[name])]
     if not hits:
         if unloaded:  # the name may belong to a catalogue that is installed and did not import
             failed = "; ".join(f"{catalogue} ({why})" for catalogue, why in unloaded.items())
@@ -256,16 +221,13 @@ def lookup(name: str) -> type:
 
 
 def message_types() -> dict[str, type]:
-    """Registry name -> class over every catalogue (like_keras's own `std/*` only where no catalogue has the name)."""
+    """Registry name -> class over every catalogue."""
     _discover()
     merged: dict[str, type] = {}
     for catalogue in _catalogues.values():
         for name, cls in catalogue.types().items():
             if merged.setdefault(name, cls) is not cls:
                 lookup(name)  # raises, naming both
-    for name in STD:
-        if name not in merged:
-            merged[name] = FALLBACK.types()[name]
     return merged
 
 
@@ -284,9 +246,6 @@ def owner(kind: type) -> Catalogue | None:
         if catalogue.owns(kind):
             _owners[kind] = catalogue
             return catalogue
-    if getattr(kind, "__module__", "") == "like_keras._std" and FALLBACK.owns(kind):
-        _owners[kind] = FALLBACK
-        return FALLBACK
     return None
 
 

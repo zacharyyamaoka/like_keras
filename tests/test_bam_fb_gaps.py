@@ -24,6 +24,7 @@ from robot_msgs.std import Header, LogRecord
 from robot_msgs.trajectory import JointTrajectory
 
 import like_keras as lk
+from examples.log_port import LOG, LogPort
 from like_keras import codec
 from like_keras.system import leaves_of
 
@@ -109,11 +110,12 @@ def test_every_kind_of_step_round_trips_on_its_own(index):
     assert codec.decode(codec.lkf(step), type(step)) == step
 
 
-# ---------------------------------------------------------------- 2. inline update() routes the log facility
+# ---------------------------------------------------------------- 2. inline update() routes what a component sends
 
 
-class Talker(lk.Component):
+class Talker(LogPort, lk.Component):
     value = lk.Out(Header)
+    log = lk.Out(LOG)  # A75: a component's log port is its own (examples/log_port.py)
 
     def activate(self) -> None:
         self.k = 0
@@ -123,7 +125,7 @@ class Talker(lk.Component):
         self.log.info("tick %d", self.k)
         if self.k % 3 == 0:
             self.log.warning("every third")
-        return Header(stamp=float(self.k))
+        return Header(stamp=float(self.k)), None
 
 
 class Logger(lk.Component):

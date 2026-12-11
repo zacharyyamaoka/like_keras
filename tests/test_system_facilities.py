@@ -4,6 +4,9 @@ ways in one process; these add nesting, recording, the dora Python host's fan-in
 
     env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras --extra test pytest -q tests/test_system_facilities.py
 
+Since A75 the three ports are a domain's: the leaves here declare them through the ruler's reference domain
+(kpi/support/reporting.py), and a System's port of that name fans in every leaf that has one (A21 by name).
+
 The dora case needs a private dora (bwrap --unshare-net, as kpi/run.py runs the dora suites); elsewhere it skips.
 """
 
@@ -16,20 +19,23 @@ import pytest
 import like_keras as lk
 from kpi.facilities.parts import HealthLog, LogLog
 from kpi.support.lk import backend, recorded
+from kpi.support.reporting import Reporting, ports
 from robot_msgs.std import Header
 
 
-class Talker(lk.Component):
+class Talker(Reporting, lk.Component):
     value = lk.Out(Header)
+    log, health, metrics = ports()
 
     def forward(self):
         if round(self.now(), 6) == 0.5:
             self.log.info("half a second")
-        return Header(stamp=self.now())
+        return Header(stamp=self.now()), None, None, None
 
 
-class Listener(lk.Component):
+class Listener(Reporting, lk.Component):
     value = lk.In(Header)
+    log, health, metrics = ports()
 
     def forward(self, value):
         return None

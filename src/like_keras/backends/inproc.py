@@ -22,10 +22,9 @@ import types
 from typing import Any
 
 from like_keras.backends import address  # noqa: F401  (part of the backend's surface: describe() prints it)
-from like_keras.component import FACILITY_PORTS, message_type, path
+from like_keras.component import NATIVE_STREAMS, Component, RuntimeReport, _hook, message_type, path
 
 NAME = "inproc"
-SEVERITY = {"ok": 0, "unknown": 1, "warn": 2, "error": 3}  # what "the worse" of two health levels means (§15 A22)
 VERSION = "0.1.0"
 CAPABILITIES = ("latest", "queue", "lagged", "lockstep", "mixed_process", "live")
 
@@ -232,9 +231,10 @@ class Group:
                 stepped.add(id(box))
                 if self.entered is None:
                     self.entered = box.entered
-        except Exception as error:  # §5.7: the group stops; health says why; the process keeps serving
+        except Exception as error:  # §5.7: the group stops; its reports say why; the process keeps serving
             box.state.error = f"{type(error).__name__}: {error}"
             box.component.log.error("forward raised; its group stops: %s", error, exc_info=error)
+            _hear(box, "forward_raised", error, now)  # CONTRACT §15 A75: the domain hears it, names its own port
             self.dead = True
             self.deactivate()
         return triggered
@@ -307,7 +307,8 @@ class NativeGroup:
         ports, cls = type(self.component)._lk_description["ports"], type(self.component)
         self.ins = [name for name, spec in ports.items() if spec["dir"] == "in"]
         self.queued = {name for name in self.ins if ports[name]["queue"]}
-        self.outs = [name for name, spec in ports.items() if spec["dir"] == "out"] + list(FACILITY_PORTS)
+        # its data outputs, then the C ABI v1's log, health and metrics streams (component.NATIVE_STREAMS, A75)
+        self.outs = [name for name, spec in ports.items() if spec["dir"] == "out"] + list(NATIVE_STREAMS)
         self.types = [message_type(cls._lk_ports[name].type) for name in self.outs]
         # CONTRACT §15 A69: a JSON-text port's value crosses as codec.JsonText; the host converts at the boundary
         self.json = {name for name, spec in ports.items() if spec.get("json")}
@@ -362,7 +363,7 @@ class NativeGroup:
             # WHY once more (CONTRACT §15 A28): what the box logged in its last partial second and in deactivate(),
             # and its last health and metrics, on every stop: at the last step's time under lockstep, else now
             now = self.last if self.run.lockstep else self.run.epoch0 + time.monotonic() - self.run.mono0
-            self._drain(now, len(self.outs), len(self.outs) - len(FACILITY_PORTS))
+            self._drain(now, len(self.outs), len(self.outs) - len(NATIVE_STREAMS))
             self.box = None
             self.calls.lk_destroy(box)
 
@@ -407,7 +408,7 @@ class NativeGroup:
             self.dead = True  # §5.7: the box deactivated itself; its health says why
         # WHY the log port too, every step: a Python component's line reaches its readers in the step that logs it,
         # and a native box's must as well, or a log tap reads a swap differently (consumer-012; fix round 1, item 3)
-        self._drain(now, len(self.outs) - len(FACILITY_PORTS) + 1)
+        self._drain(now, len(self.outs) - len(NATIVE_STREAMS) + 1)
         return False
 
     def loop(self) -> None:
@@ -415,12 +416,12 @@ class NativeGroup:
         run = self.run
         while not run.stopping.is_set() and self.box is not None:
             if self.calls.lk_wait(self.box, 100) > 0:
-                self._drain(run.epoch0 + time.monotonic() - run.mono0, len(self.outs) - len(FACILITY_PORTS))
+                self._drain(run.epoch0 + time.monotonic() - run.mono0, len(self.outs) - len(NATIVE_STREAMS))
 
     def publish(self, now: float, log_only: bool = False) -> None:
         """The facilities thread (CONTRACT §8): the box's log, health and metrics records, under this path."""
         if self.box is not None:
-            first = len(self.outs) - len(FACILITY_PORTS)
+            first = len(self.outs) - len(NATIVE_STREAMS)
             self._drain(now, first + 1 if log_only else len(self.outs), first)
 
     def _drain(self, sent: float, end: int, begin: int = 0) -> None:
@@ -431,7 +432,7 @@ class NativeGroup:
         # and its release: a double release, heap-use-after-free under ASan, and the always-on node's startup
         # SIGSEGV (6 in 102 starts at 8f09ce7, rack powered, cores 22-23).
         received = _arrow().Array()  # where lk_take moves each output (it is copied out and released at once)
-        taken, facility = ctypes.addressof(received), len(self.outs) - len(FACILITY_PORTS)
+        taken, facility = ctypes.addressof(received), len(self.outs) - len(NATIVE_STREAMS)
         for port in range(begin, end):
             name = self.outs[port]
             if port >= facility and name != "log" and not self.sinks[name]:
@@ -766,7 +767,6 @@ class Run:
     """A started deployment in this process."""
 
     def __init__(self, plan) -> None:
-        self.records = tuple(message_type(name) for name in ("std/Header", "std/DiagnosticRecord", "std/Metrics"))
         self.plan, self.lockstep, self.stopped = plan, not plan.realtime, False
         self.stopping, self.threads, self.server = threading.Event(), [], None
         self.heap: list = []
@@ -814,17 +814,15 @@ class Run:
                 kind = message_type(type(leaf)._lk_ports[port].type)
                 self.subscribe(leaf, port, self.recorders[-1].channel(topic, kind))
         for box in self.boxes.values():
-            box.state.log_sinks = tuple(box.sinks["log"])
+            box.state.sinks = box.sinks  # where Component.send delivers: the same lists the step's outputs go to
 
     def subscribe(self, leaf, port: str, sink) -> None:
-        """`sink(value, sent)` gets every value `leaf` sends on `port`, a facility port (log, health, metrics) and a
-        native box's included, on the thread that sends it; it must hand the value over and return, never block.
+        """`sink(value, sent)` gets every value `leaf` sends on `port`, by forward or by `send` (a native box's log,
+        health and metrics included), on the thread that sends it; it must hand the value over and return, never block.
         WHY one seam (CONTRACT §15 A11): attach, `lk top` and a transport backend's Python host subscribe here, so
         a rework of the boxes (M4) keeps them working."""
         box = self._box(leaf)
         box.sinks[port].append(sink)
-        if port == "log" and isinstance(box, Box):  # a Python logger reads its sinks from its state (component._Log)
-            box.state.log_sinks = tuple(box.sinks["log"])
 
     def _box(self, leaf) -> Box | NativeGroup:
         """Where a leaf's outputs go: its Box, or for a native .so its group (`sinks` by port either way)."""
@@ -841,7 +839,7 @@ class Run:
         wake = None if same or consumer.hz is not None else consumer.notify
         strict = not same and consumer.hz is not None if port.queue else port.lagged or not same
         if (slot := self.slots.get((id(leaf), name))) is not None:
-            # WHY one slot for several writers: only a System's own facility port fans in (CONTRACT §15 A21), and a box
+            # WHY one slot for several writers: only a System's fanned-in port (CONTRACT §15 A21) and batch_wire fan in, and a box
             # reads one slot per input. Strict if any writer is in another group; woken if any writer can wake it.
             for entries in (box.queues, box.latest):
                 entries[:] = [(*entry[:2], entry[2] or strict, *entry[3:]) if entry[0] == name else entry
@@ -951,56 +949,20 @@ class Run:
             warning, state.warning = state.warning, None
             logged, state.logged_error = state.logged_error, None
             overrun, state.overruns_reported = state.overruns - state.overruns_reported, state.overruns
-            if box.sinks["health"]:
-                record = self._health(box, now, stale, overrun, warning, logged)
-                for sink in box.sinks["health"]:
-                    sink(record, now)
-            if box.sinks["metrics"]:
-                record = self._metrics(box, now, durations, lateness)
-                for sink in box.sinks["metrics"]:
-                    sink(record, now)
+            if type(box.component).runtime_report is not Component.runtime_report:
+                report = self._report(box, now, durations, lateness, stale, overrun, warning, logged)
+                _hear(box, "runtime_report", report, now)
         for native in self.natives.values():
             native.publish(now)
         for recorder in self.recorders:
             recorder.flush()
 
-    def _health(self, box: Box, now: float, stale: set[str], overrun: int, warning: str | None, logged: str | None):
-        state, (header, diagnostic, _) = box.state, self.records
-        level, code, message = "ok", "", ""
-        if state.error:
-            level, code, message = "error", "Exception", state.error
-        elif logged:  # CONTRACT §15 A22: until a round in which no error was logged
-            level, code, message = "error", "ErrorLogged", logged
-        elif stale:
-            level, code, message = "warn", "InputStale", f"stale: {', '.join(sorted(stale))}"
-        elif overrun:
-            level, code, message = "warn", "Overrun", f"{overrun} ticks skipped"
-        elif warning:
-            level, code, message = "warn", "WarningLogged", warning
-        elif state.mode == "initialization":
-            level = "unknown"
-        # CONTRACT §15 A22, as the C++ runtime: the worse of the component's own health(level, code) and the
-        # facility's; on a tie the component's code says more, but an Exception always wins (it no longer runs).
-        # WHY a tie keeps the facility's message (health() carries none): the attach proxy's LeaseHeld names the
-        # holder only through its log.error line (CONTRACT §4.5; fix round 1 after the first consumer, item 4)
-        if state.own is not None and code != "Exception" and SEVERITY[state.own[0]] >= max(SEVERITY[level], 1):
-            message = message if SEVERITY[state.own[0]] == SEVERITY[level] else ""
-            level, code = state.own
-        return diagnostic(
-            header=header(stamp=now),
-            path=path(box.component),
-            level=level,
-            code=code,
-            message=message,
-            mode=state.mode,
-            expected_period_s=1.0,
-            uptime_s=now - state.started if state.mode != "initialization" else 0.0,
-            stale_inputs=tuple(sorted(stale)),
-        )
-
-    def _metrics(self, box: Box, now: float, durations: list[float], lateness: list[float]):
-        state, (header, _, metrics) = box.state, self.records
-        values = {
+    def _report(self, box: Box, now: float, durations: list[float], lateness: list[float], stale: set[str],
+                overrun: int, warning: str | None, logged: str | None) -> RuntimeReport:
+        """What the runtime saw of one Python component this period (CONTRACT §15 A75): the numbers the metrics
+        facility published until A75, and the conditions its health rule read, for the component's domain to use."""
+        state = box.state
+        numbers = {
             "steps": state.steps,
             "step_p50_s": _percentile(durations, 50),
             "step_p99_s": _percentile(durations, 99),
@@ -1008,15 +970,14 @@ class Run:
             "period_error_p99_s": _percentile(lateness, 99),
             "overruns": state.overruns,
         }
-        values |= {f"input_age_s.{name}": state.ages.get(name, math.nan) for name, *_ in box.latest}
-        values |= {f"drops.{name}": slot.drops for name, slot, _ in box.queues}
-        values |= state.custom
-        return metrics(
-            header=header(stamp=now),
-            path=path(box.component),
-            names=tuple(values),
-            values=[float(value) for value in values.values()],
-        )
+        numbers |= {f"input_age_s.{name}": state.ages.get(name, math.nan) for name, *_ in box.latest}
+        numbers |= {f"drops.{name}": slot.drops for name, slot, _ in box.queues}
+        numbers |= state.custom
+        return RuntimeReport(
+            path=path(box.component), now=now, mode=state.mode,
+            uptime_s=now - state.started if state.mode != "initialization" else 0.0,
+            numbers={name: float(value) for name, value in numbers.items()}, stale_inputs=tuple(sorted(stale)),
+            overruns=overrun, warning=warning, logged_error=logged, error=state.error)
 
     # ------------------------------------------------------------ live changes (CONTRACT §15 A56)
 
@@ -1199,7 +1160,7 @@ class Run:
             self._gone[key] = self.boxes.pop(key)
         for box in self.boxes.values():  # same-group writers, as _connect derives them, for the new graph
             box.upstream = []
-            box.state.log_sinks = tuple(box.sinks["log"])
+            box.state.sinks = box.sinks
         for edge in plan.graph.edges:
             same = group_of_leaf[id(edge.src)].key == group_of_leaf[id(edge.dst)].key
             if same and id(edge.dst) in self.boxes and not type(edge.dst)._lk_ports[edge.dst_port].lagged:
@@ -1255,9 +1216,21 @@ class Run:
 
     def _close(self) -> None:
         for box in self.boxes.values():
-            box.state.log_sinks = ()
+            box.state.sinks = {}
         for recorder in self.recorders:
             recorder.close()
+
+
+def _hear(box: Box, hook: str, value, now: float) -> None:
+    """Call one of the component's runtime hooks (CONTRACT §15 A75); what it `send`s goes out at `now`. A hook that
+    raises is logged, never allowed to stop the run (it is the domain's code, on the runtime's thread)."""
+    _hook.at = now
+    try:
+        getattr(box.component, hook)(value)
+    except Exception as error:  # noqa: BLE001
+        logging.getLogger("like_keras").error("%s.%s raised: %s", path(box.component), hook, error, exc_info=error)
+    finally:
+        _hook.at = None
 
 
 def _percentile(values: list[float], percent: float) -> float:

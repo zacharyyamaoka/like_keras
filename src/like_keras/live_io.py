@@ -54,7 +54,7 @@ import math
 import threading
 from typing import Any
 
-from like_keras.component import FACILITY_PORTS, PortRef, _Port, _ports_type, path
+from like_keras.component import PortRef, _Port, _ports_type, path
 
 RESERVED = ("wait_for", "sleep", "print")  # what a live_io class gains; a port may not take these names
 HALT_PATIENCE_S = 2.0  # how long stop() waits for a halted recipe's thread to end before it says so and moves on
@@ -189,8 +189,7 @@ def _outputs(self) -> Any:
     made = self.__dict__.get("_lk_o")
     if made is None:
         outs = type(self)._lk_outs
-        made = _ports_type(type(self).__name__ + "Out", (*outs, *FACILITY_PORTS))(
-            *(LiveOut(self, name) for name in outs), *(PortRef(self, name) for name in FACILITY_PORTS))
+        made = _ports_type(type(self).__name__ + "Out", outs)(*(LiveOut(self, name) for name in outs))
         self.__dict__["_lk_o"] = made
     return made
 

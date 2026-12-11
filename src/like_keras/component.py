@@ -18,6 +18,7 @@ import re
 import sys
 import threading
 import typing
+from collections.abc import Mapping
 from typing import Any, Generic, TypeVar
 
 from like_keras import catalogue
@@ -27,9 +28,14 @@ ABI = 1
 STANDARD_METRICS = frozenset({"steps", "step_p50_s", "step_p99_s", "step_max_s", "period_error_p99_s", "overruns"})
 PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
 MATCH_RULES = ("latest", "nearest", "interpolate")  # In(match=...): like_keras.synced (CONTRACT §15 A65)
-FACILITY_PORTS = ("log", "health", "metrics")
 MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
-                     "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State", "migrate"})
+                     "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State", "migrate", "send",
+                     "runtime_report", "log_record", "forward_raised"})
+# WHY a native box keeps three streams (CONTRACT §15 A75): the C ABI v1 (cpp/include/like_keras/abi.h) hands the host
+# a log, a health and a metrics record per take round, computed in the C++ runtime. Those are the .so's own outputs, so
+# its proxy class declares them as ordinary Outs; a Python Component declares none. Moving the C++ rounds onto hooks
+# too is a later ABI change (it rebuilds every .so).
+NATIVE_STREAMS = {"log": "std/LogRecord", "health": "std/DiagnosticRecord", "metrics": "std/Metrics"}
 
 
 def site(depth: int = 2) -> str:
@@ -176,9 +182,11 @@ class _Port(Generic[T]):
         stale: float | None = None,
         lagged: bool = False,
         fresh: bool = False,
+        monitor: bool = False,
     ) -> None:
         self.type, self.output, self.queue, self.stale, self.lagged = kind, output, queue, stale, lagged
         self.fresh = fresh
+        self.monitor = monitor  # an Out for the monitoring tools (Out(monitor=True), CONTRACT §15 A75)
         self.at, self.match, self.within = None, None, None  # a synced input's rule (In(at=...), §15 A65)
         self.name, self.hash = "", None  # hash: what a native .so declared (CONTRACT §6.3), checked against ours
         # WHY optional (CONTRACT §15 A11): an attach proxy mirrors every exposed In before anyone knows whether this
@@ -243,8 +251,14 @@ class In(_Port[T]):
 
 
 class Out(_Port[T]):
-    def __init__(self, type: type[T]) -> None:
-        super().__init__(type, True)
+    """An output. `monitor=True` marks a stream for the monitoring tools (`lk top`, the attach socket's monitor channel,
+    a transport backend's gateway): a domain's health, log or metrics port, whatever it names it. WHY a flag, not a name (CONTRACT
+    §15 A75; Zach, 2026-12-10: "maybe someone wants to call them something else for example in robotics domain we call
+    health like dx"): the tools find these streams by what the component says of them, never by a port name like_keras
+    would have to reserve."""
+
+    def __init__(self, type: type[T], *, monitor: bool = False) -> None:
+        super().__init__(type, True, monitor=bool(monitor))
 
 
 class PortRef:
@@ -271,29 +285,9 @@ class PortRef:
         raise AttributeError(name)
 
 
-HEALTH_LEVELS = ("ok", "warn", "error")
-HEALTH_CODE = re.compile(r"[A-Z][A-Za-z0-9]*(\.[A-Za-z0-9_]+)*")  # robot_msgs DiagnosticRecord.code's rule
-
-
-class _Health(PortRef):
-    """`self.health`: the `health` port, for wiring; called, the component's own level and code, held until it is
-    called again (CONTRACT §15 A22). Each round health reports the worse of it and the facility's own level; on a tie
-    the component's code, which says more; an Exception in forward always wins."""
-
-    __slots__ = ()
-
-    def __call__(self, level: str, code: str) -> None:
-        # WHY checked here: a bad level or code would otherwise raise on the facilities thread, a second later
-        if level not in HEALTH_LEVELS:
-            raise ValueError(f"health({level!r}, {code!r}): level is one of {', '.join(HEALTH_LEVELS)}")
-        if (code or level != "ok") and not HEALTH_CODE.fullmatch(code):
-            raise ValueError(f"health({level!r}, {code!r}): code is a PascalCase reason (e.g. 'Refused'), "
-                             "required unless the level is ok")
-        self.owner._lk.own = (level, code)
-
-
 def as_ref(port) -> PortRef:
-    """A PortRef from `planner.state`, or from `component.log` (the logger is also the `log` port)."""
+    """A PortRef from `planner.state`, or from `component.log` when the component declares a port named `log` (the
+    logger then stands for it in wiring)."""
     ref = port if isinstance(port, PortRef) else getattr(port, "_lk_ref", None)
     if ref is None:
         raise TypeError(f"{port!r} is not a port: wire a port of a component, e.g. arm.state")
@@ -314,8 +308,8 @@ def path(component: Component) -> str:
 
 
 class ComponentState:
-    """Where a component sits in the tree, and what its facilities report (CONTRACT §8). The runtime writes it;
-    health and metrics are read from it once a second, off the step."""
+    """Where a component sits in the tree, and what the runtime saw of it (CONTRACT §8). The runtime writes it; once a
+    second, off the step, it is read into a RuntimeReport for the component's `runtime_report` hook (§15 A75)."""
 
     def __init__(self, name: str) -> None:
         self.name, self.parent, self.site = name, None, ""
@@ -331,25 +325,54 @@ class ComponentState:
         self.overruns = self.overruns_reported = 0
         self.stale: set[str] = set()
         self.ages: dict[str, float] = {}
-        self.warning: str | None = None  # the last warning logged this period (health: WarningLogged)
-        self.logged_error: str | None = None  # the last error logged this period (health: ErrorLogged, §15 A22)
-        self.error: str | None = None  # why forward raised (health: Exception, for good)
-        self.own: tuple[str, str] | None = None  # the component's own health(level, code), held (§15 A22)
+        self.warning: str | None = None  # the last warning logged this period
+        self.logged_error: str | None = None  # the last error logged this period
+        self.error: str | None = None  # why forward raised, held for good
         self.custom: dict[str, float] = {}
-        self.log_sinks: tuple = ()
+        self.sinks: dict = {}  # output port -> [sink(value, sent)]: where `send` delivers, set by the runtime
+        self.hooking = False  # a log_record hook is running: a line it logs is not handed to it again
+
+
+@dataclasses.dataclass(frozen=True)
+class RuntimeReport:
+    """What the runtime saw of one component since its last report, about once a second (CONTRACT §15 A75). Plain
+    numbers and words, never a message type: what a domain makes of it (a health record, a metrics record, a status
+    line) and which port it goes out on is the domain's.
+
+    `numbers` holds `steps`, `step_p50_s`, `step_p99_s`, `step_max_s`, `period_error_p99_s`, `overruns` (since start),
+    `input_age_s.<input>` per latest input, `drops.<input>` per queue input, then the component's own `metric()`s.
+    `stale_inputs` are the inputs read stale this period, `overruns` the ticks skipped this period, `warning` and
+    `logged_error` the last warning and error `self.log` took this period, `error` why forward raised (held for good)."""
+
+    path: str
+    now: float
+    mode: str  # initialization, operational, offline
+    uptime_s: float
+    numbers: Mapping[str, float]
+    stale_inputs: tuple[str, ...] = ()
+    overruns: int = 0
+    warning: str | None = None
+    logged_error: str | None = None
+    error: str | None = None
+
+
+_hook = threading.local()  # .at: the time a hook running on this thread sends at (the report's, not the last step's)
 
 
 class Component:
-    """A black box: typed `In`/`Out` class attributes, a `forward`, frozen `Params`. Every component also has the
-    facility ports `log` (LogRecord), `health` (DiagnosticRecord) and `metrics` (Metrics), never declared."""
+    """A black box: typed `In`/`Out` class attributes, a `forward`, frozen `Params`. It has exactly the ports it
+    declares: like_keras gives it none (CONTRACT §15 A75). What the runtime sees of it reaches it through three hooks
+    that name no port (`runtime_report`, `log_record`, `forward_raised`), and it sends on its own ports with `send`.
+
+    WHY empty (Zach, 2026-12-10): "the base like keras Component shouldn't declare any ports by default in my view that
+    should be completely up to the domain"; "I just want to keep it completely empty though. maybe someone wants to
+    call them something else for example in robotics domain we call health like dx"; "yes go fully domain owned get
+    rid of facilities". The robotics domain's standard ports are robot_components.RobotComponent's."""
 
     @dataclasses.dataclass(frozen=True)
     class Params:
         """No parameters. A component with parameters declares a @dataclass(frozen=True) class Params."""
 
-    log = Out("std/LogRecord")  # the class's port; on an instance `self.log` is the logger that feeds it
-    health = Out("std/DiagnosticRecord")
-    metrics = Out("std/Metrics")
     _lk_language = "python"
     _lk_ports: dict[str, _Port] = {}
     _lk_ins: tuple[str, ...] = ()
@@ -379,11 +402,7 @@ class Component:
         ports: dict[str, _Port] = {}
         for klass in reversed(cls.__mro__):
             ports.update({name: value for name, value in vars(klass).items() if isinstance(value, _Port)})
-        clashes = [
-            name
-            for name, port in ports.items()
-            if name in MEMBERS or name in FACILITY_PORTS and port is not vars(Component)[name]
-        ]
+        clashes = [name for name in ports if name in MEMBERS]
         if clashes:
             raise TypeError(f"{cls.__qualname__}: port {clashes[0]!r} collides with a Component member; rename it")
         if cls._lk_state is not None and "state" in ports:
@@ -393,7 +412,7 @@ class Component:
                             "Fix: name the port for what it carries, e.g. joint_feedback or item_estimate")
         cls._lk_ports = ports
         cls._lk_ins = tuple(name for name, port in ports.items() if not port.output)
-        cls._lk_outs = tuple(name for name, port in ports.items() if port.output and name not in FACILITY_PORTS)
+        cls._lk_outs = tuple(name for name, port in ports.items() if port.output)
         if "Outputs" not in vars(cls) and (cls._lk_ins or cls._lk_outs):  # what update() returns; a System has none
             cls.Outputs = collections.namedtuple(f"{cls.__name__}Outputs", cls._lk_outs)
         if not (dataclasses.is_dataclass(cls.Params) and cls.Params.__dataclass_params__.frozen):
@@ -431,8 +450,9 @@ class Component:
         if cls._lk_state is not None:
             self.__dict__["state"] = cls._lk_state()
         self._lk = ComponentState(snake(cls.__name__))
+        # WHY a logger on every component, and no port behind it (CONTRACT §15 A75): logging is Python's own facility,
+        # not a port; a domain that wants its lines on a port hears each one in `log_record` and sends it there
         self.log = _Log(self)
-        self.health = _Health(self, "health")
         block = open_block()
         if block is not None:  # P1: made inside `with lk.System(...)`, it joins that System when the block closes
             block._lk_join(self, user_site())
@@ -458,10 +478,40 @@ class Component:
         return self._lk.period
 
     def metric(self, name: str, value: float) -> None:
-        """A custom metric, published on `metrics` at 1 Hz with the standard ones (which it may not shadow)."""
+        """A number of its own, handed to `runtime_report` with the runtime's (which it may not shadow), about once a
+        second: `report.numbers[name]`."""
         if name in STANDARD_METRICS or name.startswith(PER_PORT_METRICS):
             raise ValueError(f"metric {name!r} is a standard metric (CONTRACT §8); give yours another name")
         self._lk.custom[name] = float(value)
+
+    def send(self, port: str, value: Any) -> None:
+        """Send `value` on one of its own output ports from outside forward: from a hook, a logging handler, another
+        thread. It reaches every reader as a value forward returned would; None is not sent. Unplaced (an eager call,
+        update()), nothing reads it and it goes nowhere. WHY (CONTRACT §15 A75): with no facility ports, the runtime
+        writes nothing on the component's behalf; a domain's health or log port is fed by the component itself."""
+        spec = type(self)._lk_ports.get(port)
+        if spec is None or not spec.output:
+            outs = ", ".join(type(self)._lk_outs) or "none"
+            raise ValueError(f"{path(self)}.send({port!r}, ...): {type(self).__name__} has no output {port!r}; its "
+                             f"outputs: {outs}. Fix: declare {port} = lk.Out(<type>) on the class")
+        if value is None:
+            return
+        sinks, sent = self._lk.sinks.get(port, ()), getattr(_hook, "at", None)
+        for sink in tuple(sinks):
+            sink(value, self._lk.now if sent is None else sent)
+
+    def runtime_report(self, report: RuntimeReport) -> None:
+        """Hook: what the runtime saw of this component since the last report, about once a second (once a logical
+        second under lockstep), off the step, and once more when it stops. The default does nothing. A domain
+        overrides it to publish health, metrics or a status on ports it declares (`self.send`)."""
+
+    def log_record(self, record: logging.LogRecord) -> None:
+        """Hook: every line `self.log` takes, on the thread that logged it. The default does nothing (warnings and errors
+        still reach the `like_keras` logger). A line this hook logs itself is not handed back to it."""
+
+    def forward_raised(self, error: BaseException) -> None:
+        """Hook: forward raised `error`, on the group's thread, before the group stops (CONTRACT §5.7). The default does
+        nothing; the runtime has already logged it, and every later report carries it in `report.error`."""
 
     @classmethod
     def migrate(cls, old_state: Any, renames: dict[str, str] | None = None) -> Any:
@@ -476,8 +526,8 @@ class Component:
         """Eager: forward on plain values, now() = 0.0, no backend, no thread (a component tested alone). Inside
         `with lk.System(...)` the same call with ports is the wiring: `planner(state=arm.state)`, or by name-matched
         position `planner(arm.state)`, all inputs at once or one at a time. It returns ONE object holding every output
-        port, the facility ports included: `planner_out.trajectory`, `planner_out.log` (the outside rule). Read it by
-        attribute: unpacking works, but a new output port shifts it."""
+        port: `planner_out.trajectory` (the outside rule). Read it by attribute: unpacking works, but a new output port
+        shifts it."""
         if call_wires(self, args, inputs):
             result = self.outputs
             open_block()._block.returned.append((result, self))  # names a component nobody holds after its *_out
@@ -489,9 +539,8 @@ class Component:
 
     @property
     def outputs(self) -> Any:
-        """Every output port, by name, for wiring (never data): `world_model.outputs.state`; the call returns it too.
-        Its data outputs first, then the facility ports log, health and metrics."""
-        names = (*self._lk_output_names(), *FACILITY_PORTS)
+        """Every output port, by name, for wiring (never data): `world_model.outputs.state`; the call returns it too."""
+        names = self._lk_output_names()
         return _ports_type(type(self).__name__ + "Out", names)(*(PortRef(self, name) for name in names))
 
     @property
@@ -520,9 +569,10 @@ class Component:
 
     def batch_wire(self, *how: Any) -> None:
         """Fan one named output of many components into one input of this one, inside a block:
-        `logger.batch_wire(".log", [planner, arm, cell])`, or `aggregator.batch_wire([planner, arm], ".health")`. The
-        input is the one of the same name, else this component's only input. A System in the list contributes its
-        own port of that name: for log, health and metrics, that is every component inside it (CONTRACT §15 A21)."""
+        `logger.batch_wire(".log", [planner, arm, cell])`, or `aggregator.batch_wire([planner, arm], ".diagnostics")`.
+        The input is the one of the same name, else this component's only input. A System in the list contributes its
+        own port of that name; one it does not expose is that port of every component inside it that has one
+        (CONTRACT §15 A21, by name since A75)."""
         at, name = user_site(), self._lk.name
         names = [item for item in how if isinstance(item, str)]
         members = [item for item in how if isinstance(item, (list, tuple))]
@@ -543,9 +593,9 @@ class Component:
         for member in members[0]:
             if not isinstance(member, Component):
                 raise TypeError(f"{name}.batch_wire: {member!r} is not a component (at {at})")
-            if port not in (*member._lk_output_names(), *FACILITY_PORTS):
+            if port not in member._lk_output_names() and not _fans(member, port):
                 raise TypeError(f"{name}.batch_wire({names[0]!r}, ...): {member._lk.name} has no output {port!r}; its "
-                                f"outputs: {', '.join((*member._lk_output_names(), *FACILITY_PORTS))} (at {at}). "
+                                f"outputs: {', '.join(member._lk_output_names()) or 'none'} (at {at}). "
                                 "Fix: drop it from the list, or wire it on its own")
             sources.append(PortRef(member, port))
         block._lk_fan(self, target, sources, at)
@@ -626,6 +676,14 @@ def migrate_state(old_state: Any, new_class: type, renames: dict[str, str] | Non
     defaulted = tuple(name for name in new_fields if name not in copied)
     dropped = tuple(old for old in old_fields if renames.get(old, old) not in copied)
     return Migration(old_name, new_name, "by name", copied, defaulted, dropped, state)
+
+
+def _fans(member: Component, port: str) -> bool:
+    """True when `member` is a System with a leaf inside that has an output `port` (CONTRACT §15 A21's fan-in)."""
+    children = getattr(member, "_children", None)
+    if children is None:
+        return False
+    return any(port in type(child)._lk_outs or _fans(child, port) for child in children.values())
 
 
 @functools.cache
@@ -748,7 +806,7 @@ def _generate_signatures(cls: type, callbacks: dict[str, Any], declared: dict[st
     Parameter = inspect.Parameter
     self_parameter = Parameter("self", Parameter.POSITIONAL_ONLY)
     shown = {name: getattr(cls, name).type for name in callbacks}
-    outs = ", ".join((*outputs, *FACILITY_PORTS))
+    outs = ", ".join(outputs)
 
     def __call__(self, *args: Any, **inputs: Any) -> Any:
         return Component.__call__(self, *args, **inputs)
@@ -933,25 +991,38 @@ def event_meta(code: str, args: dict[str, Any]) -> dict[str, str]:
 
 
 class _Log(logging.Logger):
-    """`self.log`: a stdlib logger named after the component path; every record also goes out on the `log` port.
+    """`self.log`: a stdlib logger named after the component path; no port behind it (CONTRACT §15 A75).
 
-    WHY no propagation: info records at 100 Hz belong on the port, not on a console. Warnings and errors are handed
-    to the `like_keras` logger, so they reach the user's handlers (or stderr) as well."""
+    Each line goes to the component's `log_record` hook (a domain sends it on its own log port there), and is noted for
+    the next RuntimeReport (`warning`, `logged_error`). WHY no propagation: info lines at 100 Hz belong on a domain's
+    port, not on a console. Warnings and errors are handed to the `like_keras` logger, so they reach the user's
+    handlers (or stderr) as well. When the component declares a port named `log`, this logger stands for it in wiring
+    (`reader(lines=arm.log)`)."""
 
     def __init__(self, component: Component) -> None:
         super().__init__(path(component), logging.INFO)
         self.propagate = False
-        self._lk_ref = PortRef(component, "log")
-        self.addHandler(_LogPort(component._lk))
+        self._lk_component = component
+        self.addHandler(_LogPort(component))
+
+    @property
+    def _lk_ref(self) -> PortRef | None:
+        """The `log` port this logger stands for in wiring: the component's own, or for a System every inside
+        component's (A21's fan-in); None when there is none."""
+        component = self._lk_component
+        if "log" in type(component)._lk_ports or getattr(component, "_children", None) is not None:
+            return PortRef(component, "log")
+        return None
 
     def event(self, code: str, text: str = "", *, level: int | str = logging.INFO, **args: Any) -> None:
-        """A coded event on the log port: ``self.log.event("rezero", "J14 re-zeroed at -169.85 deg", joint=14,
-        deg=-169.85)``; ``level=logging.ERROR`` (or ``"error"``) for one that should trigger a flight-recorder dump.
+        """A coded event: ``self.log.event("rezero", "J14 re-zeroed at -169.85 deg", joint=14, deg=-169.85)``;
+        ``level=logging.ERROR`` (or ``"error"``) for one that should trigger a flight-recorder dump.
 
-        An event is a log record with a code (vault: "C - Logs, Events, Diagnostics, Procedures"): `code` is what a
+        An event is a log line with a code (vault: "C - Logs, Events, Diagnostics, Procedures"): `code` is what a
         machine counts and triggers on (lowercase, dotted: ``jtc.collision``, ``procedure.fail``), `args` the values
-        it is about, `text` the sentence for a person (the code when empty). It travels in the LogRecord's
-        ``header.meta`` (robot_msgs.std.log_record: ``record.code``, ``record.args``), so the wire layout is unchanged.
+        it is about, `text` the sentence for a person (the code when empty). The record carries them as
+        ``record.lk_event_meta`` (`event_meta`: ``event.code``, ``event.arg.<name>``), for a domain's `log_record` hook
+        to put in its message's header (robot_msgs: ``header.meta``).
         WHY on `self.log`, not a Component member: the log is the one stream events ride in, and a member would be
         one more public name (CONTRACT §3) and one more port name a component could no longer use."""
         if isinstance(level, str):
@@ -964,30 +1035,29 @@ class _Log(logging.Logger):
 
 
 class _LogPort(logging.Handler):
-    def __init__(self, state: ComponentState) -> None:
+    def __init__(self, component: Component) -> None:
         super().__init__()
-        self.state = state
+        self.component = component
 
     def emit(self, record: logging.LogRecord) -> None:
-        state, message = self.state, record.getMessage()
+        component = self.component
+        state, message = component._lk, record.getMessage()
         if record.levelno >= logging.ERROR:
-            state.logged_error = message  # health goes error for this period, with the text (CONTRACT §15 A22)
+            state.logged_error = message  # the next RuntimeReport's logged_error
         elif record.levelno >= logging.WARNING:
-            state.warning = message  # health goes warn for this period, with the text (CONTRACT §8)
+            state.warning = message
         if record.levelno >= logging.WARNING:
             logging.getLogger("like_keras").handle(record)
-        if state.log_sinks:
-            Header, LogRecord = catalogue.lookup("std/Header"), catalogue.lookup("std/LogRecord")
-            meta = getattr(record, "lk_event_meta", None)  # a coded event (`_Log.event`)
-            value = LogRecord(
-                header=Header(stamp=record.created, meta=meta) if meta else Header(stamp=record.created),
-                path=record.name,
-                tick=state.steps,
-                level=record.levelno,
-                message=message,
-            )
-            for sink in state.log_sinks:
-                sink(value, state.now)
+        record.lk_tick = state.steps  # the step it was logged in (a domain's record may carry it)
+        if state.hooking or type(component).log_record is Component.log_record:
+            return
+        state.hooking = True
+        try:
+            component.log_record(record)
+        except Exception as error:  # noqa: BLE001  WHY: a broken hook must not break the line that called log
+            logging.getLogger("like_keras").error("%s.log_record raised: %s", path(component), error, exc_info=error)
+        finally:
+            state.hooking = False
 
 
 # ---------------------------------------------------------------- native (CONTRACT §4.5, §6.3)
@@ -1021,6 +1091,8 @@ def native(path: str | Any, config: Any = None) -> Component:
         port.optional = bool(spec.get("optional"))  # a C++ InOpts{.optional = true} may stay unwired (§15 A23)
         port.json = bool(spec.get("json"))  # a lk::Json<Tag> port: its value crosses as its type's JSON (§15 A69)
         ports[name] = port
+    for name, kind in NATIVE_STREAMS.items():  # the C ABI v1's own three streams (CONTRACT §15 A75)
+        ports.setdefault(name, Out(kind, monitor=True))
     if config is not None and not hasattr(config, "keys"):
         import tomllib
 

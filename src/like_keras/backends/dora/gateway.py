@@ -51,8 +51,8 @@ class Gateway:
             for name, spec in document["exposed"].items():
                 if spec["dir"] == "out":
                     self.routes[spec["source"]].append(lambda value, sent, name=name: self.server.publish(name, value))
-            for input_id in node["inputs"]:
-                if input_id.rsplit(".", 1)[1] in ("health", "metrics"):
+            for input_id, spec in node["inputs"].items():
+                if spec.get("monitor"):  # a monitor stream (Out(monitor=True), CONTRACT §15 A75): lk top's
                     self.routes[input_id].append(lambda value, sent: self.server.facility(value))
         link.receive_with(self._frame)
         if not self.lockstep:
@@ -77,7 +77,7 @@ class Gateway:
                 if input_id in before:
                     continue
                 self.decoders[input_id] = decoder(spec)
-                if self.server is not None and input_id.rsplit(".", 1)[1] in ("health", "metrics"):
+                if self.server is not None and spec.get("monitor"):
                     self.routes[input_id].append(lambda value, sent: self.server.facility(value))
             self.link.peers = set(document["nodes"][GATEWAY]["peers"])
             self.link.expected = expected(document["nodes"][GATEWAY])

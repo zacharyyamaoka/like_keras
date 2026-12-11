@@ -78,7 +78,7 @@ def build(name: str, backend_name: str = "inproc"):
     with lk.System(top) as probe:
         cell = module.system()
         # what the use case exposes stays the deployment's boundary (the attach socket serves the TOP System's ports)
-        boundary = [*cell.i, *(port for port in cell.o if port.name not in mock.FACILITY_PORTS)]
+        boundary = [*cell.i, *(port for port in cell.o if port.name not in mock.REPORTS)]
         if boundary:
             probe.expose(*boundary)
         metrics = mock.MetricsTap(path=str(folder / "metrics.jsonl"))

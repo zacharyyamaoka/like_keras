@@ -50,6 +50,8 @@ from robot_msgs.trajectory import JointTrajectory
 from robot_msgs.vision import BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose
 
 import like_keras as lk
+
+from examples.log_port import LOG, LogPort
 from like_keras.system import graph, leaves_of, path
 
 from . import twin
@@ -389,9 +391,10 @@ class BehaviorTree(lk.Component):
         return None
 
 
-class Skills(lk.Component):
+class Skills(LogPort, lk.Component):
     """Calls the pure skill the tree picked and sends its plan out: a JointCommandSequence (jcs) or a JointTrajectory
     (jtc), however complex the skill is inside."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -434,7 +437,7 @@ class Policy(lk.System):
         return self.PolicyOut(jcs=skills_out.jcs, jtc=skills_out.jtc)
 
 
-class Controller(lk.Component):
+class Controller(LogPort, lk.Component):
     """robot_msgs ControllerManager with a JointCommandController ("jcc") and robot_controllers' JointTrajectoryController
     ("jtc"): the one writer to the servos. A trajectory is played as a jcc goal `follow(trajectory, via="jtc")`, so both
     plan types end in one JointCommandResult. Reports each plan as a robot_msgs SequenceRun with the states it read.
@@ -445,6 +448,7 @@ class Controller(lk.Component):
     a compiler here); otherwise that part's Python runs and `language_report` says why. WHY inside the node and not only on the Deployment: the C++ that exists today is the
     controller law, a part of this node, not a whole node (Zach, 2026-11-25: "at the level you do that one line switch
     it needs to be switchable")."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -568,7 +572,9 @@ class BamFBArm(lk.System):
 
         recorder(image=[hw_out.overhead_image, hw_out.front_image])  # two writers, one input
         trace(hw_out.state)
-        logger.batch_wire(".log", [hw, detector, policy, controller])
+        # WHY no hw, no detector (CONTRACT §15 A75): a log port is a component's own; only the skills and the
+        # controller declare one, so only they (and the Policy, which brings its skills') have a log to fan in
+        logger.batch_wire(".log", [policy, controller])
         return self.BamFBArmOut(state=hw_out.state, detections=detector_out.detections,
                                 status=controller_out.status, result=controller_out.result)
 

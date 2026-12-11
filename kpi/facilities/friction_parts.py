@@ -16,9 +16,13 @@ from robot_msgs.std import Header
 
 import like_keras as lk
 
+from kpi.support.reporting import Reporting, ports  # A75: log, health, metrics are the reference domain's
 
-class HandBackPy(lk.Component):
+
+class HandBackPy(Reporting, lk.Component):
     """Its deactivate writes the file `path` and logs once (A18: a signal must not end a deployment without it)."""
+
+    log, health, metrics = ports()
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -33,41 +37,45 @@ class HandBackPy(lk.Component):
         self.log.info("handed back")
 
 
-class SelfHealth(lk.Component):
+class SelfHealth(Reporting, lk.Component):
     """A22's four phases on the logical clock, as self_health.cpp: health("error", "Refused") at the first step,
-    health("warn", "Degraded") from 2.5 s, health("ok", "") from 5.5 s, one log.error from 7.5 s. `health` is both
-    the facility port (wired from outside) and, called, the component's own level and code."""
+    health("warn", "Degraded") from 2.5 s, health("ok", "") from 5.5 s, one log.error from 7.5 s. Since A75 `health` is
+    the reference domain's port and `own_health(...)` the component's own level and code."""
+
+    log, health, metrics = ports()
 
     def forward(self):
         phase, now = getattr(self, "_phase", 0), self.now()
         if phase == 0:
-            self.health("error", "Refused")
+            self.own_health("error", "Refused")
             self._phase = 1
         elif phase == 1 and now >= 2.5:
-            self.health("warn", "Degraded")
+            self.own_health("warn", "Degraded")
             self._phase = 2
         elif phase == 2 and now >= 5.5:
-            self.health("ok", "")
+            self.own_health("ok", "")
             self._phase = 3
         elif phase == 3 and now >= 7.5:
             self.log.error("refused: %s", "StartTooFar")
             self._phase = 4
 
 
-class TieHealth(lk.Component):
+class TieHealth(Reporting, lk.Component):
     """The Python twin of tie_health.cpp (ruler M0.4; CONTRACT §15 A22, §4.5): health("error", "Braked") at the
     first step, log.error("brake held: %s", "J2") from 1.5 s, health("warn", "Slipping") with a warning from 2.5 s."""
+
+    log, health, metrics = ports()
 
     def forward(self):
         phase, now = getattr(self, "_phase", 0), self.now()
         if phase == 0:
-            self.health("error", "Braked")
+            self.own_health("error", "Braked")
             self._phase = 1
         elif phase == 1 and now >= 1.5:
             self.log.error("brake held: %s", "J2")
             self._phase = 2
         elif phase == 2 and now >= 2.5:
-            self.health("warn", "Slipping")
+            self.own_health("warn", "Slipping")
             self.log.warning("slipping: %s", "J3")
             self._phase = 3
 

@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from typing import Any
 
 import like_keras as lk
+
+from kpi.support.reporting import Reporting, ports
 import numpy as np
 from robot_msgs.control import ServoCommand, ServoState
 from robot_msgs.std import Header
@@ -24,9 +26,10 @@ from kpi.tasks.arm_cell.guard_law import GuardCore
 from kpi.tasks.arm_cell.jtc_law import JtcCore
 
 
-class MoteusBusPy(lk.Component):
+class MoteusBusPy(Reporting, lk.Component):
     command = lk.In(ServoCommand, lagged=True)  # goes out in the next exchange
     state = lk.Out(ServoState)
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -54,16 +57,17 @@ class MoteusBusPy(lk.Component):
             self.metric("exchange_p95_s", float(np.percentile(self._exchange_s[: min(self._steps, 128)], 95)))
             self.metric("bus_errors", 0.0)
             self.metric("watchdog_lapses", float(self._bus.lapses))
-        return state
+        return state, None, None, None
 
     def deactivate(self):
         self._bus.stop_feeding()  # boards fall into their timeout mode
 
 
-class JtcPy(lk.Component):
+class JtcPy(Reporting, lk.Component):
     trajectory = lk.In(JointTrajectory)  # latest
     state = lk.In(ServoState)
     command = lk.Out(ServoCommand)
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
 
     def activate(self):
         self._core = JtcCore()
@@ -78,8 +82,9 @@ class JtcPy(lk.Component):
         if trajectory is None:
             self._core.hold_here(state)  # none yet, or retracted (lease lapsed): hold where it is (R5)
         position, velocity, effort = self._core.sample(self.now(), state)
-        return ServoCommand(name=state.name, position=position, velocity=velocity, feedforward_effort=effort,
-                            state_stamp=state.header.stamp, state_seq=state.seq, header=Header(stamp=self.now()))
+        return (ServoCommand(name=state.name, position=position, velocity=velocity, feedforward_effort=effort,
+                            state_stamp=state.header.stamp, state_seq=state.seq, header=Header(stamp=self.now())),
+                None, None, None)
 
 
 def _same_plan(trajectory, seen) -> bool:
@@ -92,10 +97,11 @@ def _same_plan(trajectory, seen) -> bool:
             and np.array_equal(trajectory.t, seen.t) and np.array_equal(trajectory.positions, seen.positions, equal_nan=True))
 
 
-class GuardPy(lk.Component):
+class GuardPy(Reporting, lk.Component):
     state = lk.In(ServoState)
     proposed = lk.In(ServoCommand)
     safe = lk.Out(ServoCommand)
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -121,7 +127,8 @@ class GuardPy(lk.Component):
                               self.params.start_tolerance_rad)
             else:
                 self.log.error("%s: holding at the measured position", "board fault" if event == "fault" else "runaway")
-        return proposed.replace(position=position, velocity=velocity, feedforward_effort=effort, max_effort=cap)
+        return proposed.replace(position=position, velocity=velocity, feedforward_effort=effort, max_effort=cap), \
+            None, None, None
 
 
 def load_config(config: str | os.PathLike | Mapping[str, Any]) -> dict[str, Any]:

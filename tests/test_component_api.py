@@ -2,6 +2,9 @@
 and In(T, fresh=True) (A25), at the edges the frozen M0.3 tests leave alone: eager calls, refusals at class creation,
 and the health rules that only show in a combination of facts.
 
+Since A75 the health rule is a domain's, not like_keras's: A22's combination is held here through the ruler's
+reference domain (kpi/support/reporting.py), which builds it from the runtime's hooks alone.
+
     env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras --extra test pytest -q tests/test_component_api.py
 """
 
@@ -12,6 +15,7 @@ import dataclasses
 import pytest
 
 import like_keras as lk
+from kpi.support.reporting import HEALTH, Reporting
 from robot_msgs.std import Header
 
 
@@ -86,26 +90,27 @@ def test_fresh_is_refused_on_a_queue():
 # ---------------------------------------------------------------- A22: health(level, code)
 
 
-class Scripted(lk.Component):
+class Scripted(Reporting, lk.Component):
     """One fact per logical second (lockstep, rounds at 1 s, 2 s, ...): the rules of a health round in combination."""
 
     value = lk.Out(Header)
+    health = lk.Out(HEALTH, monitor=True)  # A75: the domain's port, filled by kpi.support.reporting's rule
 
     def forward(self):
         at = round(self.now(), 6)  # each fact once, at a whole second: it shows in the round one second later
         if at == 0.0:
-            self.health("warn", "Degraded")
+            self.own_health("warn", "Degraded")
             self.log.warning("a warning beside the component's own warn")  # tie: the component's code
         elif at == 1.0:
             self.log.error("an error logged while the component says warn")  # worse: error / ErrorLogged
         elif at == 3.0:
-            self.health("ok", "")
+            self.own_health("ok", "")
             self.log.warning("a warning once the component says ok")  # the facility's own: WarningLogged
         elif at == 4.0:
-            self.health("error", "Braked")  # held ...
+            self.own_health("error", "Braked")  # held ...
         elif at == 5.5:
             raise RuntimeError("forward failed while braked")  # ... until an Exception, which always wins
-        return Header(stamp=self.now())
+        return Header(stamp=self.now()), None
 
 
 class Diagnoses(lk.Component):
@@ -141,5 +146,8 @@ def test_health_rounds_combine_the_components_level_with_the_facilitys():
 
 @pytest.mark.parametrize(("level", "code"), [("warning", "Degraded"), ("warn", ""), ("error", "not pascal")])
 def test_health_refuses_a_level_or_code_a_record_cannot_carry(level, code):
-    with pytest.raises(ValueError, match=r"health\("):
-        Ticker().health(level, code)
+    class Owned(Reporting, Ticker):
+        pass
+
+    with pytest.raises(ValueError, match=r"own_health\("):
+        Owned().own_health(level, code)

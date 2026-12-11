@@ -4,7 +4,8 @@
 - Inside: `on_<input>(self, <input>: T) -> SomeOut` callbacks; the return NamedTuple's fields are the outputs it sends,
   `-> None` sends nothing; ports are read from the class; `update(**tick)` runs it inline.
 - Outside (Zach, 2026-11-28): a positional port binds to the input of the same name; keyword and one-at-a-time wiring
-  stay; the call returns ONE object holding every output port, facility ports included (`world_model_out.state`).
+  stay; the call returns ONE object holding every output port (`world_model_out.state`; since A75 there are no
+  facility ports, only the ones the class declares).
 - Ports on the component: `.outputs`/`.o`, `.inputs`/`.i`; `batch_wire` fans one output of many into one input;
   `update(**tick)` runs it inline; a System is called, updated and nested like a component.
 
@@ -19,6 +20,7 @@ from typing import NamedTuple
 import pytest
 
 import like_keras as lk
+from kpi.support.reporting import LOG, Reporting
 from like_keras.component import PortRef
 from robot_msgs.std import Header, LogRecord
 
@@ -359,8 +361,8 @@ def test_the_call_returns_one_object_holding_every_output_port():
         echo_out = echo(clock.value)
         s.expose(echo_out.out)
     assert echo_out.out == PortRef(echo, "out") and s._exposed["out"][0] == echo_out.out
-    assert echo_out._fields == ("out", "log", "health", "metrics"), "data outputs first, then the facility ports"
-    assert echo_out.log == PortRef(echo, "log") and echo_out == echo.outputs == echo.o
+    assert echo_out._fields == ("out",), "only the ports the class declares (A75: no facility ports)"
+    assert echo_out == echo.outputs == echo.o
 
 
 def test_unpacking_works_but_attribute_access_is_the_stable_form():
@@ -375,9 +377,8 @@ def test_unpacking_works_but_attribute_access_is_the_stable_form():
     with lk.System("cell"):
         clock, split = Clock(), Split()
         split_out = split(clock.value)
-        first, second, log, health, metrics = split_out  # shifts if Split gains an output: read by attribute
-    assert (first, second, log) == (split_out.first, split_out.second, split_out.log) == (
-        PortRef(split, "first"), PortRef(split, "second"), PortRef(split, "log"))
+        first, second = split_out  # shifts if Split gains an output: read by attribute
+    assert (first, second) == (split_out.first, split_out.second) == (PortRef(split, "first"), PortRef(split, "second"))
 
 
 def test_inputs_and_outputs_on_the_component_and_their_short_forms():
@@ -420,7 +421,7 @@ def test_a_system_binds_positional_ports_by_exposed_name_and_returns_its_out():
     with lk.System("cell") as s:
         clock, inner = Clock(), box()
         inner_out = inner(clock.value)
-    assert inner_out.out == PortRef(inner, "out") and inner_out.log == PortRef(inner, "log")
+    assert inner_out.out == PortRef(inner, "out") and inner_out._fields == ("out",)
     assert inner.i.value == PortRef(inner, "value")
     assert [(b.dst.name, b.src.name) for b in s._bindings] == [("value", "value")]
 
@@ -441,7 +442,7 @@ def test_init_and_call_are_generated_from_params_and_callbacks():
     init, call = inspect.signature(WorldModel), inspect.signature(WorldModel.__call__)
     assert str(init) == "(*, gain: 'float' = 0.3)"
     assert list(call.parameters) == ["self", "action", "feedback", "obs"] and call.return_annotation == "WorldModelOut"
-    assert "WorldModelOut(state, log, health, metrics)" in WorldModel.__call__.__doc__
+    assert "WorldModelOut(state)" in WorldModel.__call__.__doc__
     with pytest.raises(TypeError, match="gian"):
         WorldModel(gian=0.1)
 
@@ -459,12 +460,13 @@ class Logger(lk.Component):
         self.paths.append(record.path)
 
 
-class Talker(lk.Component):
+class Talker(Reporting, lk.Component):
     value = lk.Out(Header)
+    log = lk.Out(LOG, monitor=True)  # A75: a log port is the component's own (the ruler's reference domain)
 
     def forward(self):
         self.log.info("tick")
-        return Header(stamp=self.now())
+        return Header(stamp=self.now()), None
 
 
 def test_batch_wire_fans_one_output_of_many_into_one_input_either_order(tmp_path):
@@ -491,8 +493,7 @@ def test_batch_wire_fans_one_output_of_many_into_one_input_either_order(tmp_path
 
 
 def test_batch_wire_refuses_a_member_without_the_output_naming_it():
-    with refused(r"logger.batch_wire\('.state', ...\): echo has no output 'state'; its outputs: out, log, health, "
-                 r"metrics .*Fix: drop it"):
+    with refused(r"logger.batch_wire\('.state', ...\): echo has no output 'state'; its outputs: out .*Fix: drop it"):
         with lk.System("cell"):
             echo, logger = Echo(), Logger()
             logger.batch_wire(".state", [echo])

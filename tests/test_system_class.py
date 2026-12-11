@@ -31,7 +31,7 @@ from examples.robot_cell.cell import (
     State,
     WorldModel,
 )
-from like_keras.component import PortRef
+from like_keras.component import PortRef, as_ref
 from like_keras.system import graph
 
 
@@ -59,7 +59,7 @@ def own_edges(system: lk.System) -> list[str]:
 def test_the_signature_is_the_boundary_and_the_ports_come_from_it():
     robot = Robot()
     assert robot.inputs._fields == robot.i._fields == ("goal",)
-    assert robot.outputs._fields == robot.o._fields == ("state", "log", "health", "metrics")
+    assert robot.outputs._fields == robot.o._fields == ("state",)  # A75: no port like_keras adds
     assert robot.i.goal == PortRef(robot, "goal") and robot.o.state == PortRef(robot, "state")
     shown = inspect.signature(Robot.__call__)  # help(), the IDE and an agent read the author's def
     assert list(shown.parameters) == ["self", "goal"] and shown.return_annotation == "RobotOut"
@@ -259,7 +259,8 @@ def test_a_system_is_called_like_a_component_and_returns_its_out():
     with lk.System("cell") as s:
         planner, robot = Planner(), Robot()
         robot_out = robot(planner.o.goal)
-    assert robot_out.state == PortRef(robot, "state") and robot_out.log == PortRef(robot, "log")
+    assert robot_out.state == PortRef(robot, "state") and robot_out._fields == ("state",)
+    assert as_ref(robot.log) == PortRef(robot, "log")  # A21 by name (A75): every inside component's own log port
     assert [(b.dst.owner._lk.name, b.dst.name, b.src.owner._lk.name, b.src.name) for b in s._bindings] == [
         ("robot", "goal", "planner", "goal")]
 

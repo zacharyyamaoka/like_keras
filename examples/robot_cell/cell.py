@@ -27,6 +27,8 @@ from typing import NamedTuple
 from robot_msgs.std import LogRecord
 
 import like_keras as lk
+
+from examples.log_port import LOG, LogPort
 from like_keras.system import leaves_of
 
 DT = 0.1  # seconds per tick: the robot and the belt integrate their commands over it
@@ -102,8 +104,9 @@ class Item:
 # ---------------------------------------------------------------- the components (I1: on_<input> callbacks)
 
 
-class Sensors(lk.Component):
+class Sensors(LogPort, lk.Component):
     """A camera on the tool: sees where the encoder says, plus a small bias."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -117,8 +120,9 @@ class Sensors(lk.Component):
         return self.ObsOut(obs=Obs(round(feedback.position + self.params.bias, 4)))
 
 
-class WorldModel(lk.Component):
+class WorldModel(LogPort, lk.Component):
     """Fuses what the sensors saw, what the actor commanded and what the actuators measured into one state."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -143,8 +147,9 @@ class WorldModel(lk.Component):
         return self.StateOut(state=State(round(position, 4), self.velocity))
 
 
-class Actor(lk.Component):
+class Actor(LogPort, lk.Component):
     """Drives toward the goal: velocity = gain x (goal - estimated position)."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     state = lk.In(State, lagged=True)  # WHY lagged: the loop through the world model closes on one thread
 
@@ -173,8 +178,9 @@ class Actor(lk.Component):
         return self.command()
 
 
-class Actuators(lk.Component):
+class Actuators(LogPort, lk.Component):
     """The motor: integrates the commanded velocity, reports the encoder."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     def activate(self) -> None:
         self.position = 0.0
@@ -188,8 +194,9 @@ class Actuators(lk.Component):
         return self.FeedbackOut(feedback=Feedback(self.position))
 
 
-class BeltDrive(lk.Component):
+class BeltDrive(LogPort, lk.Component):
     """The conveyor motor: runs the belt one tick at the commanded speed."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     def activate(self) -> None:
         self.position = 0.0
@@ -203,8 +210,9 @@ class BeltDrive(lk.Component):
         return self.BeltOut(belt=Belt(self.position))
 
 
-class ItemTracker(lk.Component):
+class ItemTracker(LogPort, lk.Component):
     """Where the one item on the belt is, in the robot's frame (it was placed 0.2 m upstream)."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     class ItemOut(NamedTuple):
         item: Item
@@ -214,8 +222,9 @@ class ItemTracker(lk.Component):
         return self.ItemOut(item=Item("vial", round(belt.position - 0.2, 4)))
 
 
-class Planner(lk.Component):
+class Planner(LogPort, lk.Component):
     """The cell's task planner: run the belt until the item is in reach, then stop it and send the robot there."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     item = lk.In(Item, lagged=True)  # WHY lagged: both loops (belt, robot) close on the planner
     state = lk.In(State, lagged=True)

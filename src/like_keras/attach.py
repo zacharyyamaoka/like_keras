@@ -37,10 +37,10 @@ import threading
 import time
 from typing import Any
 
-from like_keras.component import FACILITY_PORTS, Component, In, Out, path
+from like_keras.component import Component, In, Out, path
 
 HELLO, DESCRIBE, SUB, DATA, WRITE, LEASE, REFUSED, CONTROL = range(1, 9)
-FACILITIES = "lk.facilities"  # SUB name of every component's log, health and metrics (lk top), and the socket's own
+FACILITIES = "lk.facilities"  # SUB name of every component's monitor streams (lk top; A75: Out(monitor=True)), and the socket's own
 FACILITY_PORT = 0xFFFF  # their DATA port index
 QUEUE_FRAMES = 16
 HOLD_MAX_S = 30.0  # the cap on hold after leave (like_keras.console.HOLD_MAX_S says the same to a typing user)
@@ -510,7 +510,10 @@ class Server:
         granted, a lease released. WHY: a client attached to a core can then read what happened to its writes there."""
         from like_keras.component import message_type
 
-        Header, LogRecord = message_type("std/Header"), message_type("std/LogRecord")
+        try:  # WHY (CONTRACT §15 A75): the socket's own records need a catalogue with std/*; none installed, none sent
+            Header, LogRecord = message_type("std/Header"), message_type("std/LogRecord")
+        except LookupError:
+            return
         self.news.append((None, LogRecord(header=Header(stamp=time.time()), path=self.sheet["system"], tick=self.granted,
                                           level=20, message=message)))
         self._wake()
@@ -520,14 +523,20 @@ class Server:
         refusals, and InputStale for an exposed Out that stopped arriving (a transport stall, T4)."""
         from like_keras.component import message_type
 
-        Header, DiagnosticRecord, Metrics = (message_type(f"std/{name}") for name in ("Header", "DiagnosticRecord", "Metrics"))
+        try:  # WHY (CONTRACT §15 A75): the socket's own records need a catalogue with std/*; none installed, none sent
+            Header, DiagnosticRecord, Metrics = (message_type(f"std/{name}") for name in ("Header", "DiagnosticRecord",
+                                                                                          "Metrics"))
+        except LookupError:
+            self._drain_wake()
+            return
         now, stamp = time.monotonic(), time.time()
         stale = []
         for name, heard in self.heard.items():
             leaf, port = self.sheet["exposed"][name].rsplit(".", 1)
-            # WHY these ages: five periods of the producing group, or a facility's STALE rule (5 s, CONTRACT §8)
+            # WHY these ages: five periods of the producing group, or a monitor stream's STALE rule (5 s, CONTRACT §8)
+            monitored = self.sheet["components"].get(leaf, {}).get("ports", {}).get(port, {}).get("monitor")
             limit = (
-                5.0 if port in FACILITY_PORTS else max(5.0 / self.rates[leaf], 0.1) if self.rates.get(leaf) else None
+                5.0 if monitored else max(5.0 / self.rates[leaf], 0.1) if self.rates.get(leaf) else None
             )
             if limit is not None and now - heard > limit:
                 stale.append(name)
@@ -556,16 +565,17 @@ class Server:
 
 
 def serve(run) -> Server:
-    """The inproc deployment's attach socket (CONTRACT §9.1): its exposed ports, and every component's log, health
-    and metrics for `lk top` (CONTRACT §8's facilities, A30: log lines reach attach). Producers hand values over in
-    their own sinks; the socket thread does the rest."""
+    """The inproc deployment's attach socket (CONTRACT §9.1): its exposed ports, and every component's monitor streams
+    for `lk top` (Out(monitor=True): a domain's log, health and metrics, whatever it names them, CONTRACT §15 A75; A30:
+    log lines reach attach). Producers hand values over in their own sinks; the socket thread does the rest."""
     plan = run.plan
     server = Server(plan.datasheet, run.inputs, clock=lambda: run.epoch0 + time.monotonic() - run.mono0)
     for name, ref in plan.graph.exposed_out.items():
         run.subscribe(ref.owner, ref.name, lambda value, sent, name=name: server.publish(name, value))
     for leaf in plan.graph.leaves:
-        for port in FACILITY_PORTS:  # log, health, metrics
-            run.subscribe(leaf, port, lambda value, sent: server.facility(value))
+        for port, spec in type(leaf)._lk_ports.items():
+            if spec.output and getattr(spec, "monitor", False):
+                run.subscribe(leaf, port, lambda value, sent: server.facility(value))
     return server
 
 
@@ -586,12 +596,17 @@ def attach(address: str, lease_s: float = 0.25) -> Component:
         # WHY optional: a reader (lk top, an observer) attaches without writing; an input nobody wires is never
         # sent, so it needs no writer (the core's unbound check honours it: docs/friction/contract-006.md)
         ports[name].optional = port["dir"] == "in"
-    cls = type(sheet["system"], (_Attached,), {**ports, "__module__": __name__, "_lk_impl": "like_keras:attach"})
+    cls = type(sheet["system"], (_Attached,), {**ports, "__module__": __name__, "_lk_impl": "like_keras:attach",
+                                               "_lk_mirrored": tuple(ports)})
     return cls(address=address, lease_s=lease_s)
 
 
 class _Attached(Component):
-    """The proxy: each step sends what is new on its inputs and returns what arrived on its outputs."""
+    """The proxy: each step sends what is new on its inputs and returns what arrived on its outputs. WHY only the
+    mirrored ports (`_lk_mirrored`, CONTRACT §15 A75): a domain may subclass the proxy to add ports of its own (a health
+    port fed from its log), and those are never the remote's."""
+
+    _lk_mirrored: tuple[str, ...] = ()
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -599,28 +614,27 @@ class _Attached(Component):
         lease_s: float = 0.25
 
     def activate(self) -> None:
-        self._link = _Link(self.params.address, self.params.lease_s, path(self), type(self)._lk_outs)
-        self._refused_at, self._drops = -1.0, 0
+        mirrored = type(self)._lk_mirrored
+        self._link = _Link(self.params.address, self.params.lease_s, path(self),
+                           tuple(name for name in type(self)._lk_outs if name in mirrored))
+        self._drops = 0
 
     def forward(self, **inputs: Any):
         link = self._link
         if link.drops > self._drops:
             self._drops = link.drops
             self.log.warning("reconnected to %s (the deployment dropped this slow reader)", self.params.address)
+        mirrored = type(self)._lk_mirrored
         for name, value in inputs.items():
-            if value is not None and value is not link.sent.get(name):
+            if value is not None and value is not link.sent.get(name) and name in mirrored:
                 link.write(name, value)
         if link.refusals:
             refusal = link.refusals.popleft()
             message = f"write refused: the lease is held by {refusal.get('holder')} ({refusal.get('reason')})"
+            # CONTRACT §4.5: the log line names the holder; a domain hears it in its log_record hook (§15 A75)
             self.log.error(message)
-            self.health("error", "LeaseHeld")  # CONTRACT §4.5, §15 A22: the log line names the holder
-            self._refused_at = time.monotonic()
-        elif self._refused_at > 0 and time.monotonic() - self._refused_at > 1.0:
-            self.health("ok", "")  # no refusal in the last period
-            self._refused_at = -1.0
         outs = type(self)._lk_outs
-        news = [link.take(name) for name in outs]
+        news = [link.take(name) if name in mirrored else None for name in outs]
         return news[0] if len(news) == 1 else tuple(news) if news else None
 
     def deactivate(self) -> None:

@@ -19,11 +19,14 @@ import like_keras as lk
 from like_keras import codec, component
 from like_keras.data_recorder import DataRecorder
 
+from kpi.support.reporting import LOG, Reporting  # A75: the log port is a domain's (the ruler's reference here)
 
-class Twin(lk.Component):
+
+class Twin(Reporting, lk.Component):
     """A twin joint that re-zeroes on its 3rd step and reports a collision on its 5th."""
 
     angle = lk.Out(float)
+    log = lk.Out(LOG, monitor=True)
 
     def activate(self):
         self.steps = 0
@@ -35,7 +38,7 @@ class Twin(lk.Component):
         if self.steps == 5:
             self.log.event("jtc.collision", "collision on W2", level=logging.ERROR, joint="W2")
         self.log.info("step %d", self.steps)
-        return float(self.steps)
+        return float(self.steps), None
 
 
 class Memory:
@@ -119,10 +122,11 @@ def test_more_args_than_a_map_holds_are_refused_in_words():
         component.event_meta("rezero", {f"a{i}": i for i in range(32)})
 
 
-class Quiet(lk.Component):
+class Quiet(Reporting, lk.Component):
     """Logs events by text-less call, by string level, and with a bad level name."""
 
     angle = lk.Out(float)
+    log = lk.Out(LOG, monitor=True)
     outcome: str = ""
 
     def forward(self):
@@ -133,7 +137,7 @@ class Quiet(lk.Component):
             self.log.event("rezero", level="loud")
         except ValueError as error:
             Quiet.outcome = str(error)
-        return 1.0
+        return 1.0, None
 
 
 def records_of(component_class) -> list:
@@ -158,20 +162,20 @@ def test_an_unknown_level_name_is_a_worded_value_error_not_a_key_error():
     assert "'loud'" in Quiet.outcome and "error" in Quiet.outcome
 
 
-def test_events_work_without_robot_msgs_on_like_keras_own_types(monkeypatch):
-    from like_keras import catalogue
+def test_events_work_without_robot_msgs_on_the_stdlib_record():
+    """A75: like_keras has no LogRecord of its own; an event rides on the stdlib record (`lk_event_meta`), for a domain's
+    log_record hook to put in its message. No catalogue is looked up."""
+    heard = []
 
-    monkeypatch.setattr(catalogue, "_catalogues", {})  # no catalogue found: robot_msgs is "not installed"
-    monkeypatch.setattr(catalogue, "_discovered", True)
-    catalogue._changed()
-    try:
-        logs = records_of(Twin)
-        assert type(logs[0]).__module__ == "like_keras._std"
-        events = [record for record in logs if record.code]
-        assert [(r.code, r.args, r.level) for r in events] == [
-            ("rezero", {"joint": "14", "deg": "-169.85"}, logging.INFO),
-            ("jtc.collision", {"joint": "W2"}, logging.ERROR)]
-        assert codec.schema_hash(type(logs[0])) == 0xD71A341A91D2D12A  # equal to robot_msgs': either side reads the other
-    finally:
-        monkeypatch.undo()
-        catalogue._changed(discovered=False)
+    class Bare(lk.Component):
+        angle = lk.Out(float)
+
+        def forward(self):
+            self.log.event("rezero", "J14 re-zeroed", joint=14, deg=-169.85)
+            return 1.0
+
+        def log_record(self, record):
+            heard.append((record.getMessage(), record.lk_event_meta))
+
+    assert Bare()() == 1.0
+    assert heard == [("J14 re-zeroed", {"event.code": "rezero", "event.arg.joint": "14", "event.arg.deg": "-169.85"})]

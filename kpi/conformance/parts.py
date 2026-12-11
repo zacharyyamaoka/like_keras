@@ -12,6 +12,8 @@ import json
 import time
 
 import like_keras as lk
+
+from kpi.support.reporting import Reporting, ports
 from robot_msgs.sensor import JointState
 from robot_msgs.std import Header
 
@@ -78,16 +80,18 @@ class LatestSink(_Writes, lk.Component):
         self._write(value=seen(value))
 
 
-class StaleSink(_Writes, lk.Component):
+class StaleSink(Reporting, _Writes, lk.Component):
     value = lk.In(JointState, stale=0.05)
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
     Params = SinkParams
 
     def forward(self, value):
         self._write(value=seen(value))
 
 
-class QueueSink2(_Writes, lk.Component):
+class QueueSink2(Reporting, _Writes, lk.Component):
     value = lk.In(JointState, queue=2)
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
     Params = SinkParams
 
     def forward(self, value):
@@ -199,10 +203,11 @@ class RaiseParams:
     at_step: int = 3
 
 
-class RaiseInForward(lk.Component):
+class RaiseInForward(Reporting, lk.Component):
     """forward raises at step `at_step`: the group deactivates, health error code Exception (§5.7)."""
 
     value = lk.Out(JointState)
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
     Params = RaiseParams
 
     def forward(self):
@@ -210,7 +215,7 @@ class RaiseInForward(lk.Component):
         self._count = count + 1
         if count == self.params.at_step:
             raise ValueError("raised on purpose at step 3 (kpi conformance)")
-        return value(count, self.now())
+        return value(count, self.now()), None, None, None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -221,8 +226,9 @@ class SleepParams:
     sleep_s: float = 0.025
 
 
-class Overrunner(_Writes, lk.Component):
+class Overrunner(Reporting, _Writes, lk.Component):
     """Every `every`-th step takes `sleep_s`, longer than its period: the missed ticks are skipped (§5.2)."""
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
 
     Params = SleepParams
 
@@ -234,6 +240,7 @@ class Overrunner(_Writes, lk.Component):
             time.sleep(self.params.sleep_s)
 
 
-class Talker(lk.Component):
+class Talker(Reporting, lk.Component):
+    log, health, metrics = ports()  # A75: the reference domain's ports (kpi/support/reporting.py)
     def forward(self):
         self.log.info("step")

@@ -6,7 +6,7 @@
     hw.write(command, defines)                                    # into its `command` port; one cycle
 
 So the skills and controllers that talk to a HardwareInterface (robot_skills' homing sequence via run_sequence,
-robot_controllers' hold rung) run unchanged on Milestone 1's path: part -> ``like_keras.part.part_component`` (ports
+robot_controllers' hold rung) run unchanged on Milestone 1's path: part -> ``robot_components.hardware.part_component`` (ports
 frozen at like_keras a96fb59) -> a Deployment. Sim -> real stays one switch: the part's backend.
 
 How a cycle runs. The Deployment places a small host component and the part component on ONE thread at the part's rate,
@@ -23,7 +23,7 @@ WHY defines live here: a ``ServoCommand`` has no define, and a robot_models serv
 are check_comms, reset, identify), so the adapter shifts the encoder the way a board's "set output position" and sim2real's
 MuJoCo backend do: the current reading becomes the defined value, every command points into the same frame.
 
-Kept under this example for now (Milestone 2): it is generic over any servo part and would belong in like_keras.part or
+Kept under this example for now (Milestone 2): it is generic over any servo part and would belong in robot_components.hardware or
 robot_models' adapters once its seam is decided.
 """
 
@@ -38,7 +38,7 @@ from typing import Any
 
 import like_keras as lk
 from driver_moteus import messages
-from like_keras.part import part_component
+from robot_components.hardware import part_component
 from robot_msgs.control import ServoCommand, ServoState
 
 LOST = object()  # the host's word for "the part sent no read this step"

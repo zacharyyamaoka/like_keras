@@ -13,12 +13,12 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import logging
 import math
 import threading
 
 from robot_msgs.control import JointCommandSequence, ServoState
 from robot_msgs.geometry import Point, Pose, Vector3
-from robot_msgs.std import DiagnosticRecord
 from robot_msgs.trajectory import JointTrajectory
 from robot_msgs.vision import BoundingBox3D, Detection3D
 
@@ -30,13 +30,22 @@ from .core import ADDRESS
 
 DONE = threading.Event()
 RESULT: dict = {}
+REFUSED: list[str] = []  # the attach proxy's "write refused: the lease is held by ..." line, when our write was refused
+
+
+class _HearRefusal(logging.Handler):
+    """The attach proxy says a refused write on its log (CONTRACT §4.5). WHY a logging handler, not a health port:
+    like_keras gives the proxy no port of its own (CONTRACT §15 A75); its logger is plain Python logging."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.getMessage().startswith("write refused"):
+            REFUSED.append(record.getMessage())
 
 
 class OneShot(lk.Component):
     """Plans once from the first fresh state, sends it, then sets DONE when the arm has settled."""
 
     state = lk.In(ServoState, stale=0.1)
-    proxy_health = lk.In(DiagnosticRecord, optional=True)  # the attach proxy's health: code LeaseHeld = our write was refused
     jcs = lk.Out(JointCommandSequence)
     jtc = lk.Out(JointTrajectory)  # forward returns (jcs, jtc): several Outs are a tuple in declaration order
 
@@ -49,14 +58,14 @@ class OneShot(lk.Component):
     def activate(self):
         self._sent, self._still_since = None, None
 
-    def forward(self, state, proxy_health=None):
+    def forward(self, state):
         if self._sent is not None:
-            if proxy_health is not None and proxy_health.code == "LeaseHeld":  # WHY: a refused plan must not read as done
-                RESULT.update(plan=self._sent, refused=proxy_health.message or "LeaseHeld")
+            if REFUSED:  # WHY: a refused plan must not read as done
+                RESULT.update(plan=self._sent, refused=REFUSED[0])
                 DONE.set()
                 return None
             # done = the arm settled (no joint over 0.5 deg/s for 0.5 s), at least 1.2 s after sending:
-            # WHY 1.2 s: health is published at 1 Hz, so a LeaseHeld refusal can take up to ~1 s to arrive
+            # WHY 1.2 s: kept from when a refusal came on the proxy's 1 Hz health; it now comes at once, on its log
             if state is None or self.now() < self._sent_at + 1.2:
                 return None
             moving = max(abs(float(v)) for v in state.velocity) > math.radians(0.5)
@@ -96,7 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     s = lk.System(f"script_{arguments.kind}")
     core = s.add(lk.attach(arguments.address), "core")
-    shot = s.add(OneShot(kind=arguments.kind, x=arguments.x, y=arguments.y), "shot", state=core.state, proxy_health=core.health)
+    core.log.addHandler(_HearRefusal())
+    shot = s.add(OneShot(kind=arguments.kind, x=arguments.x, y=arguments.y), "shot", state=core.state)
     s.wire(core, jtc=shot.jtc, jcs=shot.jcs)
     deployment = lk.Deployment(s)
     deployment.place(s.core, hz=100)  # the proxy: sends what is new, publishes what arrived

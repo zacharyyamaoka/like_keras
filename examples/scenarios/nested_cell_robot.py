@@ -86,7 +86,9 @@ class SortingCell(lk.System):
         robot, perception, shift_log = PickRobot(), Perception(), ShiftLog()
         robot_out = robot(perception.o.grasp_target, tick)
         perception_out = perception(robot_out.overhead_image)
-        shift_log.batch_wire(".log", [robot, perception])
+        # WHY only the robot (CONTRACT §15 A75): a log port is a component's own now, and only the robot's sequencer
+        # declares one; perception logs nothing
+        shift_log.batch_wire(".log", [robot])
         return self.SortingCellOut(item_detections=perception_out.item_detections)
 
 

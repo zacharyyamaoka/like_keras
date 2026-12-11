@@ -24,12 +24,16 @@ from like_keras import codec
 from like_keras.attach import DATA, FACILITIES, FACILITY_PORT, HELLO, SUB, WRITE, frame, frames, request
 from like_keras.component import In, Out, message_type
 
+from kpi.support.reporting import Reporting, ports  # A75: a component's log port is its domain's (the ruler's here)
 
-class Talker(lk.Component):
-    """Logs a warning every time a new value arrives."""
+
+class Talker(Reporting, lk.Component):
+    """Logs a warning every time a new value arrives. Its log is a monitor port it declares (A75): lk.facilities
+    carries every component's monitor streams."""
 
     value = In(JointState)
     echo = Out(JointState)
+    log, health, metrics = ports()
 
     def activate(self) -> None:
         self._last = None
@@ -38,7 +42,7 @@ class Talker(lk.Component):
         if value is not None and value is not self._last:
             self._last = value
             self.log.warning("got %s", float(value.position[0]))
-        return value
+        return value, None, None, None
 
 
 @pytest.fixture

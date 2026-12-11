@@ -24,12 +24,15 @@ import like_keras as lk
 from like_keras import record
 from like_keras.data_recorder import OUTSIDE, DataRecorder, Mcap, SystemGraph
 
+from kpi.support.reporting import Reporting, ports  # A75: log, health, metrics are a domain's (the ruler's here)
+
 REPO = pathlib.Path(__file__).resolve().parents[1]
 
 
-class Board(lk.Component):
+class Board(Reporting, lk.Component):
     command = lk.In(ServoCommand, lagged=True)
     state = lk.Out(ServoState)
+    log, health, metrics = ports()
 
     def activate(self):
         self._q = 0.0
@@ -37,18 +40,19 @@ class Board(lk.Component):
     def forward(self, command):
         if command is not None:
             self._q = float(command.position[0])
-        return ServoState(name=("j",), position=np.array([self._q]), velocity=np.array([0.0]))
+        return ServoState(name=("j",), position=np.array([self._q]), velocity=np.array([0.0])), None, None, None
 
 
-class Hold(lk.Component):
+class Hold(Reporting, lk.Component):
     state = lk.In(ServoState)
     command = lk.Out(ServoCommand)
+    log, health, metrics = ports()
 
     def forward(self, state):
         if state is None:
             return None
         self.log.info("holding at %.3f", float(state.position[0]))
-        return ServoCommand(name=("j",), position=np.array([float(state.position[0]) + 0.01]))
+        return ServoCommand(name=("j",), position=np.array([float(state.position[0]) + 0.01])), None, None, None
 
 
 def loop(name: str) -> lk.System:

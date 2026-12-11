@@ -22,7 +22,7 @@ assert os.environ.get("BAM_LANE_NO_DEVICES") == "1", "run through examples/hw_pa
 import robot_models.interfaces as rm  # noqa: E402
 from robot_models.interfaces.conformance import Case, run_case  # noqa: E402
 
-from like_keras import part as lkp  # noqa: E402
+from robot_components import hardware as lkp  # noqa: E402
 
 
 @pytest.fixture(scope="module", params=["mujoco", "analytical"])

@@ -33,7 +33,7 @@ import threading
 import time
 from typing import Any
 
-from like_keras.component import FACILITY_PORTS, Component
+from like_keras.component import Component
 
 OUTSIDE = "outside"  # the node for whatever writes an exposed In or reads an exposed Out: attach clients, scripts
 ATTACH_IMPL = "like_keras:attach"
@@ -103,7 +103,7 @@ class SystemGraph:
         writer: dict[str, str] = {}
         for edge in sheet.get("edges", []):
             source, _, port = edge["src"].rpartition(".")
-            if port in FACILITY_PORTS:
+            if rows.get(source, {}).get("ports", {}).get(port, {}).get("monitor"):  # a monitor stream, not data flow
                 continue
             reader = edge["dst"].rpartition(".")[0]
             readers = ports.setdefault(edge["src"], [])
@@ -112,7 +112,7 @@ class SystemGraph:
                 readers.append(reader)
         for leaf, row in rows.items():  # an Out nobody reads still carries messages (and is recorded)
             for name, spec in row.get("ports", {}).items():
-                if spec.get("dir") == "out" and name not in FACILITY_PORTS:
+                if spec.get("dir") == "out" and not spec.get("monitor"):
                     ports.setdefault(f"{leaf}.{name}", [])
                     writer.setdefault(f"{leaf}.{name}", leaf)
         for name, ref in sheet.get("exposed", {}).items():

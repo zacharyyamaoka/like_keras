@@ -18,18 +18,22 @@ from like_keras.system import port_of
 from robot_msgs.interaction import UserResponse
 from robot_msgs.std import DiagnosticRecord, Header
 
+from kpi.support.reporting import HEALTH, Reporting
 
-class Desk(lk.Component):
-    """Inside the robot: answers each update the company sends it."""
+
+class Desk(Reporting, lk.Component):
+    """Inside the robot: answers each update the company sends it. Its `diagnostics` (A75: its own port; the
+    reference domain fills it) backs the deployment's uplink port of that name."""
 
     updates = lk.In(dict, queue=8)
     user_response = lk.Out(UserResponse)
+    diagnostics = lk.Out(HEALTH, monitor=True)
 
     def forward(self, updates):
         if updates is None:
             return None
         return UserResponse(header=Header(stamp=self.now()), request_id=str(updates["n"]), status="done",
-                            text="applied")
+                            text="applied"), None
 
 
 def robot() -> lk.System:

@@ -1,6 +1,6 @@
 """The hardware interface as a System tree of parts, called by a mind System as one function.
 
-Stands for like_keras.part (`hardware(rd, parts)`, `examples/hw_parts/`): the hardware interface is a System whose
+Stands for robot_components.hardware (`hardware(rd, parts)`, `examples/hw_parts/`): the hardware interface is a System whose
 children are parts, its ports are its parts' ports, and the rest of the robot wires to it like any component (Zach,
 Daily Note 2026-11-29: "we need to be able to wire to each component... like arm_out = hw.arm(...) so we call it just
 like a normal component basically"; "lets call hwi just hw and it should be hw_out"). Here the parts are mocks, not

@@ -14,13 +14,15 @@ import signal
 
 import like_keras as lk
 
+from kpi.support.reporting import reporting_proxy  # A75: the proxy's health is the domain's
+
 from kpi.tasks.arm_cell.planner import PickPlanner
 from kpi.tasks.arm_cell.targets import TARGETS, TargetFile
 
 
 def attached_cell(address: str, targets: str = str(TARGETS), name: str = "planner_cell") -> lk.System:
     s = lk.System(name)
-    arm = s.add(lk.attach(address), "arm")
+    arm = s.add(reporting_proxy(lk.attach(address)), "arm")
     source = s.add(TargetFile(path=targets, repeat=True), "targets")
     planner = s.add(PickPlanner(), "planner", target=source.target, state=arm.state)
     s.wire(arm, trajectory=planner.trajectory)

@@ -27,6 +27,8 @@ from robot_msgs.std import Header
 from robot_msgs.vision import BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose
 
 import like_keras as lk
+
+from examples.log_port import LOG, LogPort
 from like_keras.system import snapshot
 
 DT = 0.02  # s per tick
@@ -220,8 +222,9 @@ class GraspPlanner(lk.Component):
                                                     pre_grasp_width=self.config.open_width_m, object_id=nearest.id))
 
 
-class PickSequencer(lk.Component):
+class PickSequencer(LogPort, lk.Component):
     """The pick as a state machine: hover, descend, close, lift, carry to the bin, open. One stage per State."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Config:

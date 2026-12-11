@@ -6,7 +6,7 @@
 Every part is a stock one: the servo is robot_models' `HardwareInterfaceServo` over sim2real's MuJoCo twin of record or
 its analytical twin (`HardwareInterface.from_robot_description`, the rack twin of record's parameters); the depth
 camera is bam_ws intel_rgbd's `RealSenseDigitalTwin` (D435, MuJoCo cell scene) behind robot_models' `PartBase`, as
-hardware_interface_agent's conformance probe wraps it (15/15 there). like_keras.part wraps them and holds no part logic.
+hardware_interface_agent's conformance probe wraps it (15/15 there). robot_components.hardware wraps them and holds no part logic.
 
 The station description has no arm component yet (its servo hangs off the rack root), so `description()` groups the
 servo under a `pendulum` arm here, as the S002 prototype does: hardware_interface_agent stock change S7.
@@ -30,7 +30,7 @@ from robot_msgs.sensor import CameraSettings
 from robot_msgs.std import Header
 
 import like_keras as lk
-from like_keras import part as lkp
+from robot_components import hardware as lkp
 
 STEP_RAD = math.radians(5.0)  # the driver holds the joint 5 deg past where it found it
 CAMERA_HZ = 10.0  # the D435 twin renders a frame in ~40 ms on this machine

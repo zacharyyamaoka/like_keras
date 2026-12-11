@@ -37,7 +37,7 @@ from typing import Any
 
 HOLD_MAX_S = 30.0  # WHY a cap (report, D's rule): a one-shot may outlive its sender only so long; a session for more
 DEFAULT_TIMEOUT_S = 2.0
-DRY_RUN = (1.0,)  # CommandRequest.args of a dry run (like_keras.part.WRITE_DRY_RUN)
+DRY_RUN = (1.0,)  # CommandRequest.args of a dry run (robot_components.hardware.WRITE_DRY_RUN)
 
 
 class Refused(ValueError):
@@ -99,7 +99,7 @@ def _fmt(value: float) -> str:
 @dataclasses.dataclass(frozen=True)
 class Part:
     """What a line needs to know about its part, all of it in the datasheet's params of the part's component
-    (like_keras.part.PartParams): its name (a servo's joint), contract key, port types and utilities."""
+    (robot_components.hardware.PartParams): its name (a servo's joint), contract key, port types and utilities."""
 
     name: str
     contract: str

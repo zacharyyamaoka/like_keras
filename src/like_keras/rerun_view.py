@@ -109,18 +109,18 @@ class LiveView:
             self.stream.set_time("sim_time", duration=t)
 
     def write(self, topic: str, value, t: float) -> None:
-        port = topic.rpartition(".")[2]
         self._time(t)
-        if port == "health":
+        kind = _record_kind(value)
+        if kind == "health":
             where = getattr(value, "path", "") or topic.rpartition(".")[0]
             self.health[where] = (getattr(value, "level", "ok"), getattr(value, "code", ""))
             return
-        if port == "log":
+        if kind == "log":
             level = LEVELS.get(getattr(value, "level", 20), "INFO")
             text = f"{self.graph.short(getattr(value, 'path', '') or topic.rpartition('.')[0])}: {value.message}"
             self.stream.log("system/log", rr.TextLog(text, level=level))
             return
-        if port == "metrics":
+        if kind == "metrics":
             return
         self._values(topic, value)
         stats = self._stats.get(topic) if hasattr(self, "_stats") else None
@@ -240,3 +240,16 @@ def _columns(raw, names: list[str] | None) -> list[tuple[str, float]]:
 def _text(value) -> str:
     text = repr(value)
     return text if len(text) <= 400 else text[:397] + "..."
+
+
+def _record_kind(value) -> str:
+    """"health", "log" or "metrics" for a health, log or metrics record by its fields, else "". WHY by fields, never
+    by port name (CONTRACT §15 A75): a domain names those ports as it likes (robotics: `diagnostics`)."""
+    fields = {field.name for field in dataclasses.fields(value)} if dataclasses.is_dataclass(value) else set()
+    if {"level", "code", "mode", "path"} <= fields:
+        return "health"
+    if {"level", "message", "path", "tick"} <= fields:
+        return "log"
+    if {"names", "values", "path"} <= fields:
+        return "metrics"
+    return ""

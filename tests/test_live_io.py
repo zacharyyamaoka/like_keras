@@ -962,7 +962,7 @@ def test_i_and_o_still_name_ports_for_wiring(threaded):
     assert ping.i.ball_back == PortRef(ping, "ball_back") == ping.inputs.ball_back == ping.ball_back
     assert ping.o.ball_out == PortRef(ping, "ball_out") and isinstance(ping.o.ball_out, PortRef)
     assert hash(ping.o.ball_out) == hash(PortRef(ping, "ball_out"))
-    assert ping.o._fields == ("ball_out", "log", "health", "metrics") and ping.i._fields == ("ball_back",)
+    assert ping.o._fields == ("ball_out",) and ping.i._fields == ("ball_back",)  # A75: no facility ports
     assert ping.o is ping.outputs, "one object per component: a recipe reads self.o on every line"
     system = lk.System("court")
     system.add(ping, "ping")
@@ -1008,9 +1008,13 @@ class LogTap(lk.Component):
 
 
 def test_print_goes_through_the_components_log_with_the_steps_time(capsys, threaded):
-    """`self.print(...)` is one line on stdout stamped with the step's time, and one record on the `log` port."""
+    """`self.print(...)` is one line on stdout stamped with the step's time, and one line on `self.log`: one record on
+    a `log` port when the component declares one (A75: the ruler's reference domain, kpi/support/reporting.py)."""
+    from kpi.support.reporting import LOG, Reporting
+
     system = lk.System("court")
-    ping = system.add(ping_class(rally, 1, threaded)(), "ping")
+    ping = system.add(ping_class(rally, 1, threaded, log=lk.Out(LOG, monitor=True),
+                                 log_record=Reporting.log_record)(), "ping")
     system.add(Pong(), "pong", ball_in=ping.ball_out)
     system.wire(ping, ball_back=system.pong.ball_back)
     tap = system.add(LogTap(), "tap", record=ping.log)

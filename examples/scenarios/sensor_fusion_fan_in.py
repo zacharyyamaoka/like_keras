@@ -25,6 +25,8 @@ from robot_msgs.std import Header, LogRecord
 from robot_msgs.vision import BoundingBox3D, Detection3D, Detection3DArray, ObjectHypothesis, ObjectHypothesisWithPose
 
 import like_keras as lk
+
+from examples.log_port import LOG, LogPort
 from like_keras.system import snapshot
 
 ITEM = (0.30, 0.05)  # where the item really is, metres in the base frame
@@ -75,8 +77,9 @@ class TwinCamera(lk.Component):
         return self.DetectionsOut(item_detections=Detection3DArray(header=header, detections=(found,)))
 
 
-class ItemFuser(lk.Component):
+class ItemFuser(LogPort, lk.Component):
     """Every camera's latest sighting, weighted by its score and its configured trust, into one item pose."""
+    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     item_detections = lk.In(Detection3DArray, queue=8)  # WHY a queue: each camera's frame counts, none overwritten
 
