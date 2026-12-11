@@ -28,6 +28,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import json
+import logging
 import os
 import selectors
 import socket
@@ -178,6 +179,7 @@ class Server:
         self.names = list(sheet["exposed"])
         self.ports = exposed_ports(sheet)
         self.cached: dict[int, Any] = {}  # port index -> its latest value
+        self.unwired: set[int] = set()  # ports whose value has no wire layout (warned once each; never sent)
         self.news: collections.deque = collections.deque()
         # WHY per exposed input (CONTRACT §15 A36, consumer-019): a planner holding `trajectory` and a guard holding
         # `verdict` are two processes; one lease per socket refused the guard while the planner wrote
@@ -328,8 +330,8 @@ class Server:
             index = self.names.index(name)
             self.cached[index] = value
             readers = [client for client in clients if name in client.subscribed]
-            if readers:
-                data = frame(DATA, struct.pack("<H", index) + codec.lkf(value))
+            data = self._data(index, value) if readers else None
+            if data is not None:
                 for client in readers:
                     self._send(client, data)
         readers = [client for client in clients if FACILITIES in client.subscribed]
@@ -337,6 +339,23 @@ class Server:
             data = frame(DATA, struct.pack("<H", FACILITY_PORT) + codec.lkf(value))
             for client in readers:
                 self._send(client, data)
+
+    def _data(self, index: int, value) -> bytes | None:
+        """A port's DATA frame, or None when its value has no wire layout (CONTRACT §7.1: a bare str, a dict).
+        WHY not raise (2026-12-11, the real D405 owner): this runs on the attach thread; one such port (robot_components'
+        `status = Out(str)`) killed the thread and every client of that owner lost every port. It is skipped and warned
+        once; the other ports keep flowing."""
+        from like_keras import codec
+
+        try:
+            return frame(DATA, struct.pack("<H", index) + codec.lkf(value))
+        except TypeError as error:
+            if index not in self.unwired:
+                self.unwired.add(index)
+                logging.getLogger(__name__).warning(
+                    "attach %s: port %r is not sent: %s has no wire layout (%s)", self.sheet["system"],
+                    self.names[index], type(value).__name__, error)
+            return None
 
     def _clients(self) -> list[_Client]:
         return [key.data for key in self.selector.get_map().values() if isinstance(key.data, _Client)]
@@ -384,8 +403,8 @@ class Server:
             for name in json.loads(payload):
                 client.subscribed.add(name)
                 index = self.names.index(name) if name in self.names else None
-                if index in self.cached:  # the cached latest value, at once
-                    self._send(client, frame(DATA, struct.pack("<H", index) + codec.lkf(self.cached[index])))
+                if index in self.cached and (data := self._data(index, self.cached[index])) is not None:
+                    self._send(client, data)  # the cached latest value, at once
         elif kind == WRITE:
             self._write(client, payload)
         elif kind == LEASE:
