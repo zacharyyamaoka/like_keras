@@ -466,7 +466,7 @@ class Talker(Reporting, lk.Component):
 
     def forward(self):
         self.log.info("tick")
-        return Header(stamp=self.now()), None
+        return Header(stamp=self.now())
 
 
 def test_batch_wire_fans_one_output_of_many_into_one_input_either_order(tmp_path):

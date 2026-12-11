@@ -394,7 +394,7 @@ class BehaviorTree(lk.Component):
 class Skills(LogPort, lk.Component):
     """Calls the pure skill the tree picked and sends its plan out: a JointCommandSequence (jcs) or a JointTrajectory
     (jtc), however complex the skill is inside."""
-    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
+    log = lk.Out(LOG, monitor=True)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
@@ -448,7 +448,7 @@ class Controller(LogPort, lk.Component):
     a compiler here); otherwise that part's Python runs and `language_report` says why. WHY inside the node and not only on the Deployment: the C++ that exists today is the
     controller law, a part of this node, not a whole node (Zach, 2026-11-25: "at the level you do that one line switch
     it needs to be switchable")."""
-    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
+    log = lk.Out(LOG, monitor=True)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Params:

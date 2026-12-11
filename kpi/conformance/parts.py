@@ -215,7 +215,7 @@ class RaiseInForward(Reporting, lk.Component):
         self._count = count + 1
         if count == self.params.at_step:
             raise ValueError("raised on purpose at step 3 (kpi conformance)")
-        return value(count, self.now()), None, None, None
+        return value(count, self.now())
 
 
 @dataclasses.dataclass(frozen=True)

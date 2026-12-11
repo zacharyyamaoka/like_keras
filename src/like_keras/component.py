@@ -413,6 +413,8 @@ class Component:
         cls._lk_ports = ports
         cls._lk_ins = tuple(name for name, port in ports.items() if not port.output)
         cls._lk_outs = tuple(name for name, port in ports.items() if port.output)
+        data = [index for index, name in enumerate(cls._lk_outs) if not ports[name].monitor]
+        cls._lk_data_outs = data[-1] + 1 if data else 0  # the outputs a forward must return (step_values)
         if "Outputs" not in vars(cls) and (cls._lk_ins or cls._lk_outs):  # what update() returns; a System has none
             cls.Outputs = collections.namedtuple(f"{cls.__name__}Outputs", cls._lk_outs)
         if not (dataclasses.is_dataclass(cls.Params) and cls.Params.__dataclass_params__.frozen):
@@ -563,9 +565,8 @@ class Component:
                             f"{', '.join(cls._lk_ins) or 'none'}")
         self._lk_activate_inline()
         self._lk.now = 0.0
-        result, outs = self.forward(**{name: inputs.get(name) for name in cls._lk_ins}), cls._lk_outs
-        values = (result,) if len(outs) == 1 else result if result is not None else (None,) * len(outs)
-        return cls.Outputs(*values)
+        result = self.forward(**{name: inputs.get(name) for name in cls._lk_ins})
+        return cls.Outputs(*step_values(cls, result))
 
     def batch_wire(self, *how: Any) -> None:
         """Fan one named output of many components into one input of this one, inside a block:
@@ -684,6 +685,32 @@ def _fans(member: Component, port: str) -> bool:
     if children is None:
         return False
     return any(port in type(child)._lk_outs or _fans(child, port) for child in children.values())
+
+
+def step_values(cls: type, result: Any) -> tuple:
+    """What a forward returned, as one value per output in declaration order (None: not sent).
+
+    One output: the value itself. Several: a tuple of them. WHY a shorter tuple is allowed (CONTRACT §15 A75): monitor
+    streams (Out(monitor=True): a domain's log, health, metrics) are usually fed by `send`, so when they are declared
+    after the data outputs a forward may return the data outputs alone, and with one data output the bare value; the
+    monitor outputs it leaves out are not sent. A tuple as long as every output is always read as every output."""
+    outs = cls._lk_outs
+    if result is None:
+        return (None,) * len(outs)
+    if len(outs) == 1:
+        return (result,)
+    if isinstance(result, tuple) and len(result) == len(outs):
+        return result
+    data = getattr(cls, "_lk_data_outs", len(outs))
+    if data == 1:
+        return (result,) + (None,) * (len(outs) - 1)
+    if isinstance(result, tuple) and len(result) == data:
+        return result + (None,) * (len(outs) - data)
+    if not isinstance(result, tuple):
+        raise TypeError(f"{cls.__qualname__}.forward returned one value, but it has {len(outs)} outputs "
+                        f"({', '.join(outs)}). Fix: return a tuple, one value (or None) per output")
+    raise TypeError(f"{cls.__qualname__}.forward returned {len(result)} values for its {len(outs)} outputs "
+                    f"({', '.join(outs)}). Fix: one value (or None) per output, in that order")
 
 
 @functools.cache

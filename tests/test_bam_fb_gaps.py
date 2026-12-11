@@ -115,7 +115,7 @@ def test_every_kind_of_step_round_trips_on_its_own(index):
 
 class Talker(LogPort, lk.Component):
     value = lk.Out(Header)
-    log = lk.Out(LOG)  # A75: a component's log port is its own (examples/log_port.py)
+    log = lk.Out(LOG, monitor=True)  # A75: a component's log port is its own (examples/log_port.py)
 
     def activate(self) -> None:
         self.k = 0
@@ -125,7 +125,7 @@ class Talker(LogPort, lk.Component):
         self.log.info("tick %d", self.k)
         if self.k % 3 == 0:
             self.log.warning("every third")
-        return Header(stamp=float(self.k)), None
+        return Header(stamp=float(self.k))
 
 
 class Logger(lk.Component):

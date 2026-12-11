@@ -42,7 +42,7 @@ class Talker(Reporting, lk.Component):
         if value is not None and value is not self._last:
             self._last = value
             self.log.warning("got %s", float(value.position[0]))
-        return value, None, None, None
+        return value
 
 
 @pytest.fixture

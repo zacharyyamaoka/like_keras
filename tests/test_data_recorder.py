@@ -40,7 +40,7 @@ class Board(Reporting, lk.Component):
     def forward(self, command):
         if command is not None:
             self._q = float(command.position[0])
-        return ServoState(name=("j",), position=np.array([self._q]), velocity=np.array([0.0])), None, None, None
+        return ServoState(name=("j",), position=np.array([self._q]), velocity=np.array([0.0]))
 
 
 class Hold(Reporting, lk.Component):
@@ -52,7 +52,7 @@ class Hold(Reporting, lk.Component):
         if state is None:
             return None
         self.log.info("holding at %.3f", float(state.position[0]))
-        return ServoCommand(name=("j",), position=np.array([float(state.position[0]) + 0.01])), None, None, None
+        return ServoCommand(name=("j",), position=np.array([float(state.position[0]) + 0.01]))
 
 
 def loop(name: str) -> lk.System:

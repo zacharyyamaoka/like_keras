@@ -110,7 +110,7 @@ class Scripted(Reporting, lk.Component):
             self.own_health("error", "Braked")  # held ...
         elif at == 5.5:
             raise RuntimeError("forward failed while braked")  # ... until an Exception, which always wins
-        return Header(stamp=self.now()), None
+        return Header(stamp=self.now())
 
 
 class Diagnoses(lk.Component):

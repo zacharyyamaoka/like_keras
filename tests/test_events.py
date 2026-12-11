@@ -38,7 +38,7 @@ class Twin(Reporting, lk.Component):
         if self.steps == 5:
             self.log.event("jtc.collision", "collision on W2", level=logging.ERROR, joint="W2")
         self.log.info("step %d", self.steps)
-        return float(self.steps), None
+        return float(self.steps)
 
 
 class Memory:
@@ -137,7 +137,7 @@ class Quiet(Reporting, lk.Component):
             self.log.event("rezero", level="loud")
         except ValueError as error:
             Quiet.outcome = str(error)
-        return 1.0, None
+        return 1.0
 
 
 def records_of(component_class) -> list:

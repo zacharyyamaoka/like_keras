@@ -129,28 +129,28 @@ class Scripted(LogPort, lk.Component):
 
 class Sensors(Scripted):
     obs = lk.Out(Obs)
-    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
+    log = lk.Out(LOG, monitor=True)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     def forward(self):
-        return self.replay("obs"), None
+        return self.replay("obs")
 
 
 class Actor(Scripted):
     state = lk.In(State, lagged=True)  # WHY lagged: the loop through the world model closes on one thread
     action = lk.Out(Action)
-    log = lk.Out(LOG)
+    log = lk.Out(LOG, monitor=True)
 
     def forward(self, state):
-        return self.replay("action"), None
+        return self.replay("action")
 
 
 class Actuators(Scripted):
     action = lk.In(Action)
     feedback = lk.Out(Feedback)
-    log = lk.Out(LOG)
+    log = lk.Out(LOG, monitor=True)
 
     def forward(self, action):
-        return self.replay("feedback"), None
+        return self.replay("feedback")
 
 
 class Probe(lk.Component):

@@ -79,7 +79,7 @@ class TwinCamera(lk.Component):
 
 class ItemFuser(LogPort, lk.Component):
     """Every camera's latest sighting, weighted by its score and its configured trust, into one item pose."""
-    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
+    log = lk.Out(LOG, monitor=True)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     item_detections = lk.In(Detection3DArray, queue=8)  # WHY a queue: each camera's frame counts, none overwritten
 

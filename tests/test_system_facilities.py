@@ -30,7 +30,7 @@ class Talker(Reporting, lk.Component):
     def forward(self):
         if round(self.now(), 6) == 0.5:
             self.log.info("half a second")
-        return Header(stamp=self.now()), None, None, None
+        return Header(stamp=self.now())
 
 
 class Listener(Reporting, lk.Component):

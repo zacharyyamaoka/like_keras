@@ -54,7 +54,7 @@ class Talker(Reporting, lk.Component):
 
     def forward(self):
         self.log.info("step at %s", self.now())
-        return Header(stamp=self.now()), None, None, None
+        return Header(stamp=self.now())
 
 
 class Keep(lk.Component):

@@ -22,7 +22,7 @@ import types
 from typing import Any
 
 from like_keras.backends import address  # noqa: F401  (part of the backend's surface: describe() prints it)
-from like_keras.component import NATIVE_STREAMS, Component, RuntimeReport, _hook, message_type, path
+from like_keras.component import NATIVE_STREAMS, Component, RuntimeReport, _hook, message_type, path, step_values
 
 NAME = "inproc"
 VERSION = "0.1.0"
@@ -152,8 +152,7 @@ class Box:
         state.durations.append(time.perf_counter() - started)
         state.steps += 1
         if result is not None and self.outs:
-            values = (result,) if len(self.outs) == 1 else result
-            for name, value in zip(self.outs, values, strict=True):
+            for name, value in zip(self.outs, step_values(type(self.component), result), strict=True):
                 if value is not None:  # None is not sent (§4.1)
                     for sink in self.sinks[name]:
                         sink(value, now)

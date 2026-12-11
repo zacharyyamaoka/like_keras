@@ -45,7 +45,7 @@ class Joint(Reporting, lk.Component):
 
     def forward(self):
         self.state.n += 1
-        return float(self.state.n), None
+        return float(self.state.n)
 
 
 class Mind(Reporting, lk.Component):
@@ -65,7 +65,7 @@ class Mind(Reporting, lk.Component):
             return None
         self.state.got.append(updates["n"])
         return UserResponse(header=Header(stamp=self.now()), request_id=str(updates["n"]), status="done",
-                            text="applied"), None
+                            text="applied")
 
 
 class Company(lk.Component):

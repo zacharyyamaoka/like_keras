@@ -3,14 +3,15 @@ its components' log lines on a wire declares the port itself and hears each line
 
     class Sensors(LogPort, lk.Component):
         feedback = lk.In(Feedback)
-        log = lk.Out(LOG)                      # declared here, like any port: the examples' name and type
+        log = lk.Out(LOG, monitor=True)        # declared here, like any port: the examples' name and type
 
         def on_feedback(self, feedback) -> ObsOut:
             self.log.info("saw %.4f", feedback.position)   # goes out on `log` as a std/LogRecord
 
-`self.log` stands for the port in wiring (`logger.batch_wire(".log", [sensors, robot])`). WHY a mixin with no port of
+`self.log` stands for the port in wiring (`logger.batch_wire(".log", [sensors, robot])`). A monitor port declared after
+the data outputs may be left out of what forward returns (like_keras.component.step_values). WHY a mixin with no port of
 its own: a base class's port comes first in a component's output order and would shift what forward returns; the
-component that wants the port declares it, where it can see it. The robotics domain's own version of this is
+component that wants the port declares it, last, where it can see it. The robotics domain's own version of this is
 robot_components.RobotComponent's `log` port.
 """
 
@@ -34,7 +35,7 @@ def log_line(record: logging.LogRecord):
 
 
 class LogPort:
-    """Mixin for an lk.Component that declares `log = lk.Out(LOG)`: every line its `self.log` takes is sent there."""
+    """Mixin for an lk.Component that declares `log = lk.Out(LOG, monitor=True)`: each line `self.log` takes goes there."""
 
     def log_record(self, record: logging.LogRecord) -> None:
         self.send("log", log_line(record))

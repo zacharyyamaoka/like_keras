@@ -48,6 +48,7 @@ from like_keras.component import (
     path,
     site,
     snake,
+    step_values,
     type_name,
     user_site,
 )
@@ -535,7 +536,7 @@ class System(Component):
                     leaf._lk.sinks = held
                 leaf._lk.steps += 1  # a log record's tick, as a placed step counts it
                 names = type(leaf)._lk_outs
-                for port, value in zip(names, (result,) if len(names) == 1 else result or (None,) * len(names)):
+                for port, value in zip(names, step_values(type(leaf), result)):
                     if value is not None:
                         deliver(leaf, port, value)
                 if not queued:

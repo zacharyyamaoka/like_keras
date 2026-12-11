@@ -33,7 +33,7 @@ class Desk(Reporting, lk.Component):
         if updates is None:
             return None
         return UserResponse(header=Header(stamp=self.now()), request_id=str(updates["n"]), status="done",
-                            text="applied"), None
+                            text="applied")
 
 
 def robot() -> lk.System:

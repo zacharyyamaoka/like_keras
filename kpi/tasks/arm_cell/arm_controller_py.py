@@ -57,7 +57,7 @@ class MoteusBusPy(Reporting, lk.Component):
             self.metric("exchange_p95_s", float(np.percentile(self._exchange_s[: min(self._steps, 128)], 95)))
             self.metric("bus_errors", 0.0)
             self.metric("watchdog_lapses", float(self._bus.lapses))
-        return state, None, None, None
+        return state
 
     def deactivate(self):
         self._bus.stop_feeding()  # boards fall into their timeout mode
@@ -82,9 +82,8 @@ class JtcPy(Reporting, lk.Component):
         if trajectory is None:
             self._core.hold_here(state)  # none yet, or retracted (lease lapsed): hold where it is (R5)
         position, velocity, effort = self._core.sample(self.now(), state)
-        return (ServoCommand(name=state.name, position=position, velocity=velocity, feedforward_effort=effort,
-                            state_stamp=state.header.stamp, state_seq=state.seq, header=Header(stamp=self.now())),
-                None, None, None)
+        return ServoCommand(name=state.name, position=position, velocity=velocity, feedforward_effort=effort,
+                            state_stamp=state.header.stamp, state_seq=state.seq, header=Header(stamp=self.now()))
 
 
 def _same_plan(trajectory, seen) -> bool:
@@ -127,8 +126,7 @@ class GuardPy(Reporting, lk.Component):
                               self.params.start_tolerance_rad)
             else:
                 self.log.error("%s: holding at the measured position", "board fault" if event == "fault" else "runaway")
-        return proposed.replace(position=position, velocity=velocity, feedforward_effort=effort, max_effort=cap), \
-            None, None, None
+        return proposed.replace(position=position, velocity=velocity, feedforward_effort=effort, max_effort=cap)
 
 
 def load_config(config: str | os.PathLike | Mapping[str, Any]) -> dict[str, Any]:

@@ -224,7 +224,7 @@ class GraspPlanner(lk.Component):
 
 class PickSequencer(LogPort, lk.Component):
     """The pick as a state machine: hover, descend, close, lift, carry to the bin, open. One stage per State."""
-    log = lk.Out(LOG)  # its log lines, on a port of its own (CONTRACT §15 A75)
+    log = lk.Out(LOG, monitor=True)  # its log lines, on a port of its own (CONTRACT §15 A75)
 
     @dataclasses.dataclass(frozen=True)
     class Config:
