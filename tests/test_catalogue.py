@@ -29,7 +29,10 @@ SRC = REPO / "src" / "like_keras"
 FACILITIES = ("std/Header", "std/LogRecord", "std/DiagnosticRecord", "std/Metrics")
 # The robot adapter: the two modules that put robot_models parts and a robot_msgs HardwareInterface on ports, and
 # the catalogue's built-in robot_msgs adapter (used when robot_msgs declares no entry point).
-ROBOT_ADAPTER = {"part.py", "part_types.py", "hardware_interface.py", "catalogue.py"}  # part_types.py: CONTRACT §15 A71
+ROBOT_ADAPTER = {"part.py", "hardware_interface.py", "catalogue.py"}
+# Never imported by any module of like_keras, the robot adapter included (CONTRACT §15 A73): robot_models and the driver
+# packages depend on like_keras, never the other way.
+NEVER_IMPORTED = ("robot_models", "driver_")
 
 
 def run(code: str, *arguments: str) -> subprocess.CompletedProcess:
@@ -156,6 +159,51 @@ def test_only_the_robot_adapter_imports_robot_packages():
             if any(name.split(".")[0].startswith("robot_") for name in names):
                 found.setdefault(str(path.relative_to(SRC)), node.lineno)
     assert set(found) <= ROBOT_ADAPTER, f"domain-free modules import a robot package: {found}"
+
+
+def imported_roots(source: str) -> set[str]:
+    """Every absolute import's top package in `source`, a lazy one inside a function included (an AST walk), and every
+    string passed to importlib.import_module / __import__."""
+    roots = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            roots.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots.add(node.module.split(".")[0])
+        elif (isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) in
+              ("import_module", "__import__") and node.args and isinstance(node.args[0], ast.Constant)
+              and isinstance(node.args[0].value, str)):
+            roots.add(node.args[0].value.split(".")[0])
+    return roots
+
+
+def never_imported(src: pathlib.Path = SRC) -> dict[str, list[str]]:
+    found = {}
+    for path in sorted(src.rglob("*.py")):
+        bad = sorted(root for root in imported_roots(path.read_text()) if root.startswith(NEVER_IMPORTED))
+        if bad:
+            found[str(path.relative_to(src))] = bad
+    return found
+
+
+# WHY one known exception, pinned exactly: part.py's two lazy `robot_models.interfaces` imports (contract_of,
+# utility_result) predate A73 and leave with part.py itself in A75. Any other file, or a driver_* import anywhere, is red.
+UNTIL_A75 = {"part.py": ["robot_models"]}
+
+
+def test_like_keras_imports_neither_robot_models_nor_a_driver():
+    """CONTRACT §15 A73 (Zach, 2026-12-10: "like_keras 100% shouldn't import robot_models like keras is indepdent
+    package"): no module of src/like_keras imports robot_models or a driver_* package, not even lazily, except
+    part.py's pre-A73 lookup that A75 removes."""
+    assert never_imported() == UNTIL_A75
+
+
+@pytest.mark.parametrize("planted", ["from robot_models.interfaces import CONTRACTS\n",
+                                     "def f():\n    import driver_moteus\n",
+                                     "import importlib\nimportlib.import_module('robot_models.components')\n"])
+def test_the_import_check_goes_red_on_a_planted_import(tmp_path, planted):
+    (tmp_path / "part.py").write_text(planted)
+    assert list(never_imported(tmp_path)) == ["part.py"]
 
 
 def test_material_flow_runs_without_robot_msgs():
