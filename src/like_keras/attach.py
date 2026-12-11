@@ -1,4 +1,5 @@
-"""Attach (CONTRACT §9.3): a running deployment's exposed ports on a unix socket, the IP-camera idea, same host in v0.
+"""Attach (CONTRACT §9.3): a running deployment's exposed ports on a unix socket, the IP-camera idea, and on a TCP
+listener when one is configured (CONTRACT §15 A74: `LK_ATTACH_TCP=127.0.0.1:7447`; the LAN only with an allowlist).
 
     arm = s.add(lk.attach("unix:/run/user/1000/like_keras/arm_controller.sock"), "arm")
     planner = s.add(PickPlanner(), target=targets.target, state=arm.state)   # an exposed Out: subscribed
@@ -60,13 +61,80 @@ def frames(buffer: bytearray):
         yield kind, payload
 
 
+def parse_address(address: str) -> tuple[str, Any]:
+    """`unix:<path>` -> ("unix", path); `tcp:HOST:PORT` (IPv6 as `tcp:[::1]:PORT`) -> ("tcp", (host, port))."""
+    if isinstance(address, str) and address.startswith("unix:") and len(address) > len("unix:"):
+        return "unix", address[len("unix:") :]
+    if isinstance(address, str) and address.startswith("tcp:"):
+        host, _, port = address[len("tcp:") :].rpartition(":")
+        host = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+        if host and port.isdigit() and 0 < int(port) < 65536:
+            return "tcp", (host, int(port))
+    raise ValueError(
+        f"attach address {address!r}: pass the explicit unix:<path> or tcp:HOST:PORT that describe() or `lk ls` "
+        "prints (CONTRACT §9.3: nothing is discovered)"
+    )
+
+
 def socket_path(address: str) -> str:
-    if not isinstance(address, str) or not address.startswith("unix:") or len(address) <= len("unix:"):
-        raise ValueError(
-            f"attach address {address!r}: pass the explicit unix:<path> that describe() or `lk ls` prints "
-            "(CONTRACT §9.3: nothing is discovered)"
-        )
-    return address[len("unix:") :]
+    family, target = parse_address(address)
+    if family != "unix":
+        raise ValueError(f"attach address {address!r}: a unix:<path> is wanted here")
+    return target
+
+
+def connect(address: str, timeout_s: float = 1.0) -> socket.socket:
+    """An open connection to the attach server at `address`, unix or TCP: the same frames either way (A74)."""
+    family, target = parse_address(address)
+    if family == "unix":
+        connection = socket.socket(socket.AF_UNIX)
+        connection.settimeout(timeout_s)
+        connection.connect(target)
+        return connection
+    connection = socket.create_connection(target, timeout=timeout_s)
+    connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # WHY: one small frame is one round trip
+    return connection
+
+
+def tcp_listen(bind: str | None = None, allow: str | None = None) -> dict | None:
+    """The attach server's TCP listener, from `bind` / `allow` (default $LK_ATTACH_TCP / $LK_ATTACH_ALLOW), as the
+    datasheet's `attach` entries: None when no bind is asked for. Refused (ValueError): no port, a wildcard bind
+    (0.0.0.0, ::), a public address, or a LAN address without an allowlist of the peers it serves. WHY these rules
+    (CONTRACT §15 A74): attach has no authentication, and a write moves hardware; loopback is the default, the LAN
+    is opt-in by name, and the internet is never reached this way (a relay or Zenoh is the later step)."""
+    import ipaddress
+
+    bind = os.environ.get("LK_ATTACH_TCP", "") if bind is None else bind
+    allow = os.environ.get("LK_ATTACH_ALLOW", "") if allow is None else allow
+    if not bind:
+        return None
+    host, _, port = bind.rpartition(":")
+    host = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    if not host or not port.isdigit() or not 0 < int(port) < 65536:
+        raise ValueError(f"LK_ATTACH_TCP={bind!r}: name HOST:PORT with an explicit port, e.g. 127.0.0.1:7447")
+    host = "127.0.0.1" if host == "localhost" else host
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        raise ValueError(f"LK_ATTACH_TCP={bind!r}: bind a literal IP address, not a name") from None
+    if ip.is_unspecified:
+        raise ValueError(f"LK_ATTACH_TCP={bind!r}: a wildcard bind serves every network; bind one address")
+    if not (ip.is_loopback or ip.is_private or ip.is_link_local):
+        raise ValueError(f"LK_ATTACH_TCP={bind!r}: {host} is a public address; attach never binds one")
+    networks = [str(ipaddress.ip_network(item.strip(), strict=False)) for item in allow.split(",") if item.strip()]
+    if not ip.is_loopback and not networks:
+        raise ValueError(f"LK_ATTACH_TCP={bind!r}: a LAN bind needs LK_ATTACH_ALLOW, the allowlist of peer networks "
+                         "(e.g. 192.168.1.0/24)")
+    shown = f"[{host}]" if ip.version == 6 else host
+    return {"tcp": f"tcp:{shown}:{int(port)}", **({"tcp_allow": networks} if networks else {})}
+
+
+def allowed(peer: str, networks: list[str]) -> bool:
+    """A TCP peer the listener serves: loopback always, else one inside an allowlisted network."""
+    import ipaddress
+
+    ip = ipaddress.ip_address(peer)
+    return ip.is_loopback or any(ip in ipaddress.ip_network(network) for network in networks)
 
 
 def exposed_ports(sheet: dict) -> dict[str, dict]:
@@ -80,9 +148,7 @@ def exposed_ports(sheet: dict) -> dict[str, dict]:
 
 def request(address: str, timeout_s: float = 1.0) -> tuple[dict, dict, socket.socket]:
     """Connect, say HELLO, ask DESCRIBE: (their hello, the datasheet, the open socket)."""
-    connection = socket.socket(socket.AF_UNIX)
-    connection.settimeout(timeout_s)
-    connection.connect(socket_path(address))
+    connection = connect(address, timeout_s)
     connection.sendall(frame(HELLO, json.dumps({"client": f"pid {os.getpid()}"}).encode()) + frame(DESCRIBE))
     buffer, replies = bytearray(), {}
     while DESCRIBE not in replies:
@@ -141,6 +207,16 @@ class Server:
         os.set_blocking(self.wake_write, False)
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.listener, selectors.EVENT_READ, None)
+        # A74: the same frames on TCP, when the datasheet names a listener (attach.tcp_listen checked the bind)
+        self.tcp, self.tcp_allow = None, list(sheet["attach"].get("tcp_allow", ()))
+        if sheet["attach"].get("tcp"):
+            _, (host, port) = parse_address(sheet["attach"]["tcp"])
+            self.tcp = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
+            self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.tcp.bind((host, port))
+            self.tcp.listen(16)
+            self.tcp.setblocking(False)
+            self.selector.register(self.tcp, selectors.EVENT_READ, "tcp")
         self.selector.register(self.wake_read, selectors.EVENT_READ, "wake")
         self.closed = False
         self.thread = threading.Thread(target=self._loop, name=f"lk-attach-{sheet['system']}", daemon=True)
@@ -172,6 +248,8 @@ class Server:
             if isinstance(key.data, _Client):
                 key.data.connection.close()
         self.listener.close()
+        if self.tcp is not None:
+            self.tcp.close()
         for fd in (self.wake_read, self.wake_write):
             os.close(fd)
         try:
@@ -190,8 +268,8 @@ class Server:
             # groups holding the GIL) woke past a deadline and retracted a holder whose heartbeat or hold was already
             # waiting in its socket; frames that arrived count before the lease is judged silent
             for key, events in self.selector.select(max(0.0, timeout)):
-                if key.data is None:
-                    self._accept()
+                if key.data is None or key.data == "tcp":
+                    self._accept(self.listener if key.data is None else self.tcp)
                 elif key.data == "wake":
                     self._drain_wake()
                 elif events & selectors.EVENT_READ:
@@ -205,11 +283,18 @@ class Server:
                 self._records()
                 next_record += 1.0
 
-    def _accept(self) -> None:
+    def _accept(self, listener: socket.socket) -> None:
         try:
-            connection, _ = self.listener.accept()
+            connection, peer = listener.accept()
         except BlockingIOError:
             return
+        if listener is self.tcp:
+            if not allowed(peer[0], self.tcp_allow):
+                print(f"like_keras attach {self.sheet['system']}: refused {peer[0]}: not in the allowlist",
+                      file=sys.stderr)
+                connection.close()
+                return
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         connection.setblocking(False)
         self.selector.register(connection, selectors.EVENT_READ, _Client(connection))
 
@@ -282,6 +367,7 @@ class Server:
                 "describe": self.sheet["hash"],
                 "address": address(self.sheet["system"]),
                 "hold_max_s": HOLD_MAX_S,
+                **({"tcp": self.sheet["attach"]["tcp"]} if self.sheet["attach"].get("tcp") else {}),
             }
             self._send(client, frame(HELLO, json.dumps(reply).encode()))
         elif kind == DESCRIBE:
@@ -489,7 +575,7 @@ def serve(run) -> Server:
 def attach(address: str, lease_s: float = 0.25) -> Component:
     """A component mirroring a running deployment's exposed ports, reached at `address` (CONTRACT §4.5): an exposed
     In becomes an In you wire into, an exposed Out an Out you subscribe from. Place it in an hz group."""
-    socket_path(address)
+    parse_address(address)
     if not lease_s > 0:
         raise ValueError(f"attach(lease_s={lease_s!r}): a lease is a time in seconds, > 0")
     _, sheet, connection = request(address)

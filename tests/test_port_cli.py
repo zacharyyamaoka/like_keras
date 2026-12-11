@@ -18,9 +18,9 @@ What these tests hold the build to (written before it):
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import json
 import math
-import os
 import socket
 import struct
 import threading
@@ -31,8 +31,6 @@ import pytest
 from robot_msgs.interaction import CommandRequest, UserResponse
 from robot_msgs.sensor import JointState
 from robot_msgs.std import Header
-
-import importlib
 
 import like_keras as lk
 from like_keras import cli, codec
@@ -58,7 +56,7 @@ class Board(lk.Component):
         path: str
 
     def activate(self):
-        self._file, self._step, self._answered = open(self.params.path, "a", encoding="utf-8"), 0, set()
+        self._file, self._step, self._answered = open(self.params.path, "a", encoding="utf-8"), 0, set()  # noqa: SIM115
 
     def forward(self, target, utility_request, set_request):
         self._step += 1
@@ -189,6 +187,15 @@ def test_pub_with_echo_streams_back_on_one_connection(capsys, board):
     assert out[-1]["sent"] >= 5
 
 
+def test_pub_to_a_request_port_fills_a_fresh_request_id(capsys, board):
+    """Added after the frozen commit (a bug found by the latency bench): fire-and-forget at a request type."""
+    first = run(capsys, "pub", board[0], "box.utility_request", "{verb: double, args: [1]}")
+    second = run(capsys, "pub", board[0], "box.utility_request", "{verb: double, args: [1]}")
+    assert first[0] == second[0] == 0, (first, second)
+    ids = [first[1][0]["value"]["request_id"], second[1][0]["value"]["request_id"]]
+    assert all(ids) and ids[0] != ids[1], ids
+
+
 # ---------------------------------------------------------------------------------------------------- echo
 
 
@@ -301,7 +308,7 @@ def test_lease_contention_is_exit_4_naming_the_holder(capsys, board):
     address = board[0]
     holder = socket.socket(socket.AF_UNIX)
     holder.connect(lk_attach.socket_path(address))
-    hello, sheet, _ = lk_attach.request(address)
+    _, sheet, _ = lk_attach.request(address)
     names = list(sheet["exposed"])
     holder.sendall(lk_attach.frame(lk_attach.HELLO, json.dumps({"client": "rival", "lease_s": 0.25}).encode()))
     value = JointState(name=("j1",), position=[9.0], header=Header(stamp=time.time()))

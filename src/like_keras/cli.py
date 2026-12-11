@@ -6,11 +6,17 @@
                         arguments), printed to paste (S1)
     lk send PART LINE   one line typed at one part of a served tree (`arm.j1 pos 10deg --hold 3s`), one JSON reply
     lk attach PART      a session: one line per stdin line, one JSON reply each; holds the write lease while it lives
+    lk pub [ADDRESS] PORT DATA    write any exposed input, ros2-topic-pub style: --once, -r HZ, --times, --for, --hold,
+                                  --echo PORT (stream outputs back on the same connection)
+    lk echo [ADDRESS] PORT        print each value of any exposed output, one JSON object a line: --once, -n, --field
+    lk call [ADDRESS] PORT DATA   write once, print the reply (X_request pairs with X_response; --reply, --timeout)
 
-`send` and `attach` take the address from `--at unix:<path>` or $LK_AT; the line's grammar is like_keras.console's
-(CONTRACT §15 A72, proposed). Exit codes: 0 ok, 2 refused, 3 no gateway or no answer, 4 lease held, 5 stale.
+`send` and `attach` take the address from `--at ADDRESS` or $LK_AT; the line's grammar is like_keras.console's
+(CONTRACT §15 A72). `pub`, `echo` and `call` are like_keras.ports (A74). Exit codes: 0 ok, 2 refused, 3 no gateway or
+no answer, 4 lease held, 5 stale.
 
-ADDRESS is the explicit `unix:<path>` that describe() prints. `lk ls` without one lists the sockets under
+ADDRESS is the explicit `unix:<path>` that describe() prints, or the `tcp:HOST:PORT` of the attach server's TCP
+listener when the deployment was started with $LK_ATTACH_TCP (A74). `lk ls` without one lists the sockets under
 $XDG_RUNTIME_DIR/like_keras as a convenience, never as the source of truth. `lk top` prints plain text, one block a
 second, when its output is not a terminal (Ctrl-C ends it).
 """
@@ -457,7 +463,7 @@ def send(part_path: str, tokens: list[str], at: str | None, lease_s: float = 0.2
     client = None
     try:
         if address is None:
-            raise Answer(NO_ANSWER, refused="no gateway: pass --at unix:<path> or set LK_AT (lk ls lists the sockets)")
+            raise Answer(NO_ANSWER, refused="no gateway: pass --at unix:<path> (or tcp:HOST:PORT) or set LK_AT (lk ls lists the sockets)")
         client = PartClient(address, part_path, who=f"pid {os.getpid()} (lk send)", timeout_s=timeout_s,
                             lease_s=lease_s)
         fields, code = client.run(console.parse(tokens, client.part)), OK
@@ -480,7 +486,7 @@ def session(part_path: str, at: str | None, lease_s: float = 0.25) -> int:
     address = _address(at)
     try:
         if address is None:
-            raise Answer(NO_ANSWER, refused="no gateway: pass --at unix:<path> or set LK_AT (lk ls lists the sockets)")
+            raise Answer(NO_ANSWER, refused="no gateway: pass --at unix:<path> (or tcp:HOST:PORT) or set LK_AT (lk ls lists the sockets)")
         client = PartClient(address, part_path, who=f"pid {os.getpid()} (lk attach)", timeout_s=2.0, lease_s=lease_s)
     except Answer as answer:
         _emit(_reply(answer.code, f"attach {part_path}", address, answer.reply))
@@ -549,8 +555,68 @@ def _split_at(rest: list[str]) -> tuple[list[str], str | None, float]:
     return out, at, lease
 
 
+def port_command(argv: list[str]) -> int:
+    """`lk pub`, `lk echo`, `lk call` (like_keras.ports, CONTRACT §15 A74): one JSON reply, or one object per value."""
+    ports = importlib.import_module("like_keras.ports")
+    command = argv[0]
+    parser = argparse.ArgumentParser(prog=f"lk {command}", description=ports.__doc__.splitlines()[0])
+    parser.add_argument("words", nargs="+", help="[ADDRESS] PORT" + ("" if command == "echo" else " DATA"))
+    parser.add_argument("--at", help="unix:<path> or tcp:HOST:PORT (default $LK_AT)")
+    parser.add_argument("--lease", type=float, default=0.25, help="the write lease, s")
+    if command == "pub":
+        parser.add_argument("--once", action="store_true", help="one write (the default)")
+        parser.add_argument("-r", "--rate", type=float, help="writes per second")
+        parser.add_argument("--times", type=int, help="stop after N writes")
+        parser.add_argument("--for", dest="for_s", type=float, help="stop after S seconds")
+        parser.add_argument("--hold", type=float, help="keep the last value S s after leaving (A72, capped)")
+        parser.add_argument("--echo", action="append", default=[], help="an output to stream back meanwhile")
+        parser.add_argument("--timeout", type=float, default=2.0, help="for the write's acknowledgement, s")
+    elif command == "echo":
+        parser.add_argument("--once", action="store_true", help="one value, then exit")
+        parser.add_argument("-n", type=int, help="N values, then exit")
+        parser.add_argument("--field", help="print one field, dotted (header.stamp, position.0)")
+        parser.add_argument("--timeout", type=float, help="exit 3 without the values in S s (default 5 with -n/--once)")
+    else:
+        parser.add_argument("--reply", help="the output the answer comes on (default: the X_response of X_request)")
+        parser.add_argument("--timeout", type=float, default=2.0, help="for the answer, s")
+    arguments = parser.parse_args(argv[1:])
+    words = list(arguments.words)
+    address = words.pop(0) if words[0].startswith(("unix:", "tcp:")) else _address(arguments.at)
+    wanted = 1 if command == "echo" else 2
+    if len(words) != wanted:
+        parser.error(f"name {'the port' if wanted == 1 else 'the port and its data'}; got {words}")
+    reply: dict = {"at": address, "port": words[0]}
+    client, code = None, OK
+    try:
+        if address is None:
+            raise ports.Answer(NO_ANSWER, refused="no gateway: name ADDRESS, pass --at or set LK_AT (lk ls lists them)")
+        client = ports.PortClient(address, f"pid {os.getpid()} (lk {command})", timeout_s=arguments.timeout or 2.0,
+                                  lease_s=arguments.lease)
+        if command == "echo":
+            count = 1 if arguments.once else arguments.n
+            timeout = arguments.timeout if arguments.timeout is not None else (5.0 if count else None)
+            ports.echo(client, words[0], count=count, pick=arguments.field, timeout_s=timeout)
+            return OK
+        if command == "pub":
+            reply.update(ports.pub(client, words[0], words[1], rate=arguments.rate, times=arguments.times,
+                                   for_s=arguments.for_s, hold_s=arguments.hold, echo=arguments.echo,
+                                   timeout_s=arguments.timeout))
+        else:
+            reply.update(ports.call(client, words[0], words[1], reply_spec=arguments.reply, timeout_s=arguments.timeout))
+    except ports.Answer as answer:
+        reply.update(answer.reply)
+        code = answer.code
+    finally:
+        if client is not None:
+            client.close()
+    _emit({"ok": code == OK, **reply, **({"exit": code} if code != OK else {})})
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] in (["pub"], ["echo"], ["call"]):
+        return port_command(argv)
     # WHY before argparse: a line's own options (--hold, --wait) belong to the line, not to lk
     if argv[:1] in (["send"], ["attach"]) and not {"-h", "--help"} & set(argv):
         words, at, lease = _split_at(argv[1:])
@@ -567,19 +633,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lk", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("ls", help="list a deployment's exposed ports")
-    listing.add_argument("address", nargs="?", help="unix:<path>, as describe() prints it")
+    listing.add_argument("address", nargs="?", help="unix:<path> or tcp:HOST:PORT, as describe() prints it")
     watching = commands.add_parser("top", help="every component's health and metrics, live")
-    watching.add_argument("address", help="unix:<path>, as describe() prints it")
+    watching.add_argument("address", help="unix:<path> or tcp:HOST:PORT, as describe() prints it")
     watching.add_argument("--once", action="store_true", help="print one block and exit")
     stubbing = commands.add_parser("stub", help="print the typed System class for a live System")
     stubbing.add_argument("target", help="MODULE:NAME, a System or a builder taking no arguments")
     sending = commands.add_parser("send", help="one line at one part: lk send arm.j1 pos 10deg --hold 3s")
     sending.add_argument("part", help="the part's path in the served tree, e.g. arm.j1")
     sending.add_argument("line", nargs="*", help="the line (like_keras.console); options --hold <s>, --wait, --timeout")
-    sending.add_argument("--at", help="unix:<path> (default $LK_AT)")
+    sending.add_argument("--at", help="unix:<path> or tcp:HOST:PORT (default $LK_AT)")
     attaching = commands.add_parser("attach", help="a session at one part: one JSON reply per stdin line")
     attaching.add_argument("part", help="the part's path in the served tree, e.g. arm.j1")
-    attaching.add_argument("--at", help="unix:<path> (default $LK_AT)")
+    attaching.add_argument("--at", help="unix:<path> or tcp:HOST:PORT (default $LK_AT)")
+    for command, text in (("pub", "write any exposed input: lk pub [ADDRESS] PORT DATA"),
+                          ("echo", "print each value of any exposed output: lk echo [ADDRESS] PORT"),
+                          ("call", "write once, print the reply: lk call [ADDRESS] PORT DATA")):
+        commands.add_parser(command, help=text, add_help=False)
     arguments = parser.parse_args(argv)
     try:
         if arguments.command == "ls":

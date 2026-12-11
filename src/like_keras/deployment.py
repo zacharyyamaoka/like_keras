@@ -1703,6 +1703,12 @@ def _real_leaves(system: System) -> list[str]:
     return [path(leaf) for leaf in leaves_of(system) if any(mark is False for mark in marks(leaf))]
 
 
+def _attach_module():
+    import importlib
+
+    return importlib.import_module("like_keras.attach")  # the module: the package attribute `attach` is lk.attach
+
+
 def _datasheet(
     plan: Plan,
     backend: ModuleType,
@@ -1789,7 +1795,8 @@ def _datasheet(
             **{name: str(ref) for name, ref in plan.graph.exposed_out.items()},
             **{name: ", ".join(map(str, refs)) for name, refs in plan.graph.exposed_in.items()},
         },
-        "attach": {"socket": backend.address(path(plan.system))},
+        # A74: the TCP listener only when $LK_ATTACH_TCP asks for one (attach.tcp_listen refuses an unsafe bind)
+        "attach": {"socket": backend.address(path(plan.system)), **(_attach_module().tcp_listen() or {})},
         "ignored": [
             f"fifo/cpus of the Python group placed at {group.at}: not applied; a GIL-holding thread at "
             "SCHED_FIFO inverts priorities (CONTRACT D7)"
