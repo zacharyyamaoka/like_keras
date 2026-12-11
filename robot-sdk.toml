@@ -14,32 +14,11 @@ github = "https://github.com/zacharyyamaoka/like_keras"
 pypi = "https://pypi.org/project/like_keras/"
 docs = "https://github.com/zacharyyamaoka/like_keras/blob/main/docs/CONTRACT.md"
 
-# Header, DiagnosticRecord, Metrics, LogRecord travel as records on the wire (codec, in-process backend); no public signature names them.
+# No public signature names a robot_msgs type: since A75 like_keras declares no log, health or metrics port, and the robot
+# adapter (part, hardware_interface) lives in robot_components.
 
-# The attached HardwareInterface backend (src/like_keras/hardware_interface.py, a6201f9): a pipe to an always-on core.
-[[consumes]]
-type = "robot_msgs.control.HardwareInterface"
-symbols = ["like_keras.hardware_interface.serve_hardware_interface"]
-
-[[consumes]]
-type = "robot_msgs.control.JointTable"
-symbols = ["like_keras.hardware_interface.AttachedBackend"]
-
-[[consumes]]
-type = "robot_msgs.control.ServoCommand"
-symbols = ["like_keras.hardware_interface.AttachedBackend.write"]
-
-[[produces]]
-type = "robot_msgs.control.HardwareInterface"
-symbols = ["like_keras.hardware_interface.attached_hardware_interface"]
-
-[[produces]]
-type = "robot_msgs.control.JointTable"
-symbols = ["like_keras.hardware_interface.identity_table"]
-
-[[produces]]
-type = "robot_msgs.control.ServoState"
-symbols = ["like_keras.hardware_interface.AttachedBackend.read"]
+# A75: the attached HardwareInterface backend moved to robot_components (its robot-sdk.toml declares it); like_keras
+# names no robot type in a public signature any more.
 
 # The language line (CONTRACT §15 A68): the parts of this repository that have a C++ side, read by robot_msgs.language
 # (lk.Deployment(..., language="cpp") reaches it through the entry-point group like_keras.implementations).
