@@ -100,3 +100,29 @@ def test_without_the_table_an_image_does_not_survive_the_wire(monkeypatch):
     finally:
         monkeypatch.undo()
         codec.schema.cache_clear(), codec.preimage.cache_clear(), codec.schema_hash.cache_clear()
+
+
+# ---------------------------------------------------------------- size 0 (a camera that has not sent a pixel yet)
+
+
+@pytest.mark.parametrize("shape", [(0, 0, 3), (0, 5, 3), (4, 0, 3)], ids=["0x0", "0xN", "Nx0"])
+def test_an_empty_8_bit_frame_round_trips(shape):
+    sent = Image(data=np.zeros(shape, np.uint8), encoding="rgb8")
+    got = round_trip(sent)
+    assert got.data.dtype == np.uint8 and got.data.shape == shape and got.data.size == 0
+
+
+@pytest.mark.parametrize("encoding, shape", [("mono8", (0, 0)), ("16UC1", (0, 7)), ("32FC1", (3, 0))])
+def test_empty_single_channel_frames_round_trip(encoding, shape):
+    sent = Image(data=np.zeros(shape, ENCODINGS[encoding].dtype), encoding=encoding)
+    got = round_trip(sent)
+    assert got.data.dtype == sent.data.dtype and got.data.shape == shape
+
+
+def test_zero_length_data_and_an_empty_frame_beside_a_full_one():
+    flat = round_trip(Grid("flat", np.zeros(0, np.uint8)))
+    assert flat.cells.shape == (0,) and flat.cells.dtype == np.uint8
+    color = Image(data=np.zeros((0, 0, 3), np.uint8), encoding="rgb8")
+    depth = Image(data=np.arange(6, dtype=np.uint16).reshape(2, 3), encoding="16UC1")
+    got = round_trip(RgbdFrame(color=color, depth=depth))
+    assert got.color.data.shape == (0, 0, 3) and np.array_equal(got.depth.data, depth.data)
