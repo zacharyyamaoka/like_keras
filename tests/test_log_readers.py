@@ -24,13 +24,17 @@ import pytest
 import like_keras as lk
 from kpi.facilities.parts import LogLog
 from kpi.support.lk import backend
+from kpi.support.reporting import LOG, Reporting  # A75: the log port is a domain's (the ruler's reference domain)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build" / "tests-cpp"
 
 
-class LogOnce(lk.Component):
-    """tests/cpp/log_once.cpp in Python: one error line, the first step at least at_s after its first step."""
+class LogOnce(Reporting, lk.Component):
+    """tests/cpp/log_once.cpp in Python: one error line, the first step at least at_s after its first step. Its `log`
+    is its own port since A75 (the C++ box's is the ABI's stream)."""
+
+    log = lk.Out(LOG, monitor=True)
 
     @dataclasses.dataclass(frozen=True)
     class Params:
