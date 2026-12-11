@@ -76,9 +76,33 @@ def _json_member(annotation) -> bool:
             and isinstance(args[0], type) and catalogue.is_message(args[0]))
 
 
+PRIMITIVES = {bool: "b", int: "l", float: "g", str: "u", bytes: "z"}
+"""A port of one of these types carries the bare value (CONTRACT §15 A78): one child `value` of this format. WHY
+(2026-12-11): robot_components declares `status = Out(str)` on every robot component, and the first subscriber to it
+killed the attach server (`schema(str)` -> `dataclasses.fields(str)`: TypeError)."""
+
+
+def wire_type(value) -> type:
+    """The type a value travels as: its class, or for a primitive (a numpy scalar too: np.float64 is a float) the
+    primitive it is. bool before int: True is an int."""
+    kind = type(value)
+    if kind in PRIMITIVES:
+        return kind
+    for primitive in PRIMITIVES:
+        if isinstance(value, primitive):
+            return primitive
+    return kind
+
+
+def _type_label(cls: type) -> str:
+    return getattr(cls, "type_name", None) or f"python:{cls.__module__}.{cls.__qualname__}"
+
+
 @functools.cache
 def schema(cls: type) -> tuple[Node, ...]:
-    """The wire children of a message type, in dataclass field order."""
+    """The wire children of a message type, in dataclass field order; a primitive's one child `value` (A78)."""
+    if cls in PRIMITIVES:
+        return (Node("value", PRIMITIVES[cls]),)
     hints = typing.get_type_hints(cls)
     return tuple(
         _node(cls, field.name, hints[field.name], "sample" in field.metadata) for field in dataclasses.fields(cls)
@@ -124,7 +148,7 @@ def _node(cls: type, name: str, annotation, sample: bool = False) -> Node:
 @functools.cache
 def preimage(cls: type) -> str:
     """`<registry name>|` then `<child>:<format>:<nullable>;` for every child, depth first (CONTRACT §7.1)."""
-    parts = [f"{cls.type_name}|"]
+    parts = [f"{_type_label(cls)}|"]
 
     def walk(nodes: tuple[Node, ...]) -> None:
         for node in nodes:
@@ -147,14 +171,17 @@ def schema_hash(cls: type) -> int:
 def buffers(value) -> list[bytes]:
     """The message's Arrow buffers, depth first: validity, offsets, data, then the children (CONTRACT §7.5)."""
     out: list[bytes] = []
-    _encode(Node("", "+s", children=schema(type(value)), message=type(value)), [value], out)
+    kind = wire_type(value)
+    if kind in PRIMITIVES:  # A78: the bare value, as the one child of a struct
+        value = types.SimpleNamespace(value=kind(value))
+    _encode(Node("", "+s", children=schema(kind), message=kind), [value], out)
     return out
 
 
 def lkf(value) -> bytes:
     """One message as an LKF frame: the Arrow C Data buffers flattened, 8-byte aligned."""
     parts = buffers(value)
-    head = MAGIC + struct.pack(f"<IQq{len(parts)}Q", len(parts), schema_hash(type(value)), 1, *map(len, parts))
+    head = MAGIC + struct.pack(f"<IQq{len(parts)}Q", len(parts), schema_hash(wire_type(value)), 1, *map(len, parts))
     return head + b"".join(part + bytes(-len(part) % 8) for part in parts)
 
 
@@ -197,7 +224,7 @@ def _encode(node: Node, values: list, out: list[bytes]) -> None:
         encoded = [b"" if value is None else text(node, value).encode() for value in values]
         out += [_offsets(map(len, encoded)), b"".join(encoded)]
     elif kind == "z":  # Arrow binary: offsets, then the bytes (a shaped array's data, A76)
-        encoded = [memoryview(b"") if value is None or not value.size else memoryview(value).cast("B") for value in values]
+        encoded = [_raw(value) for value in values]
         out += [_offsets(map(len, encoded)), b"".join(encoded)]
     elif kind == "+l":
         item = node.children[0]
@@ -224,6 +251,15 @@ def _encode(node: Node, values: list, out: list[bytes]) -> None:
         pairs = [pair for row in entries for pair in row]
         _encode(key, [name for name, _ in pairs], out)
         _encode(item, [element for _, element in pairs], out)
+
+
+def _raw(value) -> bytes | memoryview:
+    """A binary child's bytes: a bytes value (a primitive port, A78) as it is, an array's C-order bytes (A76)."""
+    if value is None:
+        return b""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return value
+    return memoryview(value).cast("B") if value.size else b""
 
 
 def _shaped(value) -> types.SimpleNamespace:
@@ -270,7 +306,7 @@ def decode(frame: bytes, cls: type):
     count, hash_value, length = struct.unpack_from("<IQq", frame, 4)
     if hash_value != schema_hash(cls):
         raise ValueError(
-            f"schema hash {hash_value:016x} is not {cls.type_name}'s {schema_hash(cls):016x}: "
+            f"schema hash {hash_value:016x} is not {_type_label(cls)}'s {schema_hash(cls):016x}: "
             "the sender's robot_msgs differs from this one"
         )
     if length == 0:
@@ -281,6 +317,11 @@ def decode(frame: bytes, cls: type):
     for size in sizes:
         parts.append(view[cursor : cursor + size])
         cursor += size + (-size % 8)
+    if cls in PRIMITIVES:  # A78: the struct's validity, then its one child, back as the same type
+        parts = iter(parts)
+        next(parts)
+        value = _decode(schema(cls)[0], 1, parts)[0]
+        return cls(value)
     return _decode(Node("", "+s", children=schema(cls), message=cls), 1, iter(parts))[0]
 
 
