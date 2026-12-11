@@ -11,7 +11,7 @@ The four ways, same rally, Ping and Pong in one group so Ping hits a ball on eve
 
 Three measurements:
 
-1. real time, at 100 Hz and at 1 kHz: like_keras's own numbers for Ping from its `metrics` port (step time, how
+1. real time, at 100 Hz and at 1 kHz: like_keras's own numbers for Ping from its runtime report (step time, how
    late a tick started, ticks missed), `--repeats` runs of `--seconds` each, the four ways interleaved so they share
    the machine's weather;
 2. the logical clock, no sleeping: CPU time per tick of the whole rally, which the machine's load moves far less;
@@ -100,14 +100,19 @@ class Pong(lk.Component):
         return None if ball_in is None else Ball(ball_in.rally + 1)
 
 
-class MetricsTap(lk.Component):
-    """Keeps every record Ping's `metrics` port sends (one a second): like_keras's own account of its steps."""
+class Reports:
+    """Keeps every RuntimeReport the runtime hands Ping (one a second): like_keras's own account of its steps.
 
-    record = lk.In("std/Metrics", queue=64)
+    WHY a hook, not a `metrics` port and a tap (CONTRACT §15 A75): the bare Component has no `metrics` port any more,
+    and declaring one would need a `std/Metrics` catalogue (robot_msgs), which this tool's runner does not install
+    (numpy alone). The report's `numbers` are the very values the metrics facility published (inproc `_report`: steps,
+    step_p50_s, step_p99_s, step_max_s, period_error_p99_s, overruns) on the same whole-second rounds, so the
+    measurement is unchanged; only the third component that used to receive them is gone."""
+
     seen: list = []
 
-    def forward(self, record):
-        type(self).seen.append(dict(zip(record.names, (float(value) for value in record.values), strict=True)))
+    def runtime_report(self, report):
+        Reports.seen.append(dict(report.numbers))
 
 
 STYLES = (("a state machine (today's API)", StateMachine), ("your own yield (the back door)", OwnYield),
@@ -116,24 +121,23 @@ STYLES = (("a state machine (today's API)", StateMachine), ("your own yield (the
 
 def court(ping_class: type, tap: bool) -> lk.System:
     system = lk.System("court")
-    ping = system.add(ping_class(), "ping")
+    # WHY only when tapped: a component that overrides runtime_report is the only one the runtime builds a report for,
+    # so the logical-clock run keeps the untapped class and its cost per tick as before
+    ping = system.add(type(ping_class.__name__, (Reports, ping_class), {})() if tap else ping_class(), "ping")
     pong = system.add(Pong(), "pong", ball_in=ping.ball_out)
     system.wire(ping, ball_back=pong.ball_back)
-    if tap:
-        system.add(MetricsTap(), "tap", record=ping.metrics)
     return system
 
 
 def real_time(ping_class: type, hz: int, seconds: float) -> dict:
-    """One real-time run: what Ping's metrics port said, over the whole seconds of the run."""
-    MetricsTap.seen = []
+    """One real-time run: what the runtime reported of Ping, over the whole seconds of the run."""
+    Reports.seen = []
     system = court(ping_class, tap=True)
     dep = lk.Deployment(system, realtime=True)
     dep.place(system.ping, system.pong, hz=hz)
-    dep.place(system.tap)
     dep.start(until=seconds + 0.5)  # the facilities publish on whole seconds: the record at `seconds` is the last
     dep.stop()
-    windows = [record for record in MetricsTap.seen if not math.isnan(record["step_p50_s"])]
+    windows = [record for record in Reports.seen if not math.isnan(record["step_p50_s"])]
     last = windows[-1]
     return {"steps": int(last["steps"]), "missed": int(last["overruns"]),
             "p50_us": statistics.median(record["step_p50_s"] for record in windows) * 1e6,
@@ -235,7 +239,7 @@ def show(found: dict) -> None:
     print(f"\n{found['label'] or found['host']}, {found['cores']} cores, {found['spinners']} busy processes beside it, "
           f"load average {found['load_before']} before and {found['load_after']} after, Python {found['python']}, "
           f"{found['when']}")
-    print(f"\nReal time, {found['repeats']} runs of {found['seconds']:g} s each, interleaved. From Ping's metrics port.")
+    print(f"\nReal time, {found['repeats']} runs of {found['seconds']:g} s each, interleaved. From Ping's runtime report.")
     print(f"{'how Ping is written':<42}{'rate':>8}{'step median':>13}{'step p99':>10}{'worst step':>12}"
           f"{'tick late p99':>15}  ticks missed")
     for row in found["real_time"]:
