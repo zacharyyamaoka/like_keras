@@ -71,7 +71,11 @@ package = true
 # A61: `uv sync` / `uv run` install the robot catalogue by default, so kpi/ and tests/ (robot types throughout) run as
 # before with robot-msgs no longer a dependency. uv installs the `dev` group unless told `--no-dev`.
 [dependency-groups]
-dev = ["robot-msgs>=0.3.0"]
+# WHY a git pin, not PyPI (A75, 2026-12-10): the std/* catalogue (std/LogRecord, std/Metrics, ...) now reaches like_keras
+# only through robot_msgs' own `like_keras.catalogues` entry point, which PyPI's robot-msgs 0.3.2 predates (the deleted
+# like_keras._std used to supply those types). CI syncs with --no-sources, so it reads this spec; robot_msgs is public,
+# so no token. The dev box still uses the path source below. Move the SHA when robot_msgs' catalogue changes.
+dev = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@6c295f4b61cc0dc373960af5de4d894e56c36d33"]
 
 [tool.uv.sources]
 # WHY a path source, as /home/bam/robot_controllers does: robot_msgs changes land on its main (the facility types
