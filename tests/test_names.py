@@ -1,4 +1,4 @@
-"""CONTRACT §15 A76: name ownership for any deployment (robot_drivers PEP 0006). Holding a name is an flock on
+"""CONTRACT §15 A77: name ownership for any deployment (robot_drivers PEP 0006). Holding a name is an flock on
 `<name>.lock` for the process's life plus serving `<name>.sock`; a replace request hands it over; the replaced owner
 waits in line and takes it back; a name may hold `:`. Real processes (tests/names_support/owner.py), real sockets.
 

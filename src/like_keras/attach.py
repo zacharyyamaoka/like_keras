@@ -189,17 +189,21 @@ class Server:
         self.rates = {leaf: group["hz"] for group in sheet["groups"] for leaf in group["order"]}
         self.path = socket_path(sheet["attach"]["socket"])
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        if os.path.exists(self.path):
-            probe = socket.socket(socket.AF_UNIX)
-            try:
-                probe.connect(self.path)
-                raise RuntimeError(f"{self.path} is served by another running deployment named {sheet['system']!r}")
-            except (ConnectionRefusedError, FileNotFoundError):
-                os.unlink(self.path)  # a dead deployment's socket
-            finally:
-                probe.close()
+        # CONTRACT §15 A77: the name's lock, not "connect, and unlink a dead socket" (two starters raced through that);
+        # the holder alone unlinks a leftover socket (names.Name took care of it), so bind cannot meet another's file
+        from like_keras import names
+
+        self.name, self._own_name = names.take_for_socket(self.path, sheet["system"])
+        self.replacing: dict | None = None  # the replace request this socket is handing over for, once asked
         self.listener = socket.socket(socket.AF_UNIX)
-        self.listener.bind(self.path)
+        try:
+            self.listener.bind(self.path)
+        except BaseException:
+            self.listener.close()
+            self.name.serving = False
+            if self._own_name:
+                self.name.release()
+            raise
         self.listener.listen(16)
         self.listener.setblocking(False)
         self.wake_read, self.wake_write = os.pipe()
@@ -256,6 +260,9 @@ class Server:
             os.unlink(self.path)
         except FileNotFoundError:
             pass
+        self.name.serving = False
+        if self._own_name:
+            self.name.release()  # after the unlink: whoever takes the name next finds no file of ours
 
     # ------------------------------------------------------------ the I/O thread
 
@@ -354,8 +361,6 @@ class Server:
                 return
 
     def _handle(self, client: _Client, kind: int, payload: bytes) -> None:
-        from like_keras.backends import address
-
         if kind == HELLO:
             hello = json.loads(payload or b"{}")
             client.name, client.lease_s = str(hello.get("client", "?")), float(hello.get("lease_s", 0.25))
@@ -365,7 +370,8 @@ class Server:
                 "system": self.sheet["system"],
                 "backend": self.sheet["backend"],
                 "describe": self.sheet["hash"],
-                "address": address(self.sheet["system"]),
+                "address": self.sheet["attach"]["socket"],  # A77: the name it serves under, the system's by default
+                "pid": os.getpid(),
                 "hold_max_s": HOLD_MAX_S,
                 **({"tcp": self.sheet["attach"]["tcp"]} if self.sheet["attach"].get("tcp") else {}),
             }
@@ -387,15 +393,46 @@ class Server:
                 self._hold(client, float(json.loads(payload)["hold_s"]))
             self._write(client, None)
         elif kind == CONTROL:
-            self._send(
-                client, frame(REFUSED, json.dumps({"reason": "CONTROL is not served in v0", "holder": None}).encode())
-            )
+            self._control(client, payload)
+
+    def _control(self, client: _Client, payload: bytes) -> None:
+        """CONTROL {"replace": true, "by": ...} (CONTRACT §15 A77): hand the name over. Every write lease is dropped
+        now (each holder reads REFUSED "replaced", not silence) and later writes are refused; the owner (names.own)
+        stops the deployment and releases the name. Refused when this deployment was not started through names.own."""
+        from like_keras import names
+
+        request = names.replace_request(payload)
+        if not request.get("replace"):
+            self._send(client, frame(REFUSED, json.dumps({"reason": "CONTROL serves only {\"replace\": true}",
+                                                          "holder": None}).encode()))
+            return
+        if self.name.on_replace is None:
+            self._send(client, frame(REFUSED, json.dumps({
+                "reason": f"{self.sheet['system']} was started as a plain deployment, which cannot hand its name over; "
+                          "start it through like_keras.names.own to make it replaceable", "holder": None}).encode()))
+            return
+        by = str(request.get("by") or client.name)
+        self.replacing = request
+        self._log(f"name handed over to {by}: every lease is dropped")
+        for name, (holder, _) in list(self.leases.items()):
+            if not holder.gone:
+                self._send(holder, frame(REFUSED, json.dumps({"reason": f"replaced by {by}: reconnect and write again",
+                                                              "holder": by, "port": name}).encode()))
+            self._retract(name)
+        self._send(client, frame(CONTROL, json.dumps({"replacing": True, "pid": os.getpid()}).encode()))
+        self.name.on_replace(request)
 
     def _write(self, client: _Client, payload: bytes | None) -> None:
         from like_keras import codec
         from like_keras.component import message_type
 
         name = None
+        if self.replacing is not None:  # A77: handing the name over; nothing more is written here
+            if payload is not None:
+                by = self.replacing.get("by")
+                self._send(client, frame(REFUSED, json.dumps({"reason": f"replaced by {by}: reconnect and write again",
+                                                              "holder": by}).encode()))
+            return
         if payload is not None:
             (index,) = struct.unpack_from("<H", payload)
             name = self.names[index] if index < len(self.names) else None

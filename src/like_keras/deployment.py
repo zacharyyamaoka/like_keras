@@ -615,7 +615,7 @@ class Deployment(System):
             )
         plan = Plan(self._system, groups, found, crossing, recordings, self._realtime, shipped=tuple(self._shipped))
         plan.datasheet = _datasheet(plan, backend, None if self._binds is None else self._bound_by, self._world(),
-                                    self._asked)
+                                    self._asked, self.__dict__.get("_lk_name"))
         plan.datasheet["shipped"] = list(self._shipped)
         return plan
 
@@ -1723,6 +1723,7 @@ def _datasheet(
     bound: dict[int, dict[str, str]] | None = None,
     world: dict[str, Any] | None = None,
     asked: dict[int, dict[str, str]] | None = None,
+    name: str | None = None,
 ) -> dict[str, Any]:
     group_of = {id(leaf): group for group in plan.groups for leaf in group.leaves}
 
@@ -1804,7 +1805,9 @@ def _datasheet(
             **{name: ", ".join(map(str, refs)) for name, refs in plan.graph.exposed_in.items()},
         },
         # A74: the TCP listener only when $LK_ATTACH_TCP asks for one (attach.tcp_listen refuses an unsafe bind)
-        "attach": {"socket": backend.address(path(plan.system)), **(_attach_module().tcp_listen() or {})},
+        # A77: served under a held name (like_keras.names.own / serve_as) instead of the system's, when given
+        "attach": {"socket": backend.address(name or path(plan.system)), **(_attach_module().tcp_listen() or {}),
+                   **({"name": name} if name else {})},
         "ignored": [
             f"fifo/cpus of the Python group placed at {group.at}: not applied; a GIL-holding thread at "
             "SCHED_FIFO inverts priorities (CONTRACT D7)"
