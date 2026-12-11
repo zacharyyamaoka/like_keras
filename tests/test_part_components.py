@@ -37,7 +37,10 @@ import pytest
 
 os.environ.setdefault("BAM_LANE_NO_DEVICES", "1")
 ROBOT_MODELS = pathlib.Path(os.environ.get("ROBOT_MODELS_SRC", pathlib.Path.home() / "robot_models"))
-for extra in (ROBOT_MODELS / "src", ROBOT_MODELS / "tests"):
+# WHY robot_drivers too (robot_drivers PEP 0001, 2026-12-10): the part outsides moved there; robot_models.interfaces'
+# outside names are aliases of it.
+ROBOT_DRIVERS = pathlib.Path(os.environ.get("ROBOT_DRIVERS_SRC", pathlib.Path.home() / "robot_drivers"))
+for extra in (ROBOT_MODELS / "src", ROBOT_MODELS / "tests", ROBOT_DRIVERS / "src", ROBOT_DRIVERS / "tests"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 

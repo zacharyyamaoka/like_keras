@@ -34,8 +34,11 @@ import pytest
 
 os.environ.setdefault("BAM_LANE_NO_DEVICES", "1")
 ROBOT_MODELS = pathlib.Path(os.environ.get("ROBOT_MODELS_SRC", pathlib.Path.home() / "robot_models"))
-if str(ROBOT_MODELS / "src") not in sys.path:
-    sys.path.insert(0, str(ROBOT_MODELS / "src"))
+# WHY robot_drivers too (robot_drivers PEP 0001, 2026-12-10): the part outsides moved there from robot_models.
+ROBOT_DRIVERS = pathlib.Path(os.environ.get("ROBOT_DRIVERS_SRC", pathlib.Path.home() / "robot_drivers"))
+for extra in (ROBOT_MODELS / "src", ROBOT_DRIVERS / "src"):
+    if str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))
 
 import robot_models.interfaces as rm  # noqa: E402
 from robot_msgs.control import ServoCommand  # noqa: E402
@@ -107,7 +110,7 @@ def send(capsys, address: str, *line: str) -> tuple[int, dict]:
 
 
 def lk(*arguments: str, **kwargs) -> subprocess.Popen:
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), str(ROBOT_MODELS / "src")])}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), str(ROBOT_MODELS / "src"), str(ROBOT_DRIVERS / "src")])}
     return subprocess.Popen([sys.executable, "-m", "like_keras.cli", *arguments], env=env, text=True,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
 
