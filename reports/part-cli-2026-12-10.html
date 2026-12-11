@@ -100,6 +100,12 @@ ul.tight{margin:6px 0;padding-left:20px}ul.tight li{margin:3px 0}
 <main>
 <button class="themebtn" id="themebtn" type="button">Theme: auto</button>
 <h1>Typing commands at robot parts, through like_keras</h1>
+<div style="border:1px solid #2e9d5b;border-left:4px solid #2e9d5b;border-radius:6px;padding:10px 14px;margin:10px 0">
+<b>Update, same day: C + D's hold rule landed</b> on like_keras main @ <code>8e3b462</code> (CONTRACT §15 A72, accepted).
+<code>lk send &lt;part&gt; &lt;verb&gt; ...</code> for one line, <code>lk attach &lt;part&gt;</code> for a session (one JSON reply per stdin line),
+<code>--hold</code> capped at 30 s, refusals answered with exit 2, and a part whose writer leaves now holds at its measured position.
+Tested on twins only (34 tests); never run on CAN 11. Not built yet: stop-for-anyone through a lease, session signal generators, a gimbal verb set.
+The rest of this page is the proposal set as written before the pick.</div>
 <div class="sub">Five proposals · like_keras · 2026-12-10 · for RobotDx's Command tab and for agents in a shell · proposals only, no code changed</div>
 
 <div class="verdict">
