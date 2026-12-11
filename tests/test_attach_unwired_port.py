@@ -1,4 +1,5 @@
-"""An output whose value has no wire layout (CONTRACT §7.1: a bare `str`) must not kill the attach socket.
+"""An output whose value has no wire layout (CONTRACT §7.1; since A78 primitives travel, so: an opaque object) must not
+kill the attach socket.
 
     env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras --extra test pytest -q tests/test_attach_unwired_port.py
 
@@ -25,13 +26,17 @@ from like_keras.attach import DATA, SUB, frame, frames, request
 from like_keras.component import In, Out
 
 
+class Opaque:
+    """No wire layout: not a message, not a primitive (A78), not an array."""
+
+
 class Mixed(lk.Component):
     value = In(JointState, optional=True)
-    status = Out(str)
+    status = Out(object)
     echo = Out(JointState)
 
     def forward(self, value):
-        return "operational", JointState(name=("v",), position=[2.5])
+        return Opaque(), JointState(name=("v",), position=[2.5])
 
 
 @pytest.fixture
@@ -57,7 +62,7 @@ def echoes(connection: socket.socket, index: int, seconds: float) -> int:
     return count
 
 
-def test_a_str_port_is_skipped_and_the_other_ports_keep_flowing(runtime_dir, caplog):
+def test_an_unwired_port_is_skipped_and_the_other_ports_keep_flowing(runtime_dir, caplog):
     name = f"unwired_{os.getpid()}"
     s = lk.System(name)
     s.add(Mixed(), "box")
