@@ -55,6 +55,15 @@ class Node:
     # step, a Command, a Delay or a Condition, each nesting unions and a trajectory) has no one Arrow layout; it goes
     # as the utf8 JSON its catalogue's own to_dict / from_dict round-trip writes (robot_msgs'), telling the kinds apart by "_type".
     json: bool = False
+    # WHY a shaped array (CONTRACT §15 A76): a field its catalogue lists in `shaped_arrays` (robot_msgs Image.data)
+    # keeps its own dtype and shape, which the annotation does not say. It travels as a struct of three children:
+    # `dtype` (utf8, numpy's dtype string: "|u1", "<u2", "<f4"), `shape` (a list of int64) and `data` (Arrow binary
+    # "z": the C-order bytes). Before, it went as a flat float64 list and came back a dtype and shape the type refuses.
+    shaped: bool = False
+
+
+SHAPED = (Node("dtype", "u"), Node("shape", "+l", children=(Node("item", "l"),)), Node("data", "z"))
+"""The children of a shaped array (A76)."""
 
 
 def _json_member(annotation) -> bool:
@@ -87,6 +96,8 @@ def _node(cls: type, name: str, annotation, sample: bool = False) -> Node:
     scalar = {float: "g", int: "l", bool: "b", str: "u"}.get(annotation)
     if scalar or origin is typing.Literal:
         return Node(name, scalar or "u", nullable)
+    if annotation is np.ndarray and catalogue.shaped_array(cls, name):
+        return Node(name, "+s", nullable, SHAPED, shaped=True)
     if annotation is np.ndarray:
         item = "l" if catalogue.int64_array(cls, name) else "g"  # the catalogue's table (ServoState.fault)
         return Node(name, "+l", nullable, (Node("item", item),), sample=sample)
@@ -168,7 +179,7 @@ def _zero(node: Node):
         return types.SimpleNamespace(
             **{child.name: None if child.nullable else _zero(child) for child in node.children}
         )
-    return {"g": 0.0, "l": 0, "b": False, "u": "", "+l": (), "+m": {}}[node.format]
+    return {"g": 0.0, "l": 0, "b": False, "u": "", "z": b"", "+l": (), "+m": {}}[node.format]
 
 
 def _encode(node: Node, values: list, out: list[bytes]) -> None:
@@ -185,6 +196,9 @@ def _encode(node: Node, values: list, out: list[bytes]) -> None:
     elif kind == "u":
         encoded = [b"" if value is None else text(node, value).encode() for value in values]
         out += [_offsets(map(len, encoded)), b"".join(encoded)]
+    elif kind == "z":  # Arrow binary: offsets, then the bytes (a shaped array's data, A76)
+        encoded = [memoryview(b"") if value is None or not value.size else memoryview(value).cast("B") for value in values]
+        out += [_offsets(map(len, encoded)), b"".join(encoded)]
     elif kind == "+l":
         item = node.children[0]
         rows = [() if value is None else value for value in values]
@@ -195,6 +209,8 @@ def _encode(node: Node, values: list, out: list[bytes]) -> None:
             out.append(_offsets(map(len, rows)))
             _encode(item, [element for row in rows for element in row], out)
     elif kind == "+s":
+        if node.shaped:
+            values = [None if value is None else _shaped(value) for value in values]
         for child in node.children:
             column = [
                 getattr(value, child.name) if value is not None else None if child.nullable else _zero(child)
@@ -208,6 +224,19 @@ def _encode(node: Node, values: list, out: list[bytes]) -> None:
         pairs = [pair for row in entries for pair in row]
         _encode(key, [name for name, _ in pairs], out)
         _encode(item, [element for _, element in pairs], out)
+
+
+def _shaped(value) -> types.SimpleNamespace:
+    """A shaped array's three children (A76): its dtype string, its shape and its C-order bytes (no copy when it is
+    already contiguous)."""
+    array = np.ascontiguousarray(value)
+    return types.SimpleNamespace(dtype=array.dtype.str, shape=array.shape, data=array)
+
+
+def _unshaped(row, adopt):
+    """The array a shaped row carries, a read-only view into the frame handed to the catalogue's `adopt`."""
+    array = np.frombuffer(row.data, np.dtype(row.dtype)).reshape(tuple(int(size) for size in row.shape))
+    return adopt(array) if adopt is not None else array
 
 
 def text(node: Node, value) -> str:
@@ -272,6 +301,9 @@ def _decode(node: Node, length: int, parts, adopt=None) -> list:
         column = [data[offsets[i] : offsets[i + 1]].decode() for i in range(length)]
         if node.json:
             column = [untext(value) if _valid(validity, i) else None for i, value in enumerate(column)]
+    elif kind == "z":
+        offsets, data = np.frombuffer(next(parts), "<i4").tolist(), next(parts)
+        column = [data[offsets[i] : offsets[i + 1]] for i in range(length)]
     elif kind == "+l":
         offsets, item = np.frombuffer(next(parts), "<i4").tolist(), node.children[0]
         if item.format in NUMBER:
@@ -289,6 +321,14 @@ def _decode(node: Node, length: int, parts, adopt=None) -> list:
         keys, items = _decode(key, offsets[-1], parts), _decode(item, offsets[-1], parts, adopt)
         column = [
             dict(zip(keys[offsets[i] : offsets[i + 1]], items[offsets[i] : offsets[i + 1]], strict=True))
+            for i in range(length)
+        ]
+    elif node.shaped:
+        fields = {child.name: _decode(child, length, parts) for child in node.children}
+        column = [
+            _unshaped(types.SimpleNamespace(**{name: values[i] for name, values in fields.items()}), adopt)
+            if _valid(validity, i)
+            else None
             for i in range(length)
         ]
     else:

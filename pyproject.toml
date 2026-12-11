@@ -75,7 +75,8 @@ package = true
 # only through robot_msgs' own `like_keras.catalogues` entry point, which PyPI's robot-msgs 0.3.2 predates (the deleted
 # like_keras._std used to supply those types). CI syncs with --no-sources, so it reads this spec; robot_msgs is public,
 # so no token. The dev box still uses the path source below. Move the SHA when robot_msgs' catalogue changes.
-dev = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@6c295f4b61cc0dc373960af5de4d894e56c36d33"]
+# 16db5a1 (2026-12-11): Image.data in shaped_arrays (A76).
+dev = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@16db5a1c817b10f2a5129d770f966b1af6457bb2"]
 
 [tool.uv.sources]
 # WHY a path source, as /home/bam/robot_controllers does: robot_msgs changes land on its main (the facility types

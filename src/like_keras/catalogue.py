@@ -23,7 +23,8 @@ A catalogue is found in one of three ways:
        "base": the class every message subclasses (or "owns": callable(class) -> bool),
        "to_dict": callable(message) -> dict with "_type", "from_dict": callable(dict) -> message,
        "adopt": callable(numpy array) -> the array the package keeps without a copy,
-       "int64_arrays": [(registry name, field), ...]}       # every key but name and types is optional
+       "int64_arrays": [(registry name, field), ...],       # every key but name and types is optional
+       "shaped_arrays": [(registry name, field), ...]}      # arrays kept in their own dtype and shape (A76)
 
 WHY no built-in robot_msgs adapter and no std/* copies any more (CONTRACT §15 A75; Zach, 2026-12-10: "like keras should
 not depend on robot_msgs!!!"): robot_msgs is found through its own entry point like any catalogue, and like_keras
@@ -61,6 +62,7 @@ class Catalogue:
         from_dict: Callable[[dict], Any] | None = None,
         adopt: Callable[[Any], Any] = _same,
         int64_arrays: Iterable[tuple[str, str]] = (),
+        shaped_arrays: Iterable[tuple[str, str]] = (),
     ) -> None:
         self.name, self.version = name, str(version)
         self._declared: dict[str, type] = {}
@@ -69,6 +71,10 @@ class Catalogue:
         # WHY a table: a field annotated as a plain array that the type keeps as int64 would go on the wire as
         # float64 from the annotation alone (docs/friction/contract-002.md, item 5).
         self.int64_arrays = frozenset(tuple(pair) for pair in int64_arrays)
+        # WHY a second table (CONTRACT §15 A76): an array whose dtype and shape are the message's own (robot_msgs
+        # Image.data: uint8 / uint16 / float32, (H, W) or (H, W, C)) cannot travel as a flat float64 list; it travels
+        # with its dtype, shape and raw bytes.
+        self.shaped_arrays = frozenset(tuple(pair) for pair in shaped_arrays)
 
     @classmethod
     def of(cls, spec, name: str | None = None) -> Catalogue:
@@ -84,7 +90,7 @@ class Catalogue:
         owns = spec.get("owns") or (base and (lambda kind: isinstance(kind, type) and issubclass(kind, base)))
         return cls(spec.get("name") or name, spec.get("version", "0"), types=spec["types"], owns=owns or None,
                    to_dict=spec.get("to_dict"), from_dict=spec.get("from_dict"), adopt=spec.get("adopt") or _same,
-                   int64_arrays=spec.get("int64_arrays", ()))
+                   int64_arrays=spec.get("int64_arrays", ()), shaped_arrays=spec.get("shaped_arrays", ()))
 
     def message(self, type_name: str) -> Callable[[type], type]:
         """Declare a dataclass as this catalogue's message `type_name` (`<domain>/<Name>`); the class is returned
@@ -271,6 +277,12 @@ def adopter(kind: type) -> Callable[[Any], Any]:
 def int64_array(kind: type, field: str) -> bool:
     found = owner(kind)
     return found is not None and (kind.type_name, field) in found.int64_arrays
+
+
+def shaped_array(kind: type, field: str) -> bool:
+    """True for an array field its catalogue keeps in its own dtype and shape (A76: robot_msgs Image.data)."""
+    found = owner(kind)
+    return found is not None and (kind.type_name, field) in found.shaped_arrays
 
 
 def _owner_of(kind: type) -> Catalogue:
