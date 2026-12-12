@@ -2,6 +2,11 @@
 recorder drawing the boxes and ports in Rerun, each port lighting up with its count and rate as messages fire.
 
     bash /home/bam/like_keras/examples/pendulum/live_graph.sh                 # then open the printed web address
+    bash /home/bam/like_keras/examples/pendulum/live_graph.sh --live foxglove # then open the printed Foxglove link
+
+`--live` picks the live backend(s) behind the one data recorder: `DataRecorder(Rerun(web_port=...))`,
+`DataRecorder(Foxglove(port=...))`, or both. Foxglove is lazy: a port no Foxglove client subscribes to is never
+converted or sent (Zach, 2026-12-11), so leaving it up costs about nothing while nobody watches.
 
 No hardware: the bus is `bind="twin"` (a damped pendulum behind a moteus-like PD). Nothing here imports rerun: the
 recorder's Rerun backend does, behind the deployment's recorder slot (the data recorder rule, .claude/feedback.md).
@@ -22,7 +27,7 @@ from robot_msgs.trajectory import JointTrajectory
 import like_keras as lk
 from examples.pendulum import plans
 from examples.pendulum.core import controller
-from like_keras.data_recorder import DataRecorder, Mcap, Rerun
+from like_keras.data_recorder import DataRecorder, Foxglove, Mcap, Rerun
 
 NAME = "pendulum_live"
 
@@ -81,14 +86,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seconds", type=float, default=0.0, help="stop after this long (0: until Ctrl-C)")
     parser.add_argument("--save", default="", help="also write the Rerun stream to this .rrd")
     parser.add_argument("--mcap", default="", help="also record every port to this .mcap (the same messages)")
+    parser.add_argument("--live", choices=("rerun", "foxglove", "both"), default="rerun", help="the live backend(s)")
+    parser.add_argument("--foxglove-port", type=int, default=8765, help="Foxglove WebSocket port (0: a free one)")
     arguments = parser.parse_args(argv)
-    rerun = Rerun(web_port=arguments.web_port, grpc_port=arguments.grpc_port, save=arguments.save or None,
-                  application_id="lk_pendulum_live", recording_id="pendulum-live-graph")
-    backends = [rerun] + ([Mcap(arguments.mcap)] if arguments.mcap else [])
+    backends = []
+    rerun = foxglove = None
+    if arguments.live in ("rerun", "both"):
+        rerun = Rerun(web_port=arguments.web_port, grpc_port=arguments.grpc_port, save=arguments.save or None,
+                      application_id="lk_pendulum_live", recording_id="pendulum-live-graph")
+        backends.append(rerun)
+    if arguments.live in ("foxglove", "both"):
+        foxglove = Foxglove(port=arguments.foxglove_port or None)
+        backends.append(foxglove)
+    backends += [Mcap(arguments.mcap)] if arguments.mcap else []
     s = system(arguments.every_s)
     deployment = deployment_for(s, DataRecorder(*backends))
     deployment.start()
-    print(json.dumps({"ready": True, "web": rerun.url, "attach": deployment.describe().get("attach"),
+    print(json.dumps({"ready": True, "web": rerun and rerun.url, "foxglove": foxglove and foxglove.url,
+                      "foxglove_app": foxglove and foxglove.app_url, "attach": deployment.describe().get("attach"),
                       "rrd": arguments.save or None, "mcap": arguments.mcap or None}), flush=True)
     try:
         if arguments.seconds > 0:
