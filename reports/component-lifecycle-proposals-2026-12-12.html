@@ -295,13 +295,25 @@ lk lifecycle cell manage vision pause</code></pre>
 <li><b>Project the outer state onto status when the inner one can't run.</b> An Inactive or Unconfigured component isn't stepped, so it can't publish its own status. The runtime fills it in, so a dashboard that reads only status still shows one honest answer:
 <table>
 <tr><th>Lifecycle</th><th>Published status</th></tr>
-<tr><td>unconfigured, finalized, error processing</td><td><code>offline</code></td></tr>
+<tr><td>unconfigured</td><td><code>initialization</code> (leaf <code>initialization.unconfigured</code>: not started yet, not gone; corrected by the state machine agent 12-12)</td></tr>
+<tr><td>finalized, error processing</td><td><code>offline</code></td></tr>
 <tr><td>inactive</td><td><code>maintenance</code> (deliberately not doing its job: the same meaning as <code>control=False</code> today)</td></tr>
 <tr><td>active</td><td>whatever the inner machine computes, starting at <code>initialization</code> on every entry (SCXML's initial substate; row 5's "one clean step before operational")</td></tr>
 </table></li>
 <li><b>The inner level can't command the outer one; it can only fail upward.</b> The status machine is computed and never sets the lifecycle. If the core raises, the inner state goes <code>offline</code> (row 4). If it keeps raising, or a hook raises, the outer level enters error processing and <code>on_error</code> decides whether to recover. The lifecycle stays under outside control (the manager, the CLI, a behaviour tree), as in ROS, and the status stays a pure function, as in PEP 0003.</li>
 </ol>
 <p>This also explains the package split. like_keras owns the outer machine because it's generic and has no dependencies. robot_components owns the inner one (SCXML on robot_state_machine) because it's domain vocabulary. That's the reason Proposal 5, which put SCXML into like_keras, scored last: the hierarchy already splits across the two packages along the A75 line.</p>
+
+<h3>Agreed with the component state machine agent (2026-12-12)</h3>
+<ul>
+<li><b>A handful of flat enums, never one merged enum:</b> lifecycle (like_keras) · mode/readiness (the type's SCXML machine) · level/severity (diagnostics) · activity (robot_activity / BT) · freshness (observer-side). A dashboard's single "OK?" is a rollup the viewer computes, never stored. This is Zach's July 2026 "Option 4" (<code>Projects/like keras/archive/docs from vscode/lk/msgs/diagnostic/component_state_architecture.md</code>).</li>
+<li><b>Flat on the wire, nested inside the machine:</b> since PEP 0007 (12-11) each component type has its own machine (<code>part, servo, camera, rgbd_camera, can_bus, conveyor, switch, robot .scxml</code>). Its leaves sit inside the five std.MODES boxes. The box is published; the leaf (<code>maintenance.faulted</code>) stays internal as <code>State.sm_state</code>.</li>
+<li><b>Projection is machine rows, not hand-written code:</b> <code>lifecycle</code> becomes an input of part.scxml (inherited by every type). RobotComponent steps the machine from <code>runtime_report</code> while inactive. robot_components follow-up, after A88 lands.</li>
+<li><b>Lifecycle on the wire:</b> <code>header.meta["lifecycle"]</code>, not a new DiagnosticRecord field. A new field would change the cross-process layout (golden hashes, C++ views); bump robot_msgs only when something filters on it.</li>
+<li><b>like_keras's <code>mode</code> is a default the domain overrides</b> (RobotComponent replaces it with its machine's box), and A88 tests never assert like_keras's mode on a RobotComponent.</li>
+<li><b>No RECOVERING / needs_intervention / suggested_action fields yet:</b> RECOVERING is leaf <code>initialization.restarting</code>; DEGRADED is <code>level=warn</code>; needs-intervention derives from <code>maintenance</code> + code. Add a field when something reads it.</li>
+<li><b>Activity vocabulary</b> (its pitch, Zach's call): BehaviorTree.CPP's idle / running / succeeded / failed as the fixed header, plus code + message + key values. A failed activity is not a faulted part.</li>
+</ul>
 
 <h2>If you pick 1 + 3: what the amendment would contain</h2>
 <ul>
