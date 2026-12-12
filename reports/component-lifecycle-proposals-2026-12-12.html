@@ -46,8 +46,8 @@ svg .newl{fill:var(--acc);font-size:11px}
 <p class="sub">2026-12-12 · based on ROS 2 managed nodes (<code>rclcpp_lifecycle</code>) and Nav2's <code>lifecycle_manager</code> · <b>built: A88 on like_keras main @ 2586343</b></p>
 
 <div class="verdict">
-<b>Recommendation: Proposal 1 (optional hooks by name) + the Nav2-style manager verbs from Proposal 3, as one amendment.</b>
-A component that only writes <code>forward</code> — or <code>activate</code>/<code>deactivate</code> like every component today — is untouched. A component that wants ROS granularity adds <code>configure</code> / <code>cleanup</code> / <code>shutdown</code> / <code>on_error</code>. The Deployment gets <code>deployment.lifecycle.startup / pause / resume / reset / shutdown</code> on any subtree, plus <code>lk lifecycle NAME get|set</code> mirroring <code>ros2 lifecycle</code>. It scores highest (4.55 / 5) and reuses the A80 per-component restart seam that already exists.
+<b>Built: Proposal 1 (optional hooks found by name) + Proposal 3 (Nav2-style managers), as amendment A88 on like_keras main.</b>
+A component that only writes <code>forward</code>, or <code>activate</code>/<code>deactivate</code> like every component before, is untouched. A component that wants ROS granularity adds <code>configure</code> / <code>cleanup</code> / <code>shutdown</code> / <code>on_error</code>. Runtime transitions: <code>deployment.lifecycle.set(component, "deactivate")</code>; subsets: <code>deployment.lifecycle.manager("arm", [...]).pause()</code>; CLI: <code>lk lifecycle NAME get|set|manage</code>, mirroring <code>ros2 lifecycle</code>.
 </div>
 
 <div class="card">
