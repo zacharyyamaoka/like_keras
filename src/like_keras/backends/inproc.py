@@ -234,7 +234,10 @@ class Group:
                     self.entered = box.entered
         except Exception as error:  # §5.7: the group stops; its reports say why; the process keeps serving
             box.state.error = f"{type(error).__name__}: {error}"
-            box.component.log.error("forward raised; its group stops: %s", error, exc_info=error)
+            # WHY two wordings (A88): with on_error the component may recover and its group-mates step on, so
+            # "its group stops" would be untrue in the log a person reads first
+            fate = "on_error decides" if "on_error" in getattr(type(box.component), "_lk_hooks", ()) else "its group stops"
+            box.component.log.error("forward raised; %s: %s", fate, error, exc_info=error)
             _hear(box, "forward_raised", error, now)  # CONTRACT §15 A75: the domain hears it, names its own port
             self._fault(box, error)
         return triggered
