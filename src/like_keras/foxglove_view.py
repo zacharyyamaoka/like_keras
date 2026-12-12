@@ -141,5 +141,10 @@ class Server:
         else:
             channel.log(payload)
 
-    def close(self) -> None:
-        self.server.stop()
+    def close(self, timeout_s: float = 2.0) -> None:
+        # WHY a bounded wait on a daemon thread (measured 2026-12-11, foxglove-sdk 0.32.2): server.stop() waits forever
+        # on a subscribed client whose socket buffers are full (it stopped reading), and a viewer must never hold up a
+        # deployment's stop. Past the bound the server is left to die with the process.
+        stopper = threading.Thread(target=self.server.stop, name="lk-foxglove-stop", daemon=True)
+        stopper.start()
+        stopper.join(timeout_s)
