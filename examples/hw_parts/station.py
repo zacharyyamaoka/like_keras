@@ -26,7 +26,7 @@ assert os.environ.get("BAM_LANE_NO_DEVICES") == "1", "no device: run through exa
 
 from robot_msgs.control import ServoCommand, ServoState
 from robot_msgs.interaction import CommandRequest, UserResponse
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraConfig
 from robot_msgs.std import Header
 
 import like_keras as lk
@@ -72,7 +72,7 @@ def servo(backend: str) -> Any:
 
 def d435_camera(name: str = "link_camera") -> Any:
     """bam_ws intel_rgbd's D435 twin as a robot_models rgbd Camera (manual exposure; its gain is in device units with no
-    dB curve, so CameraSettings.gain is not supported). The wrapper of hardware_interface_agent probes/part_contracts.py.
+    dB curve, so CameraConfig.gain is not supported). The wrapper of hardware_interface_agent probes/part_contracts.py.
     WHY the twin opens on the first read: MuJoCo's EGL context belongs to the thread that made it, and a part steps
     on its group's thread."""
     import robot_models.interfaces as rm
@@ -83,7 +83,7 @@ def d435_camera(name: str = "link_camera") -> Any:
     unit_s = 100e-6  # D435 colour exposure: one device unit is ~100 us (intel_rgbd records.py)
 
     class D435Twin(rm.PartBase):
-        settings_type = CameraSettings
+        settings_type = CameraConfig
         UTILITIES = rm.camera.UTILITIES
         kind = "rgbd"
 
@@ -115,9 +115,9 @@ def d435_camera(name: str = "link_camera") -> Any:
             i = self.twin.description.color_intrinsics
             return CameraInfo(width=i.width, height=i.height, k=[[i.fx, 0, i.ppx], [0, i.fy, i.ppy], [0, 0, 1]])
 
-        def _settings(self) -> CameraSettings:
+        def _settings(self) -> CameraConfig:
             color = self.twin.read_back().color
-            return CameraSettings(exposure_time=color.exposure * unit_s, white_balance=color.white_balance_k,
+            return CameraConfig(exposure_time=color.exposure * unit_s, white_balance=color.white_balance_k,
                                   auto_exposure=color.auto_exposure, auto_white_balance=color.auto_white_balance,
                                   frame_rate=float(color.fps))
 
@@ -193,8 +193,8 @@ class Driver(lk.Component):
 class Tuner(lk.Component):
     """Sets the depth camera's exposure to 4 ms once; keeps the settings it reads back."""
 
-    settings = lk.In(CameraSettings, fresh=True)
-    configure = lk.Out(CameraSettings)
+    settings = lk.In(CameraConfig, fresh=True)
+    configure = lk.Out(CameraConfig)
 
     def activate(self) -> None:
         self.seen, self.sent = [], False
@@ -205,7 +205,7 @@ class Tuner(lk.Component):
         if self.sent:
             return None
         self.sent = True
-        return CameraSettings(exposure_time=0.004)
+        return CameraConfig(exposure_time=0.004)
 
 
 class Frames(lk.Component):
