@@ -31,6 +31,7 @@ from like_keras import backends, implementations, slot
 from like_keras.backends import LiveChangeUnsupported, inproc
 from like_keras.component import (
     ABI,
+    LIFECYCLE_HOOKS,
     Component,
     ComponentState,
     In,
@@ -48,6 +49,7 @@ from like_keras.component import (
     type_name,
 )
 from like_keras.config import marked as config_marked
+from like_keras.managed import Lifecycle
 from like_keras.config import tiers as config_tiers
 from like_keras.slot import Robot, Slot
 from like_keras.system import (
@@ -102,6 +104,7 @@ class Plan:
     shipped: tuple[str, ...] = ()  # A70: files (absolute paths) every other computer of the plan is sent with the code
     run: Any = None  # set by a backend whose run steps here, as it is made: a live change made during a lockstep
     # start() (from a callback, or another thread) reaches the run before start() returns it (CONTRACT §15 A56)
+    lifecycle: Any = None  # A88: the deployment's `lifecycle`, so a run reports errors to its managers (bond)
 
 
 # WHY declared ports only (Zach, 2026-11-29, revising his "closed" call the same day): "a deployment is yes another
@@ -226,6 +229,8 @@ class Deployment(System):
         self._run = None
         self._running_plan: Plan | None = None  # the plan the backend runs, from start() to stop()
         self.live = Live(self)
+        # A88: the managed lifecycle (like_keras.managed), beside `live`: an instance attribute, so §3's count holds
+        self.lifecycle = Lifecycle(self)
         self._stopping = threading.RLock()  # a stop in progress on another thread finishes before a signal ends us
         # WHY resolved here, not in the System (P5): the System wires roles and stays the same in sim, on the robot
         # and in a test; which implementation runs is this deployment's one line. `cell.arm` reads the bound one.
@@ -453,6 +458,7 @@ class Deployment(System):
                 # `hash`, never in it: the same deployment hashes the same whatever ports were free
                 plan.datasheet["recorder"] = sink.advertised()
             self._running_plan = plan
+            plan.lifecycle = self.lifecycle
             for leaf in [*leaves_of(self._system), *leaves_of(self)]:  # get/set Config, State go through the run (A56)
                 leaf._lk.live = self.live
             self._run = self._backend.start(plan, None if self._realtime else until)
@@ -1788,6 +1794,9 @@ def _datasheet(
         sheet = {"impl": impl, "language": leaf._lk_language, "params": params, "ports": ports}
         if config_marked(type(leaf).Params):  # A80: each field's apply tier; only when marked, so old hashes hold
             sheet["config_apply"] = config_tiers(type(leaf).Params)
+        hooks = getattr(type(leaf), "_lk_hooks", frozenset())
+        if hooks & set(LIFECYCLE_HOOKS):  # A88: only with a new hook, so every other sheet (and hash) is unchanged
+            sheet["lifecycle_hooks"] = sorted(hooks)
         if bound is not None:  # P5: what was bound here and by which key; v0's sheet (no bind=) is unchanged
             sheet.update(bound.get(id(leaf), {"bound_by": "default"}))
         sheet.update((asked or {}).get(id(leaf), {}))  # A68: asked, why (and a swapped node's role, bound_by)

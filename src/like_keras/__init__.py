@@ -26,6 +26,7 @@ when a plan is built.
 from like_keras.component import Component, In, Out, native
 from like_keras.deployment import VERSION as __version__  # noqa: F401  (the package version)
 from like_keras.deployment import Deployment
+from like_keras.managed import LifecycleRefused  # noqa: F401  (A88; not in __all__: §3 counts names, not errors)
 from like_keras.record import replay
 from like_keras.stub import stub
 from like_keras.system import System

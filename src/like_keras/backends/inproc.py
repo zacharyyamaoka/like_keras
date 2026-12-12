@@ -183,7 +183,7 @@ class Group:
                 error.add_note(f"raised by {path(box.component)}.activate(): its group never started (CONTRACT §5.7)")
                 raise
             done.append(box)
-            box.state.mode, box.state.started = "operational", now
+            box.state.mode, box.state.started, box.state.lifecycle = "operational", now, "active"
 
     def deactivate(self) -> None:
         for box in reversed(self.boxes):
@@ -220,6 +220,8 @@ class Group:
         self.entered = None  # when the step's first forward began (monotonic), None when nothing stepped
         try:
             for box in self.boxes:
+                if box.state.lifecycle != "active":  # A88: an inactive box is not stepped; its inputs keep filling
+                    continue
                 if box.queues:
                     if not box.ready(now):
                         continue
@@ -234,9 +236,44 @@ class Group:
             box.state.error = f"{type(error).__name__}: {error}"
             box.component.log.error("forward raised; its group stops: %s", error, exc_info=error)
             _hear(box, "forward_raised", error, now)  # CONTRACT §15 A75: the domain hears it, names its own port
-            self.dead = True
-            self.deactivate()
+            self._fault(box, error)
         return triggered
+
+    def _fault(self, box: Box, error: BaseException) -> None:
+        """forward raised in `box` (CONTRACT §5.7, §15 A88). Its group deactivates, as it always has. Without
+        `on_error` that is all: the group is dead and the component finalized. With it: error_processing, then
+        on_error(error): True -> cleanup -> unconfigured (never an automatic restart), False or raising -> finalized;
+        and the group-mates it took down with it are activated again (they did nothing wrong), so the group steps on."""
+        mates = [other for other in self.boxes if other is not box and other.state.lifecycle == "active"]
+        self.deactivate()
+        component = box.component
+        if "on_error" not in type(component)._lk_hooks:
+            self.dead = True  # today's §5.7: the whole group stops for good
+            _finalize(box)
+            self.run.errored(box)
+            return
+        box.state.lifecycle = "error_processing"
+        try:
+            recovered = bool(component.on_error(error))
+        except Exception as raised:  # ROS: on_error raising is FAILURE
+            component.log.error("on_error raised: %s", raised, exc_info=raised)
+            recovered = False
+        if recovered:
+            _cleanup(box)
+            box.state.mode = "maintenance"
+        else:
+            _finalize(box)
+        self.run.errored(box)
+        if self.run.stopping.is_set():
+            return
+        for mate in mates:
+            try:
+                mate.component.activate()
+            except Exception as raised:  # it stays inactive; its own error is logged
+                mate.component.log.error("activate raised after a group-mate's error: %s", raised, exc_info=raised)
+                mate.state.mode = "maintenance"
+                continue
+            mate.state.mode, mate.state.lifecycle = "operational", "active"
 
     def loop(self) -> None:
         """Real time. hz: absolute deadlines from the deployment's start; an overrun skips the missed ticks, counted,
@@ -286,10 +323,55 @@ def _deactivate(box: Box) -> None:
     if box.state.mode != "operational":
         return
     box.state.mode = "offline"
+    box.state.lifecycle = "inactive"
     try:
         box.component.deactivate()
     except Exception as error:  # deactivate must not raise; if it does, say so and keep shutting down
         box.component.log.error("deactivate raised: %s", error, exc_info=error)
+
+
+# ---------------------------------------------------------------- the managed lifecycle's hooks (CONTRACT §15 A88)
+# WHY each looked up by name: Component defines none of them (Zach, 2026-12-12: "we keep our fundamental classes
+# pure"), so a component without them costs one getattr and behaves exactly as before A88 (the legacy rule, C1).
+
+
+def _configure(box: Box) -> None:
+    """unconfigured -> inactive. Raises what the hook raises (the caller refuses or rolls back)."""
+    hook = getattr(box.component, "configure", None)
+    if hook is not None:
+        hook()
+    box.state.lifecycle = "inactive"
+
+
+def _quietly(box: Box, name: str) -> None:
+    """cleanup / shutdown: must not raise; if one does, say so and go on (as deactivate)."""
+    hook = getattr(box.component, name, None)
+    if hook is None:
+        return
+    try:
+        hook()
+    except Exception as error:
+        box.component.log.error("%s raised: %s", name, error, exc_info=error)
+
+
+def _cleanup(box: Box) -> None:
+    """inactive -> unconfigured: release what configure opened."""
+    _quietly(box, "cleanup")
+    box.state.lifecycle = "unconfigured"
+
+
+def _finalize(box: Box) -> None:
+    """-> finalized, once: an active one is deactivated first; a configured one gets `shutdown`, else `cleanup` in its
+    place; an unconfigured one holds nothing, so no hook runs."""
+    state = box.state
+    if state.lifecycle == "finalized":
+        return
+    _deactivate(box)
+    if state.lifecycle in ("inactive", "error_processing"):
+        _quietly(box, "shutdown" if callable(getattr(box.component, "shutdown", None)) else "cleanup")
+    state.lifecycle = "finalized"
+    if state.mode != "initialization":
+        state.mode = "offline"
 
 
 class NativeGroup:
@@ -354,6 +436,7 @@ class NativeGroup:
             self.calls.lk_destroy(box)
             raise RuntimeError(f"{path(self.component)}: {error.value.decode(errors='replace')} (CONTRACT §5.7)")
         self.box = box
+        self.component._lk.lifecycle = "active"  # A88: C ABI v1 has activate/deactivate only (the legacy rule)
 
     def deactivate(self) -> None:
         box = self.box
@@ -365,6 +448,7 @@ class NativeGroup:
             self._drain(now, len(self.outs), len(self.outs) - len(NATIVE_STREAMS))
             self.box = None
             self.calls.lk_destroy(box)
+            self.component._lk.lifecycle = "inactive"
 
     def receive(self, name: str):
         """The writer of one exposed input: under lockstep held until a step strictly after its send time (a
@@ -777,6 +861,7 @@ class Run:
         self.pending: list = []  # live changes asked inside a step, applied after it (A56)
         self.clock = 0.0  # lockstep: the logical time of the step being run
         self.facility_lock, self.facility_owner = threading.Lock(), None
+        self.lifecycle = getattr(plan, "lifecycle", None)  # A88: the deployment's, told when a forward raises (bond)
         self.boxes = {
             id(leaf): Box(leaf) for group in plan.groups if group.language == "python" for leaf in group.order
         }
@@ -870,6 +955,24 @@ class Run:
 
     def start(self, until: float | None) -> None:
         self.epoch0, self.mono0 = (0.0, 0.0) if self.lockstep else (time.time(), time.monotonic())
+        # A88 (Nav2's order): configure every component, across groups in derived order, before any activate. A
+        # configure raising: the ones configured so far are cleaned up in reverse, nothing is activated, start raises
+        configured = []
+        try:
+            for group in self.groups:
+                for box in group.boxes if isinstance(group, Group) else ():
+                    try:
+                        _configure(box)
+                    except Exception as error:
+                        error.add_note(f"raised by {path(box.component)}.configure(): nothing was activated "
+                                       "(CONTRACT §15 A88)")
+                        raise
+                    configured.append(box)
+        except BaseException:
+            for box in reversed(configured):
+                _cleanup(box)
+            self._close()
+            raise
         activated = []
         try:
             for group in self.groups:  # §5.7: activate every group's components before any first step
@@ -878,6 +981,9 @@ class Run:
         except BaseException:
             for group in reversed(activated):
                 group.deactivate()
+            for box in reversed(configured):  # A88: what configure opened is released too
+                if box.state.lifecycle == "inactive":
+                    _cleanup(box)
             self._close()
             raise
         if self.lockstep:
@@ -976,7 +1082,7 @@ class Run:
             path=path(box.component), now=now, mode=state.mode,
             uptime_s=now - state.started if state.mode != "initialization" else 0.0,
             numbers={name: float(value) for name, value in numbers.items()}, stale_inputs=tuple(sorted(stale)),
-            overruns=overrun, warning=warning, logged_error=logged, error=state.error)
+            overruns=overrun, warning=warning, logged_error=logged, error=state.error, lifecycle=state.lifecycle)
 
     # ------------------------------------------------------------ live changes (CONTRACT §15 A56)
 
@@ -1013,8 +1119,9 @@ class Run:
                     box = boxes[id(leaf)] = Box(leaf)
                     box.state.reset()
                     box.state.period = 1.0 / hz[id(leaf)] if hz.get(id(leaf)) else 0.0
+                    _configure(box)  # A88: a joining component is configured, then activated, as at start
                     leaf.activate()
-                    box.state.mode, box.state.started = "operational", self._now()
+                    box.state.mode, box.state.started, box.state.lifecycle = "operational", self._now(), "active"
             except BaseException as error:
                 self._unmake(boxes, rewarm)
                 error.add_note("raised by a component's activate() in a live change: nothing was switched")
@@ -1035,6 +1142,7 @@ class Run:
                 self.warm[id(leaf)] = box
             elif box is not None:
                 _deactivate(box)
+                _finalize(box)  # A88: it leaves the deployment
         for group in started:
             self.threads.append(threading.Thread(target=group.loop, name=f"lk-{path(plan.system)}-{group.index}",
                                                  daemon=True))
@@ -1057,6 +1165,86 @@ class Run:
         box = self.warm.pop(id(leaf), None)
         if box is not None:
             _deactivate(box)
+            _finalize(box)
+
+    # ------------------------------------------------------------ the managed lifecycle (CONTRACT §15 A88)
+
+    def transition(self, leaf, transition: str) -> str:
+        """The lifecycle seam (like_keras.managed): one transition of one Python leaf, holding only its group's lock
+        (A80's `restart` scope), so every other group keeps stepping. Returns the new state. Asked from inside a step
+        it lands at that step's boundary (under lockstep: before the next step) and returns the state it will reach.
+        WHY through restart's lock: an inactive box must never be mid-forward when its deactivate runs."""
+        from like_keras.managed import TARGET, LifecycleRefused, check
+
+        name = path(leaf)
+        box = self.boxes.get(id(leaf))
+        if box is None:
+            if id(leaf) in self.natives:
+                raise LifecycleRefused(f"{name}: {transition} refused: a native box (C ABI v1) has no per-component "
+                                       "lifecycle seam; it is activated and deactivated with its deployment "
+                                       "(CONTRACT §15 A88, still open: C ABI v2 hooks)")
+            raise LifecycleRefused(f"{name}: {transition} refused: it is not in this running deployment")
+        check(name, box.state.lifecycle, transition)
+        if self.stopped:
+            raise LifecycleRefused(f"{name}: {transition} refused: the deployment is stopping")
+        group = next((group for group in self.groups if isinstance(group, Group)
+                      and any(other is box for other in group.boxes)), None)
+        if group is None or group.dead:
+            raise LifecycleRefused(f"{name}: {transition} refused: its group stopped when a forward raised "
+                                   "(CONTRACT §5.7) and steps nothing again in this run. Fix: stop() and start() the "
+                                   "deployment, or give the component that raised an on_error hook")
+        if self.stepping_here():
+            self.pending.append(functools.partial(self._transition_later, box, transition))
+            return TARGET[transition]
+        return self.restart(leaf, functools.partial(self._transition, box, transition))
+
+    def _transition_later(self, box: Box, transition: str) -> None:
+        from like_keras.managed import LifecycleRefused
+
+        try:
+            self._transition(box, transition)
+        except LifecycleRefused as refused:  # asked inside a step: nobody is waiting for the refusal, so it is logged
+            box.component.log.error("lifecycle %s at the step boundary refused: %s", transition, refused)
+
+    def _transition(self, box: Box, transition: str) -> str:
+        """Run one transition's hooks (called with the box's group between two steps). A configure or activate that
+        raises leaves the state as it was (ROS FAILURE: an activate that raised is not deactivated), chained."""
+        from like_keras.managed import LifecycleRefused, check
+
+        state, component, name = box.state, box.component, path(box.component)
+        check(name, state.lifecycle, transition)  # again: another transition may have landed since it was asked
+        if transition in ("configure", "activate"):
+            try:
+                if transition == "configure":
+                    _configure(box)
+                else:
+                    component.activate()
+            except Exception as error:
+                raise LifecycleRefused(f"{name}: {transition}() raised {type(error).__name__}: {error}; it stays "
+                                       f"{state.lifecycle}") from error
+            if transition == "configure":
+                state.mode, state.error = "maintenance", None  # a fresh start: the old error is not its any more
+            else:
+                state.mode, state.started, state.lifecycle = "operational", self._now(), "active"
+        elif transition == "deactivate":
+            _deactivate(box)
+            state.mode = "maintenance"  # DroneCAN's word: not doing its job, on purpose
+        elif transition == "cleanup":
+            _cleanup(box)
+            state.mode = "maintenance"
+        else:
+            _finalize(box)
+        return state.lifecycle
+
+    def errored(self, box: Box) -> None:
+        """A forward raised and `box` left active (A88): the deployment's managers hear it (a bond pauses the rest)."""
+        if self.lifecycle is None:
+            return
+        try:
+            self.lifecycle._errored(box.component)
+        except Exception as error:  # noqa: BLE001  the runtime's thread: never let a manager stop it
+            logging.getLogger("like_keras").error("lifecycle after %s raised: %s", path(box.component), error,
+                                                  exc_info=error)
 
     def _unmake(self, boxes: dict, rewarm: dict) -> None:
         """A refused change: what it activated is deactivated, what it took from the warm boxes goes back warm."""
@@ -1065,6 +1253,8 @@ class Run:
                 self.warm[key] = box
             else:
                 _deactivate(box)
+                if box.state.lifecycle == "inactive":
+                    _cleanup(box)
 
     def drain(self) -> None:
         """Apply the changes asked inside a step, now that it is over: at one boundary of every group."""
@@ -1220,8 +1410,19 @@ class Run:
                     pass
         for group in reversed(self.groups):
             group.deactivate()
-        for leaf in list(self.warm):  # A67: a warm leaf is deactivated with the run, after the ones that ran
-            _deactivate(self.warm.pop(leaf))
+        warm = [self.warm.pop(leaf) for leaf in list(self.warm)]
+        for box in warm:  # A67: a warm leaf is deactivated with the run, after the ones that ran
+            _deactivate(box)
+        # A88 (Nav2's order): then every configured one is finalized, in reverse: shutdown, else cleanup. Never twice:
+        # one finalized at runtime gets nothing here
+        for group in reversed(self.groups):
+            if isinstance(group, Group):
+                for box in reversed(group.boxes):
+                    _finalize(box)
+            else:
+                group.component._lk.lifecycle = "finalized"
+        for box in warm:
+            _finalize(box)
         self._close()
 
     def _close(self) -> None:
@@ -1237,7 +1438,7 @@ def _hear(box: Box, hook: str, value, now: float) -> None:
     _hook.at = now
     try:
         getattr(box.component, hook)(value)
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:
         logging.getLogger("like_keras").error("%s.%s raised: %s", path(box.component), hook, error, exc_info=error)
     finally:
         _hook.at = None

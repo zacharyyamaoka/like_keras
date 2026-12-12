@@ -10,6 +10,7 @@ from __future__ import annotations
 import collections
 import copy
 import dataclasses
+import difflib
 import functools
 import inspect
 import logging
@@ -18,6 +19,7 @@ import re
 import sys
 import threading
 import typing
+import warnings
 from collections.abc import Mapping
 from typing import Any, Generic, TypeVar
 
@@ -30,7 +32,17 @@ PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
 MATCH_RULES = ("latest", "nearest", "interpolate")  # In(match=...): like_keras.synced (CONTRACT §15 A65)
 MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
                      "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State", "migrate", "send",
-                     "runtime_report", "log_record", "forward_raised", "reconfigure"})
+                     "runtime_report", "log_record", "forward_raised", "reconfigure", "configure", "cleanup",
+                     "shutdown", "on_error"})
+# CONTRACT §15 A88: the optional lifecycle hooks, found by name and never defined on Component (Zach, 2026-12-12: "I like
+# the 1 optional hooks that feels like what unity does. we keep our fundamental classes pure"): an absent hook costs
+# nothing, and §3's surface count is unchanged (the A80 `reconfigure` precedent). activate/deactivate are Component's.
+LIFECYCLE_HOOKS = ("configure", "cleanup", "shutdown", "on_error")
+LIFECYCLE_STATES = ("unconfigured", "inactive", "active", "finalized", "error_processing")
+# WHY refused, not read: `on_configure` would be taken for the callback of an input named `configure` (I1), and
+# `on_activate` silently never called; the ROS 2 spelling is the likeliest slip of anyone coming from rclcpp_lifecycle
+ROS_SPELLINGS = {"on_configure": "configure", "on_activate": "activate", "on_deactivate": "deactivate",
+                 "on_cleanup": "cleanup", "on_shutdown": "shutdown"}
 # WHY a native box keeps three streams (CONTRACT §15 A75): the C ABI v1 (cpp/include/like_keras/abi.h) hands the host
 # a log, a health and a metrics record per take round, computed in the C++ runtime. Those are the .so's own outputs, so
 # its proxy class declares them as ordinary Outs; a Python Component declares none. Moving the C++ rounds onto hooks
@@ -319,6 +331,10 @@ class ComponentState:
 
     def reset(self) -> None:
         self.mode, self.now, self.steps, self.started = "initialization", 0.0, 0, 0.0
+        # A88: where it sits in the managed lifecycle (unconfigured, inactive, active, finalized, error_processing).
+        # WHY a field of its own, never mixed into `mode`: mode is the health word a domain may replace (A75); the
+        # lifecycle is the runtime's fact, which a domain projects onto its own words (robot_components, PEP 0007)
+        self.lifecycle = "unconfigured"
         self.period = 0.0  # the group's, set before activate (CONTRACT §15 A20)
         self.durations: list[float] = []
         self.period_errors: list[float] = []
@@ -346,7 +362,7 @@ class RuntimeReport:
 
     path: str
     now: float
-    mode: str  # initialization, operational, offline
+    mode: str  # initialization, operational, offline; maintenance while inactive (A88)
     uptime_s: float
     numbers: Mapping[str, float]
     stale_inputs: tuple[str, ...] = ()
@@ -354,6 +370,7 @@ class RuntimeReport:
     warning: str | None = None
     logged_error: str | None = None
     error: str | None = None
+    lifecycle: str = "active"  # A88: unconfigured, inactive, active, finalized, error_processing (last: positions keep)
 
 
 _hook = threading.local()  # .at: the time a hook running on this thread sends at (the report's, not the last step's)
@@ -381,9 +398,11 @@ class Component:
     _lk_synced_callbacks: dict[str, tuple[str, ...]] = {}  # a @synced callback's input -> the inputs matched to it
     _lk_config_name = "Params"  # what the author called it: Config (Zach, 2026-11-29) or Params (the old name)
     _lk_state: type | None = None  # the nested State dataclass, when the component declares one (CONTRACT §15 A54)
+    _lk_hooks: frozenset[str] = frozenset()  # A88: the lifecycle hooks the class implements (activate/deactivate: overridden)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
+        _check_hook_names(cls)
         _read_config_state(cls)
         if cls._lk_language == "python":
             _read_callbacks(cls)
@@ -432,6 +451,7 @@ class Component:
                     f"{cls.__qualname__}.forward takes ({', '.join(sorted(names))}) but its inputs are "
                     f"({', '.join(cls._lk_ins)}): name forward's arguments after the In ports"
                 )
+        cls._lk_hooks = _lifecycle_hooks(cls)
 
     def __init__(self, config: Any = None, **params: Any) -> None:
         """Final: `self.config = type(self).Config(**params)`, or the given `config=` whole (what calibrate returns);
@@ -730,8 +750,9 @@ def _read_callbacks(cls: type) -> None:
     declared: dict[str, _Port] = {}
     for klass in reversed(cls.__mro__):
         names.update(vars(klass))
+        # WHY not on_error (A88): it is the lifecycle hook, not the callback of an input named `error`
         callbacks.update({key[3:]: value for key, value in vars(klass).items()
-                          if key.startswith("on_") and len(key) > 3 and inspect.isfunction(value)})
+                          if key.startswith("on_") and len(key) > 3 and key != "on_error" and inspect.isfunction(value)})
         declared.update({key: value for key, value in vars(klass).items() if isinstance(value, _Port)})
     if not callbacks:
         return
@@ -824,6 +845,41 @@ def _read_callbacks(cls: type) -> None:
     cls._lk_returns = returns  # input -> the NamedTuple its callback returns, None for `-> None`
     cls.forward = _forward_from_callbacks
     _generate_signatures(cls, callbacks, declared, outputs)
+
+
+def _check_hook_names(cls: type) -> None:
+    """A88's typo guard, at class definition: a ROS 2 spelling (`on_configure`) is refused naming the like_keras hook;
+    a public method whose name nearly matches a new hook (`configre`) warns, naming it. WHY a warning, not an error:
+    `configured` may be deliberate; an error there would make a plain helper method a class-definition failure."""
+    for name, value in vars(cls).items():
+        if name in ROS_SPELLINGS:
+            ours = ROS_SPELLINGS[name]
+            raise TypeError(f"{cls.__qualname__}.{name}: that is the ROS 2 spelling; like_keras calls the hook "
+                            f"{ours}. Fix: def {ours}(self) -> None (CONTRACT §15 A88)")
+        if name.startswith("_") or name in MEMBERS or not inspect.isfunction(value):
+            continue
+        for hook in LIFECYCLE_HOOKS:
+            if difflib.SequenceMatcher(None, name, hook).ratio() >= 0.85:
+                warnings.warn(f"{cls.__qualname__}.{name} looks like the lifecycle hook {hook}, which like_keras "
+                              f"calls by that exact name; {name} is never called by the runtime. Fix: rename it "
+                              f"{hook} (CONTRACT §15 A88), or ignore this if it is a helper of your own",
+                              UserWarning, stacklevel=3)
+                break
+
+
+def _unwrapped(method: Any) -> Any:
+    """The author's function under the runtime's wrappers (the State seal, a live_io recipe): what the class wrote."""
+    while hasattr(method, "__wrapped__"):
+        method = method.__wrapped__
+    return method
+
+
+def _lifecycle_hooks(cls: type) -> frozenset[str]:
+    """`cls._lk_hooks`: the lifecycle hooks a class implements. activate/deactivate count only when overridden."""
+    found = {hook for hook in LIFECYCLE_HOOKS if callable(getattr(cls, hook, None))}
+    found |= {hook for hook in ("activate", "deactivate")
+              if _unwrapped(getattr(cls, hook)) is not _unwrapped(getattr(Component, hook))}
+    return frozenset(found)
 
 
 def _generate_signatures(cls: type, callbacks: dict[str, Any], declared: dict[str, _Port], outputs: dict) -> None:
