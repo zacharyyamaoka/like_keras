@@ -110,6 +110,7 @@ def test_a_camera_is_its_pictures_and_its_point_cloud(tmp_path):
     assert ("Spatial2DView", "/images/part.current_state") in kinds, kinds
     assert ("Spatial2DView", "/images/part.depth") in kinds, kinds
     assert ("Spatial3DView", "/scene") in kinds, kinds
+    assert not [origin for kind, origin in kinds if kind == "TimeSeriesView" and origin.startswith("/values/")], kinds
 
 
 def test_a_board_is_every_field_of_its_state(tmp_path):

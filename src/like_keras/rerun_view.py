@@ -298,7 +298,7 @@ class LiveView:
 
     def device_blueprint(self) -> rrb.Blueprint:
         """One device's standard view: pictures, point cloud, one plot per field of its state (every field when it
-        has no state port), then the logs, messages, rates and the graph in tabs. WHY every field and not three: a
+        has neither a state port nor pictures), then the logs, messages, rates and the graph in tabs. WHY every field and not three: a
         board's six (position, velocity, effort, temperature, voltage, fault) are what a person opens it to see."""
         rows, shares = [], []
         pictures = [rrb.Spatial2DView(origin=f"/images/{name}", name=_label(name)) for name in self.images]
@@ -307,7 +307,9 @@ class LiveView:
         if pictures:
             rows.append(rrb.Horizontal(*pictures))
             shares.append(3)
-        fields = self.state_fields or self.fields
+        # WHY no config plots beside pictures: a camera's state IS its pictures; its settings (exposure, gain) as plots
+        # are noise in its standard view, while a device with neither a state port nor pictures shows what it has
+        fields = self.state_fields or ([] if self.images else self.fields)
         if fields:
             rows.append(rrb.Grid(*[rrb.TimeSeriesView(origin=f"/values/{_part(f)}", name=_plot_name(f)) for f in fields]))
             shares.append(3 if not pictures else 2)
