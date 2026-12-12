@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Component Lifecycle Proposals</title>
+<title>Component Lifecycle</title>
 <style>
 :root{--bg:#fbfbfa;--fg:#1d1d1f;--mute:#5d5d63;--line:#dedde0;--card:#fff;--acc:#2f5fd0;--good:#1f7a4a;--warn:#9a6200;--bad:#b3261e;--code:#f3f2f5;--pick:#eaf0ff}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141416;--fg:#e9e9ec;--mute:#a2a2aa;--line:#2e2e33;--card:#1c1c20;--acc:#8fb0ff;--good:#6fd39c;--warn:#f0b75a;--bad:#ff8a80;--code:#232328;--pick:#1d2640}}
@@ -42,12 +42,87 @@ svg .newl{fill:var(--acc);font-size:11px}
 </head>
 <body><main>
 
-<h1>Component lifecycle for like_keras — 5 proposals</h1>
-<p class="sub">2026-12-12 · based on ROS 2 managed nodes (<code>rclcpp_lifecycle</code>) and Nav2's <code>lifecycle_manager</code> · nothing implemented yet</p>
+<h1>Component lifecycle for like_keras</h1>
+<p class="sub">2026-12-12 · based on ROS 2 managed nodes (<code>rclcpp_lifecycle</code>) and Nav2's <code>lifecycle_manager</code> · <b>built: A88 on like_keras main @ 2586343</b></p>
 
 <div class="verdict">
 <b>Recommendation: Proposal 1 (optional hooks by name) + the Nav2-style manager verbs from Proposal 3, as one amendment.</b>
 A component that only writes <code>forward</code> — or <code>activate</code>/<code>deactivate</code> like every component today — is untouched. A component that wants ROS granularity adds <code>configure</code> / <code>cleanup</code> / <code>shutdown</code> / <code>on_error</code>. The Deployment gets <code>deployment.lifecycle.startup / pause / resume / reset / shutdown</code> on any subtree, plus <code>lk lifecycle NAME get|set</code> mirroring <code>ros2 lifecycle</code>. It scores highest (4.55 / 5) and reuses the A80 per-component restart seam that already exists.
+</div>
+
+<div class="card">
+<h2>Built: A88 (2026-12-12) <span class="tag rec">on main @ 2586343</span></h2>
+<p><b>Proposals 1 + 3 are in like_keras main, pushed.</b> The 37 frozen acceptance tests (<code>tests/test_a88_lifecycle.py</code>, committed failing first by a separate ruler agent) all pass. The builder ran the full suite before and after: no new failures beyond one timing test that flaked once at load average 85 and passed 5 of 5 alone. Lean-core deps gate green; the CONTRACT §3 surface count is unchanged at 60.</p>
+<h3>How the optional hooks are implemented (Zach asked: define them with <code>pass</code>?)</h3>
+<ul>
+<li><b>Found by name, not <code>pass</code> stubs on Component.</b> Unity works this way too: <code>MonoBehaviour</code> doesn't declare <code>Start</code>/<code>Update</code>, the engine finds them by name and skips absent ones. Godot is the <code>pass</code>-stub engine. Found-by-name keeps Component pure and leaves the surface ratchet alone (four stubs would have taken it from 33 toward 37 against a target of ≤30).</li>
+<li><b>Seeing a component's lifecycle at a glance</b> without a second class: <code>cls._lk_hooks</code>, and the datasheet's <code>lifecycle_hooks</code> list (only for components that use one, so every other hash is unchanged).</li>
+<li><b>Typo safety:</b> <code>on_configure</code> (the ROS spelling) raises at class definition and names <code>configure</code>; a near miss like <code>configre</code> warns.</li>
+</ul>
+<h3>Live run: <code>examples/scenarios/managed_lifecycle.py</code></h3>
+<p class="muted">A forward-only encoder, a two-hook camera and a fully managed servo in one cell, on the real inproc runtime (sim, no devices).</p>
+<pre><code>lifecycle_hooks in the datasheet: {&#x27;servo&#x27;: [&#x27;activate&#x27;, &#x27;cleanup&#x27;, &#x27;configure&#x27;, &#x27;deactivate&#x27;, &#x27;on_error&#x27;]}
+
+# start(): configure everything, then activate everything
+  servo.configure (open CAN port)
+  camera.activate (open device)
+  servo.activate (torque on)
+  states: encoder=active, camera=active, servo=active
+  encoder steps 42, servo steps 41
+
+# lifecycle.set(servo, &#x27;deactivate&#x27;): torque off, the encoder keeps counting
+
+# events
+  servo.deactivate (torque off, port stays open)
+  in 0.2 s: encoder +39 steps, servo +0 steps
+
+# lifecycle.set(servo, &#x27;activate&#x27;): configure is not run again
+  servo.activate (torque on)
+
+# manager &#x27;arm&#x27; pause(): deactivate in reverse order
+  servo.deactivate (torque off, port stays open)
+  camera.deactivate (close device)
+  states: encoder=active, camera=inactive, servo=inactive
+  encoder steps 81, servo steps 41
+
+# manager &#x27;arm&#x27; resume(): activate in order
+  camera.activate (open device)
+  servo.activate (torque on)
+
+# an illegal transition is refused:
+  cell.servo: cleanup refused: it is active; from active the transitions are deactivate, shutdown
+
+# a bus timeout in forward: on_error -&gt; True, back to unconfigured
+  servo.deactivate (torque off, port stays open)
+  servo.on_error(BusTimeout) -&gt; True
+  servo.cleanup (close CAN port)
+  states: encoder=active, camera=active, servo=unconfigured
+  encoder steps 142, servo steps 61
+
+# configure + activate brings it back
+  servo.configure (open CAN port)
+  servo.activate (torque on)
+  servo stepping again: +40 steps in 0.2 s
+
+# stop(): deactivate in reverse, then clean up in reverse
+  servo.deactivate (torque off, port stays open)
+  camera.deactivate (close device)
+  servo.cleanup (close CAN port)</code></pre>
+<h3>Decided for you (each one revertable)</h3>
+<ul>
+<li>Landed on main and pushed (public repo): <code>git revert 2586343 3ff9e58 a192278 35c5191 385ae2b 47193bb 5132d07 27193aa</code>.</li>
+<li>Found-by-name hooks, not <code>pass</code> stubs (reason above).</li>
+<li><code>deployment.lifecycle</code>, not <code>deployment.live.lifecycle</code> (it's an instance attribute like <code>live</code>, so the surface count didn't move).</li>
+<li>A component cleaned up at runtime reports mode <code>maintenance</code>, not <code>initialization</code>. With <code>initialization</code>, A80's fixed-field check would treat it as never activated and let its fixed fields change again. robot_components' machine rows decide what <code>ComponentStatus</code> shows.</li>
+<li>The log for a raised forward says "on_error decides" instead of "its group stops" when the component has <code>on_error</code>.</li>
+</ul>
+<h3>Left</h3>
+<ul>
+<li><b>robot_components:</b> projecting the lifecycle into <code>ComponentStatus</code> from <code>runtime_report</code> (the state machine session's; I sent it the sha).</li>
+<li><b>Native C++ boxes:</b> transitions are refused with a message naming the gap (the spec's "legacy rule for native" isn't implemented; C ABI v2 hooks are next).</li>
+<li><b>dora:</b> cross-process transitions are refused, as A56's <code>set_config</code> is.</li>
+<li>Lifecycle ports (proposal 4) as an adapter later.</li>
+</ul>
 </div>
 
 <h2>What already exists, and the real gap</h2>
