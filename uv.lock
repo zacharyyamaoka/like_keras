@@ -89,6 +89,27 @@ wheels = [
 ]
 
 [[package]]
+name = "foxglove-sdk"
+version = "0.32.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ab/16/9dfcf2b2463b2ec06dc84992ba4e6d00f3a1bc3fcc33487b717d0d150aac/foxglove_sdk-0.32.2.tar.gz", hash = "sha256:7320225a966c19884c7a8117cf723f47e1584fa724435a5121fb3ba03e052527", size = 789292, upload-time = "2026-12-09T04:18:48.993Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/aa/51/dbbc094d9eb0093271ca975a47dea39770d7f536e4e14a6b5ece83cf1e5c/foxglove_sdk-0.32.2-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:3898d1b7b1d37deca98463a7fedf3ebdfcce3ba1061e70392cffa6ce91a779a7", size = 17943265, upload-time = "2026-12-09T04:18:24.892Z" },
+    { url = "https://files.pythonhosted.org/packages/20/54/5f7556c8a4de2d09afad9a6fc4fdb30bf1b9540805c3aa3aa845fe31d6fa/foxglove_sdk-0.32.2-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:ab86b08cc66eb9cdc48d6b362f8c79ec6cf3f51ff87e2888a20121238089594a", size = 16536937, upload-time = "2026-12-09T04:18:27.677Z" },
+    { url = "https://files.pythonhosted.org/packages/54/d4/094456114b8fec13d1bb537aa53843f96e57f14d27a6751462c7a1f3b704/foxglove_sdk-0.32.2-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:fb5ddfe820257f3c07162056ca256e43d19758bcb6bea6884ff8567bb395f887", size = 3813788, upload-time = "2026-12-09T04:18:29.802Z" },
+    { url = "https://files.pythonhosted.org/packages/61/41/9261ed4a0d84b62c920a889c3107d47af2960a89d04c3f45a550f2959358/foxglove_sdk-0.32.2-cp310-abi3-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:9791ea10d93cac613052fe44bc3a35915d4f484636c41085a6591482738ccd9a", size = 3304129, upload-time = "2026-12-09T04:18:31.541Z" },
+    { url = "https://files.pythonhosted.org/packages/50/88/3ee9a270d8d04b26923f2ed67592f43a43c1cc84e16d0e480d7a729e5544/foxglove_sdk-0.32.2-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:118312fee44beb9970a18579a2a3f0c9273d951f38853096d0852d2d05dc443f", size = 3799383, upload-time = "2026-12-09T04:18:32.998Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/50/cc0468dc4deb3985ab5704d71870e6feb7f00ca5868505f251e3ae92613e/foxglove_sdk-0.32.2-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:909aa50922a16a814fd5e601a549eda6d1bd85f974eba348d0b5996e213a9790", size = 19451189, upload-time = "2026-12-09T04:18:34.781Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/4d/ca11aa6f439ea2c522e688073e7994bf99230ed666cd2698b887ea8dfc99/foxglove_sdk-0.32.2-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:6a6cd18f87919c3ca5e2d0496ecab5f8c041527556ccf3baaaef6720e533c2dd", size = 19394280, upload-time = "2026-12-09T04:18:37.008Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/53/c81b71014748301d748e95dc3573984e444f8b433fbcb4694a7e9eff7a34/foxglove_sdk-0.32.2-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:400c7f2218c828fb91bfa9cb2633c249567ab0ba836f507a33b87d0b9797a617", size = 3999179, upload-time = "2026-12-09T04:18:39.23Z" },
+    { url = "https://files.pythonhosted.org/packages/24/5a/963599179691aa570af808115b2a9e283919e7cf3cc44db2b167f24790b5/foxglove_sdk-0.32.2-cp310-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:3e6ddba153baf08076ff4584ce3217daf025cb436bf6827f9edd0c8294e27351", size = 3535574, upload-time = "2026-12-09T04:18:40.72Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/61/6387e7b5cd53b6bf564d80752a4885f6ef2ddc774409ae1b345800929103/foxglove_sdk-0.32.2-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:58251ba5db743a7cfa03ec45968b1ef700047307c29f8ea2fb05d08a1759f6d0", size = 4138866, upload-time = "2026-12-09T04:18:42.066Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/19/08baeb4e81e4efc85660efcbae91d2bd3526d523aa114355896b58e941d9/foxglove_sdk-0.32.2-cp310-abi3-pyemscripten_2026_0_wasm32.whl", hash = "sha256:ce6646e1002edb9196e0b3ca375cad03a618550576b7f07b7d33dd026ab79f16", size = 715799, upload-time = "2026-12-09T04:18:43.535Z" },
+    { url = "https://files.pythonhosted.org/packages/29/16/358019c710ef256fa93af9f9c4d528a73ab2b03f093d97f413b5f82cd1be/foxglove_sdk-0.32.2-cp310-abi3-win32.whl", hash = "sha256:bbb31c9e58dea64ff06f1d149f3a2a326ce22331d5470866a6233f9e49ab1c49", size = 2470151, upload-time = "2026-12-09T04:18:45.288Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/b7/554a6a5858e353cf8f53602e767123e89cb7b65cab7ffda4b0521de42215/foxglove_sdk-0.32.2-cp310-abi3-win_amd64.whl", hash = "sha256:738619ddad01fa84dfd5518cffac73161717294901b3ef1f7e5d6240494f72e5", size = 16785519, upload-time = "2026-12-09T04:18:46.899Z" },
+]
+
+[[package]]
 name = "grimp"
 version = "3.20"
 source = { registry = "https://pypi.org/simple" }
@@ -221,6 +242,9 @@ dora = [
     { name = "dora-rs-cli" },
     { name = "pyarrow" },
 ]
+foxglove = [
+    { name = "foxglove-sdk" },
+]
 rerun = [
     { name = "rerun-sdk" },
 ]
@@ -241,6 +265,7 @@ wire = [
 [package.dev-dependencies]
 dev = [
     { name = "robot-msgs" },
+    { name = "websocket-client" },
 ]
 
 [package.metadata]
@@ -249,6 +274,7 @@ requires-dist = [
     { name = "dora-rs", marker = "extra == 'test'", specifier = "==1.2.0" },
     { name = "dora-rs-cli", marker = "extra == 'dora'", specifier = "==1.2.0" },
     { name = "dora-rs-cli", marker = "extra == 'test'", specifier = "==1.2.0" },
+    { name = "foxglove-sdk", marker = "extra == 'foxglove'", specifier = ">=0.31" },
     { name = "import-linter", marker = "extra == 'test'", specifier = ">=2.1" },
     { name = "numpy", marker = "extra == 'wire'", specifier = ">=1.26" },
     { name = "pyarrow", marker = "extra == 'dora'" },
@@ -258,10 +284,13 @@ requires-dist = [
     { name = "rerun-sdk", marker = "extra == 'rerun'", specifier = ">=0.24" },
     { name = "ruff", marker = "extra == 'test'", specifier = ">=0.8" },
 ]
-provides-extras = ["wire", "dora", "rerun", "test"]
+provides-extras = ["wire", "dora", "rerun", "foxglove", "test"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "robot-msgs", editable = "../robot_msgs" }]
+dev = [
+    { name = "robot-msgs", editable = "../robot_msgs" },
+    { name = "websocket-client", specifier = ">=1.8" },
+]
 
 [[package]]
 name = "markdown-it-py"
@@ -762,7 +791,7 @@ wheels = [
 
 [[package]]
 name = "robot-msgs"
-version = "0.36.0"
+version = "0.37.0"
 source = { editable = "../robot_msgs" }
 dependencies = [
     { name = "dataclass-values" },
@@ -849,4 +878,13 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b0/3f/0219f8104f360c8cbfa8e4d9c5f9ea0b877428eeb927f2e39e273a00e34c/uv-0.13.8-py3-none-win32.whl", hash = "sha256:87614f62b09e3571593ffe01bf2e1dccb8df928a8423324dba80c6d0e33060eb", size = 16255203, upload-time = "2026-11-12T16:49:04.068Z" },
     { url = "https://files.pythonhosted.org/packages/6a/1d/d813afac1a7cbe3eeeca8709b47bdcd5e5189d08364b8d7a9f693082f0f1/uv-0.13.8-py3-none-win_amd64.whl", hash = "sha256:cfbc13020a64cdf2f116d2936824c38edbf41e5c07f1ea291baf02e31ebf3ed0", size = 15624377, upload-time = "2026-11-12T16:49:07.006Z" },
     { url = "https://files.pythonhosted.org/packages/98/fd/9cc888863d2326e6e5c6ae2a66d4b3ff248f9cd6bb50cb8be36a941c3e26/uv-0.13.8-py3-none-win_arm64.whl", hash = "sha256:b4184029b1b7c54409b9cd4372c73a36ef9c2d1d7cf3b0aca59c8b1932f041dc", size = 15685270, upload-time = "2026-11-12T16:49:09.93Z" },
+]
+
+[[package]]
+name = "websocket-client"
+version = "1.9.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/cb/a5abcc2891249f393827c650c6296660ce40374ac22d99ab9aea41f9d2a2/websocket_client-1.9.2.tar.gz", hash = "sha256:0fcb57545848be86992e128218fd96dd87a6769ffdb1a968dff79632b85604d0", size = 84110, upload-time = "2026-08-31T14:08:40.964Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d5/d2/cc4dc1271e464942db7ee278baae2daa99ee77cb2af744025c04da585a3e/websocket_client-1.9.2-py3-none-any.whl", hash = "sha256:e1a673830a9c7bfa47b1cd3d5e4178f4c9651d80a4eab02c9c23a1c3ec6250ce", size = 95786, upload-time = "2026-08-31T14:08:39.899Z" },
 ]
