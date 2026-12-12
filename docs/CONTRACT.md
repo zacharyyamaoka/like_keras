@@ -131,6 +131,10 @@ class Component:
     def forward(self, **inputs) -> Any     # required on leaves. Argument names must equal the In names (checked at class creation).
     def activate(self) -> None             # optional. Create state, open devices. Raise to refuse (the process exits non-zero, §5.7).
     def deactivate(self) -> None           # optional. Release devices. Must not raise.
+    # A88: optional lifecycle hooks, found by NAME and never defined on Component (an absent hook costs nothing):
+    #   configure(self) unconfigured -> inactive; cleanup(self) inactive -> unconfigured (must not raise);
+    #   shutdown(self) -> finalized (must not raise; absent: cleanup in its place); on_error(self, error) -> bool.
+    #   cls._lk_hooks lists the ones a class implements; the ROS spellings on_configure ... on_shutdown are refused.
     def now(self) -> float                 # this step's scheduled time, seconds (epoch in real time; logical under lockstep)
     def metric(self, name: str, value: float) -> None   # a custom metric, published on `metrics` at 1 Hz
     def __call__(self, **inputs) -> Any    # eager: runs forward on plain values, now() = 0.0, no backend, no thread
@@ -142,7 +146,7 @@ class Out(Generic[T]):
     def __init__(self, type: type[T]) -> None
 ```
 
-- Ports are class attributes: `state = lk.In(ServoState, stale=0.1)`. On an instance, `planner.state` is a port reference used only for wiring. In and Out names share one namespace per component; a clash is refused at class creation, as is any name that collides with a Component member.
+- Ports are class attributes: `state = lk.In(ServoState, stale=0.1)`. On an instance, `planner.state` is a port reference used only for wiring. In and Out names share one namespace per component; a clash is refused at class creation, as is any name that collides with a Component member (the reserved names include the hooks looked up by name: `reconfigure` (A80), `configure`, `cleanup`, `shutdown`, `on_error` (A88)).
 - `In` options (the semantics are §5):
   - `queue=None` is **latest**: forward sees the newest value, sampled, never waited on. `queue=n` (n ≥ 1) is a **queue** of n, drop-oldest, drops counted; queue inputs trigger the component (§5.2).
   - `stale=s`: a latest value that arrived more than `s` seconds ago (on the receiver's clock) is delivered as `None` and the input is listed in `health.stale_inputs` with level `warn`, code `InputStale`.
@@ -346,7 +350,8 @@ The build topologically sorts each group over its same-group edges, ignoring lag
 - States: `initialization` (constructed) → `operational` (after `activate`) → `offline` (after `deactivate` or an error). Published as `health.mode`.
 - `start()` activates each group's components in derived order before its first step; `stop()` deactivates in reverse. A restarted process comes back through `activate` (for the bus: `take_over`, never a bare stop).
 - `activate` raising: the group never starts, the process exits non-zero having sent no data frame (T7). An exception in `forward`: that component's group deactivates, `health` goes `error` with code `Exception` and the message, and the process keeps serving `health`, `metrics` and attach so `lk top` can see why.
-- Lifecycle commands from outside go through the Deployment and the attach socket (`activate`, `deactivate`); there is no lifecycle data port in v0.
+- Lifecycle commands from outside go through the Deployment and the attach socket: `deployment.lifecycle` and `lk lifecycle` (A88); there is no lifecycle data port.
+- **Managed lifecycle (A88, opt-in):** beside `mode`, `ComponentState.lifecycle` is `unconfigured`, `inactive`, `active`, `finalized` or `error_processing` (never mixed into `mode`; an inactive component reports mode `maintenance`, and `mode` stays a default a domain may override). `start()` configures every component (derived order, across groups) before any activate; a `configure` raising cleans up the configured ones in reverse and start raises it. `stop()` deactivates the active ones in reverse, then finalizes every configured one in reverse (`shutdown`, else `cleanup`), never twice. At runtime `deployment.lifecycle.set(c, transition)` runs under the component's own group lock (A80's `run.restart` scope): an inactive box is not stepped; from inside a step it lands at the step boundary. A forward raising in a component with `on_error`: the group deactivates as above, `on_error(error)` runs (True: cleanup, `unconfigured`; False or raising: `finalized`), and its group-mates are activated again; without `on_error`, exactly the rule above and `finalized`. dora refuses transitions (A56's pattern); a native box (C ABI v1) has activate/deactivate only.
 
 ## 6. C++ API
 

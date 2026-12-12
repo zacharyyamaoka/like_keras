@@ -145,6 +145,7 @@ first.
 | `lk stop NAME` | kill the node | systemctl's stop for a unit it started, else SIGTERM to whoever holds the name (a script too) |
 | `lk status [NAME] [--json]` / `lk list` | `ros2 node list` | running, not-running or held-by-other, with pid, address and who started it |
 | `lk ls / echo / pub / call ADDRESS`, `lk attach PART --at ADDRESS` | `ros2 topic list / echo / pub`, `ros2 service call` | attach to what is running (A72, A74) |
+| `lk lifecycle NAME get [PATH] / set PATH TRANSITION / manage MANAGER VERB` | `ros2 lifecycle get / set` | a running component's managed lifecycle (A88); last line `{name, path, manager, verb, state, states, why}`, exit 0 / 11 refused / 2 usage |
 
 TARGET is `"module:callable"` (a builder of an unstarted Deployment), or anything a resolver registered on the entry
 point group `like_keras.targets` understands: robot_drivers resolves a plugged device, so `lk start
@@ -245,3 +246,11 @@ runtime sees (step times, stale inputs, a logged error, an exception) reaches it
 (`runtime_report`, `log_record`, `forward_raised`), and it sends on ports it declares with `self.send(port, value)`;
 `lk.Out(T, monitor=True)` marks a stream `lk top` should show. The robotics domain's standard ports, `diagnostics`
 ("dx"), `log` and `metrics` among them, are `robot_components.RobotComponent`'s.
+
+**A managed lifecycle, opt-in** (A88; ROS 2 managed nodes, Nav2's lifecycle manager): a component that wants finer
+steps than `activate` / `deactivate` defines any of `configure`, `cleanup`, `shutdown` and `on_error(error) -> bool`.
+They are found by name, never defined on Component, so a component without them behaves exactly as before.
+`start()` configures every component before it activates any; `stop()` finalizes them in reverse (`shutdown`, else
+`cleanup`). At runtime `deployment.lifecycle.set(component, "deactivate")` pauses one component while every other group
+steps on, `deployment.lifecycle.manager("vision", [...])` drives several in Nav2's order, and `lk lifecycle` does both
+from a shell. Design: `docs/design/a88-component-lifecycle.md`.
