@@ -7,7 +7,8 @@ listener when one is configured (CONTRACT §15 A74: `LK_ATTACH_TCP=127.0.0.1:744
 
 Frames: `u32 length (kind + payload) | u8 kind | payload`. HELLO and DESCRIBE carry JSON, SUB a JSON list of port
 names, DATA and WRITE a u16 port index (into the datasheet's `exposed`, in order) and one LKF message, LEASE nothing,
-REFUSED JSON {reason, holder, port}. A subscriber gets each Out's cached latest value at once; a reader behind on a port
+REFUSED JSON {reason, holder, port}, LIFECYCLE a JSON request and its JSON reply (`lk lifecycle`, CONTRACT §15 A88:
+like_keras.managed.answer). A subscriber gets each Out's cached latest value at once; a reader behind on a port
 gets that port's newest value (a queued, not yet started DATA frame of the port is replaced: keep last, A81); a client whose
 16-frame send queue still fills is dropped; the deployment never waits on a client. Each exposed input has its own write lease
 (CONTRACT §15 A36): one client at a time writes it (its first WRITE on it takes it; every WRITE and the proxy's
@@ -41,7 +42,7 @@ from typing import Any
 
 from like_keras.component import Component, In, Out, path
 
-HELLO, DESCRIBE, SUB, DATA, WRITE, LEASE, REFUSED, CONTROL = range(1, 9)
+HELLO, DESCRIBE, SUB, DATA, WRITE, LEASE, REFUSED, CONTROL, LIFECYCLE = range(1, 10)
 FACILITIES = "lk.facilities"  # SUB name of every component's monitor streams (lk top; A75: Out(monitor=True)), and the socket's own
 FACILITY_PORT = 0xFFFF  # their DATA port index
 QUEUE_FRAMES = 16
@@ -226,6 +227,8 @@ class Server:
             self.selector.register(self.tcp, selectors.EVENT_READ, "tcp")
         self.selector.register(self.wake_read, selectors.EVENT_READ, "wake")
         self.closed = False
+        # A88: the deployment's `lifecycle` (set by serve), and the replies its worker threads hand the I/O thread
+        self.lifecycle, self.replies = None, collections.deque()
         self.thread = threading.Thread(target=self._loop, name=f"lk-attach-{sheet['system']}", daemon=True)
         self.thread.start()
 
@@ -316,6 +319,10 @@ class Server:
                 pass
         except BlockingIOError:
             pass
+        while self.replies:  # A88: `lk lifecycle` replies, written on this thread like every other frame
+            client, data = self.replies.popleft()
+            if not client.gone:
+                self._send(client, data)
         # WHY the newest only, encoded only for a subscriber: an exposed Out is latest (a reader wants the newest),
         # and encoding is the costly part on a busy host; it shares the GIL with the deployment's own threads
         newest, records = {}, []
@@ -414,6 +421,18 @@ class Server:
             self._write(client, None)
         elif kind == CONTROL:
             self._control(client, payload)
+        elif kind == LIFECYCLE:
+            # WHY a thread of its own: a transition runs hooks that may take seconds (a device closing) and waits for
+            # its group's step to end; the I/O thread must keep serving every other client meanwhile
+            threading.Thread(target=self._lifecycle, args=(client, json.loads(payload or b"{}")),
+                             name=f"lk-lifecycle-{self.sheet['system']}", daemon=True).start()
+
+    def _lifecycle(self, client: _Client, request: dict) -> None:
+        from like_keras.managed import answer
+
+        reply = answer(self.lifecycle, request)
+        self.replies.append((client, frame(LIFECYCLE, json.dumps(reply, default=str).encode())))
+        self._wake()
 
     def _control(self, client: _Client, payload: bytes) -> None:
         """CONTROL is refused (CONTRACT §15 A79): a name is never handed over; the running deployment keeps serving.
@@ -611,6 +630,7 @@ def serve(run) -> Server:
     log lines reach attach). Producers hand values over in their own sinks; the socket thread does the rest."""
     plan = run.plan
     server = Server(plan.datasheet, run.inputs, clock=lambda: run.epoch0 + time.monotonic() - run.mono0)
+    server.lifecycle = getattr(run, "lifecycle", None)  # A88: `lk lifecycle` reaches deployment.lifecycle here
     for name, ref in plan.graph.exposed_out.items():
         run.subscribe(ref.owner, ref.name, lambda value, sent, name=name: server.publish(name, value))
     for leaf in plan.graph.leaves:

@@ -18,6 +18,14 @@ Start and stop deployments by name (like_keras.lifecycle, A79; `ros2 run` / `ros
     lk stop NAME|TARGET           end whoever holds the name (a script too)
     lk status [NAME] [--json]     running / not-running / held-by-other (`lk list` is the same); last line JSON
 
+The managed lifecycle of a running deployment's components (like_keras.managed, A88; `ros2 lifecycle`):
+
+    lk lifecycle NAME get [PATH] [--json]             every component's state, or one's
+    lk lifecycle NAME set PATH TRANSITION             configure, activate, deactivate, cleanup or shutdown
+    lk lifecycle NAME manage MANAGER VERB             startup, pause, resume, reset or shutdown a named manager
+
+Its last stdout line is one JSON object {name, path, manager, verb, state, states, why}; exit 0 done, 11 refused, 2 usage.
+
 `send` and `attach` take the address from `--at ADDRESS` or $LK_AT; the line's grammar is like_keras.console's
 (CONTRACT §15 A72). `pub`, `echo` and `call` are like_keras.ports (A74). Exit codes: 0 ok, 2 refused, 3 no gateway or
 no answer, 4 lease held, 5 stale.
@@ -626,6 +634,77 @@ def port_command(argv: list[str]) -> int:
     return code
 
 
+LIFECYCLE_TIMEOUT_S = 60.0  # a transition runs hooks that may open or close a device
+
+
+def lifecycle_command(arguments) -> int:
+    """`lk lifecycle NAME get|set|manage ...` (CONTRACT §15 A88): one request on the attach socket of whoever runs NAME,
+    answered by its deployment.lifecycle. The last stdout line is one JSON object with exactly the keys name, path,
+    manager, verb, state, states, why. Exit 0 done, 11 refused (a name nobody runs, an unknown path or manager, an
+    illegal transition), 2 usage (argparse)."""
+    from like_keras import lifecycle, managed, names
+
+    if arguments.action == "get":
+        request = {"verb": "get", "path": arguments.path}
+    elif arguments.action == "set":
+        request = {"verb": "set", "path": arguments.path, "transition": arguments.transition}
+    else:
+        request = {"verb": "manage", "manager": arguments.manager, "action": arguments.verb}
+    reply = dict.fromkeys(managed.REPLY_KEYS)
+    reply.update(path=request.get("path"), manager=request.get("manager"),
+                 verb=request.get("transition") or request.get("action"))
+    try:
+        address = names.address(arguments.name)
+        connection = attach.connect(address, timeout_s=1.0)
+    except (OSError, ValueError) as error:
+        reply["why"] = f"nobody runs {arguments.name} (no answer on its attach socket: {error}). Fix: lk status"
+    else:
+        try:
+            connection.settimeout(LIFECYCLE_TIMEOUT_S)
+            connection.sendall(attach.frame(attach.LIFECYCLE, json.dumps(request).encode()))
+            buffer, answered = bytearray(), None
+            while answered is None:
+                chunk = connection.recv(65536)
+                if not chunk:
+                    raise ConnectionError(f"{address} closed before it answered")
+                buffer += chunk
+                for kind, payload in attach.frames(buffer):
+                    if kind == attach.LIFECYCLE:
+                        answered = json.loads(payload)
+                    elif kind == attach.REFUSED:
+                        answered = {"why": json.loads(payload).get("reason")}
+            reply.update({key: answered.get(key, reply[key]) for key in managed.REPLY_KEYS})
+        except (OSError, ValueError) as error:
+            reply["why"] = f"{arguments.name}: no lifecycle answer: {error}"
+        finally:
+            connection.close()
+    reply = {"name": arguments.name, **reply}
+    if reply["why"]:
+        print(f"lk lifecycle {arguments.name}: refused: {reply['why']}", file=sys.stderr)
+    elif not getattr(arguments, "json", False) and reply["states"]:
+        for where, state in reply["states"].items():
+            print(f"{where}  {state}")
+    print(json.dumps(reply), flush=True)
+    return lifecycle.REFUSED if reply["why"] else lifecycle.OK
+
+
+def _lifecycle_parser(commands) -> None:
+    from like_keras.managed import MANAGER_VERBS, TRANSITIONS
+
+    parser = commands.add_parser("lifecycle", help="get or set the lifecycle of a running deployment's components")
+    parser.add_argument("name", help="the NAME the deployment runs under (lk status)")
+    actions = parser.add_subparsers(dest="action", required=True)
+    getting = actions.add_parser("get", help="every component's lifecycle state, or one's")
+    getting.add_argument("path", nargs="?", help="a component path, as describe() names it (default: all)")
+    getting.add_argument("--json", action="store_true", help="only the JSON line")
+    setting = actions.add_parser("set", help="one transition of one component")
+    setting.add_argument("path", help="a component path, as describe() names it")
+    setting.add_argument("transition", choices=TRANSITIONS)
+    managing = actions.add_parser("manage", help="drive a lifecycle manager the deployment registered")
+    managing.add_argument("manager", help="the manager's name (deployment.lifecycle.manager(name, ...))")
+    managing.add_argument("verb", choices=MANAGER_VERBS)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] in (["pub"], ["echo"], ["call"]):
@@ -665,9 +744,12 @@ def main(argv: list[str] | None = None) -> int:
         commands.add_parser(command, help=text, add_help=False)
     lifecycle = importlib.import_module("like_keras.lifecycle")
     lifecycle.add_commands(commands)
+    _lifecycle_parser(commands)
     arguments = parser.parse_args(argv)
     if arguments.command in ("run", "start", "stop", "status", "list"):
         return lifecycle.run_command(arguments)
+    if arguments.command == "lifecycle":
+        return lifecycle_command(arguments)
     try:
         if arguments.command == "ls":
             return ls(arguments.address)
