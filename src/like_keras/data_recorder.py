@@ -321,17 +321,18 @@ class Rerun:
     with a CameraInfo (`width`, `height`, `k`) its depth is also a point cloud under `scene/<component>`. `layout`:
     "system" (the graph first, the default) or "device" (one device's standard view: its pictures, its cloud, one plot
     per field of its state, the logs and the graph in tabs). `focus`: keep only the ports of the part of that name (a
-    CAN bus deployment's `can14`), for one board's view of a whole bus."""
+    CAN bus deployment's `can14`), for one board's view of a whole bus. `image_hz`: at most this many pictures a second per
+    port (a live view; the MCAP backend keeps every frame)."""
 
     def __init__(self, *, web_port: int | None = None, grpc_port: int | None = None, save: str | None = None,
                  spawn: bool = False, memory: bool = False, application_id: str = "like_keras",
                  recording_id: str | None = None, degrees: bool = True, active_s: float = 1.0,
-                 layout: str = "system", focus: str | None = None) -> None:
+                 layout: str = "system", focus: str | None = None, image_hz: float = 10.0) -> None:
         if layout not in ("system", "device"):
             raise ValueError(f"Rerun(layout={layout!r}): 'system' or 'device'")
         self.options = dict(web_port=web_port, grpc_port=grpc_port, save=save, spawn=spawn, memory=memory,
                             application_id=application_id, recording_id=recording_id, degrees=degrees,
-                            active_s=active_s, layout=layout, focus=focus)
+                            active_s=active_s, layout=layout, focus=focus, image_hz=image_hz)
         self.view = None
 
     def open(self, graph: SystemGraph) -> None:

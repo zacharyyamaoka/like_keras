@@ -47,6 +47,11 @@ COLOUR_MODELS = {"rgb8": "RGB", "bgr8": "BGR", "rgba8": "RGBA", "bgra8": "BGRA",
                  "mono16": "L"}
 DEPTH_METER = {"16UC1": 1000.0, "32FC1": 1.0}  # ROS's depth conventions (robot_msgs.sensor.Image): mm, m
 JPEG_QUALITY = 85  # WHY compress colour: a 1080p camera at 30/s is ~190 MB/s raw in the viewer's memory; JPEG ~2 MB/s
+# WHY at most 10 pictures a second per port, depth as uint16 mm (measured 2026-12-11 on the real D405 through RobotDx's Open in
+# Rerun): 848x480 float32 depth at 30/s wrote 429 MB in a minute and the gRPC server blocked the recorder's drain ("Sender has been
+# blocked for over 5 seconds") while a viewer caught up. A live view needs to see the device, not keep every frame: the MCAP
+# backend is the one that keeps everything.
+IMAGE_HZ = 10.0
 LEVELS = {10: "DEBUG", 20: "INFO", 30: "WARN", 40: "ERROR", 50: "CRITICAL"}
 
 
@@ -78,6 +83,8 @@ class LiveView:
         self.graph, self.degrees, self.active_s = graph, degrees, active_s
         # WHY **view: `layout` is this module's own function (the graph's positions), so the option is read by name
         self.layout, self.focus = view.get("layout") or "system", view.get("focus")
+        self.image_period = 1.0 / float(view.get("image_hz") or IMAGE_HZ)
+        self._image_at: dict[str, float] = {}
         self.images: list[str] = []  # entity names under images/, in arrival order
         self.state_fields: list[str] = []  # fields seen on a state port (the device layout's plots)
         self.clouds: set[str] = set()  # components whose depth is drawn under a Pinhole
@@ -90,7 +97,8 @@ class LiveView:
         sinks = []
         if web_port is not None or grpc_port is not None:
             # WHY loopback: a robot's live feed is not public; forward the port to share it
-            server = rr.GrpcServerSink(bind_ip="127.0.0.1", port=grpc_port or 9876)
+            # WHY newest_first: a viewer that connects to a running view gets what the device shows NOW first, then history
+            server = rr.GrpcServerSink(bind_ip="127.0.0.1", port=grpc_port or 9876, newest_first=True)
             sinks.append(server)
             if web_port is not None:
                 rr.serve_web_viewer(web_port=web_port, open_browser=False, connect_to=server.uri)
@@ -140,7 +148,7 @@ class LiveView:
         self._time(t)
         kind = _record_kind(value)
         if kind == "image":
-            self._image(topic, value)
+            self._image(topic, value, t)
             return
         if kind == "camera_info":
             self._camera_info(topic, value)
@@ -161,7 +169,7 @@ class LiveView:
         if stats is None or stats.rate < TEXT_RATE:
             self.stream.log("system/messages", rr.TextLog(f"{self.graph.short(topic)}: {_text(value)}", level="DEBUG"))
 
-    def _image(self, topic: str, value) -> None:
+    def _image(self, topic: str, value, t: float) -> None:
         import numpy as np
 
         data = np.asarray(value.data)
@@ -171,6 +179,10 @@ class LiveView:
         key = (getattr(header, "stamp", None), data.shape, getattr(header, "seq", None))
         if key[0] is not None and self._last_frame.get(topic) == key:
             return  # the same frame handed again
+        # WHY the run's clock t, not the wall: under lockstep the run's seconds are logical and a test is deterministic
+        if t - self._image_at.get(topic, -1e18) < self.image_period - 1e-9:
+            return  # more often than a live view needs (IMAGE_HZ)
+        self._image_at[topic] = t
         self._last_frame[topic] = key
         name = _part(self.graph.short(topic))
         if name not in self.images:
@@ -178,6 +190,8 @@ class LiveView:
             self.stream.send_blueprint(self.blueprint())
         encoding = str(value.encoding)
         if encoding in DEPTH_METER:
+            if data.dtype != np.uint16:  # metres as float32: millimetres as uint16, half the bytes, the same picture
+                data, encoding = np.clip(np.nan_to_num(data) * 1000.0, 0, 65535).astype(np.uint16), "16UC1"
             depth = rr.DepthImage(data, meter=DEPTH_METER[encoding], colormap="turbo")
             self.stream.log(f"images/{name}", depth)
             component = topic.rpartition(".")[0]

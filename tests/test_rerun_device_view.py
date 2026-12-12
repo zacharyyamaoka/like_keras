@@ -14,6 +14,10 @@ Rows are read back with `rerun rrd print` (an oracle outside like_keras), as tes
 
 from __future__ import annotations
 
+import pathlib
+import re
+import subprocess
+import sys
 import time
 
 import numpy as np
@@ -94,7 +98,7 @@ def views(blueprint):
 
 def test_a_camera_is_its_pictures_and_its_point_cloud(tmp_path):
     rrd = tmp_path / "camera.rrd"
-    memory, backend = Memory(), Rerun(save=str(rrd), layout="device", application_id="lk_test", recording_id="cam")
+    memory, backend = Memory(), Rerun(save=str(rrd), layout="device", application_id="lk_test", recording_id="cam", image_hz=1000)
     run(Camera(), "cam", DataRecorder(backend, memory))
     frames = {getattr(value.header, "stamp", None) for topic, value, _ in memory.messages
               if topic == "cam.part.current_state" and value.data.size}
@@ -111,6 +115,18 @@ def test_a_camera_is_its_pictures_and_its_point_cloud(tmp_path):
     assert ("Spatial2DView", "/images/part.depth") in kinds, kinds
     assert ("Spatial3DView", "/scene") in kinds, kinds
     assert not [origin for kind, origin in kinds if kind == "TimeSeriesView" and origin.startswith("/values/")], kinds
+
+
+def test_pictures_are_at_most_image_hz_and_depth_is_millimetres(tmp_path):
+    rrd = tmp_path / "slow.rrd"
+    run(Camera(), "slow", DataRecorder(Rerun(save=str(rrd), layout="device", application_id="lk_test", image_hz=10)), seconds=1.0)
+    rows = rows_per_entity(rrd)
+    # 50 steps a second, a new frame every other step (25/s) for 1 s: at most 10 a second reach the view (WHY: IMAGE_HZ)
+    assert 9 <= rows["/images/part.current_state"] <= 11, rows
+    printed = subprocess.run([str(pathlib.Path(sys.executable).with_name("rerun")), "rrd", "print", "-vvv", str(rrd)],
+                             capture_output=True, text=True, timeout=120).stdout
+    datatypes = set(re.findall(r"channel_datatype: (\d+)", printed))
+    assert datatypes == {"8"}, datatypes  # Rerun's ChannelDatatype U16 (8): the float metres went in as uint16 millimetres
 
 
 def test_a_board_is_every_field_of_its_state(tmp_path):
