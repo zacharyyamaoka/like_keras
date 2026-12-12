@@ -21,13 +21,11 @@ import sys
 import time
 
 import pytest
-
 from robot_msgs.control import ServoState
 
 import like_keras as lk
 from like_keras import codec
 from like_keras.data_recorder import DataRecorder, Mcap
-
 from tests.test_data_recorder import loop, run_lockstep
 
 REPO = pathlib.Path(__file__).resolve().parents[1]

@@ -362,7 +362,7 @@ class Foxglove:
     Needs the `foxglove` extra."""
 
     def __init__(self, port: int | None = None, *, host: str = "127.0.0.1", name: str = "like_keras") -> None:
-        self.options = dict(port=port, host=host, name=name)
+        self.options = {"port": port, "host": host, "name": name}
         self.server = None
         self._graph: SystemGraph | None = None
 

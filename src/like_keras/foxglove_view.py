@@ -114,7 +114,7 @@ class Server:
         try:
             self.server = foxglove.start_server(name=name, host=host, port=port or 0, context=self.context,
                                                 server_listener=self.subscribers)
-        except Exception as error:  # noqa: BLE001 - the SDK raises its own error type for a taken port
+        except Exception as error:  # the SDK raises its own error type for a taken port
             raise OSError(f"Foxglove: cannot serve on {host}:{port} ({error})") from error
         self.port = self.server.port
         self.url = f"ws://{host if host not in ('', '0.0.0.0') else LOOPBACK}:{self.port}"
