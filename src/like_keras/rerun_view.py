@@ -97,8 +97,9 @@ class LiveView:
         sinks = []
         if web_port is not None or grpc_port is not None:
             # WHY loopback: a robot's live feed is not public; forward the port to share it
-            # WHY newest_first: a viewer that connects to a running view gets what the device shows NOW first, then history
-            server = rr.GrpcServerSink(bind_ip="127.0.0.1", port=grpc_port or 9876, newest_first=True)
+            # WHY not newest_first: a viewer that connects late would replay the blueprints newest first, and the OLDEST
+            # (sent before the first picture or field arrived) would end up active (seen 2026-12-11 on the real fdcanusb)
+            server = rr.GrpcServerSink(bind_ip="127.0.0.1", port=grpc_port or 9876)
             sinks.append(server)
             if web_port is not None:
                 rr.serve_web_viewer(web_port=web_port, open_browser=False, connect_to=server.uri)
