@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Component Lifecycle Proposals</title>
+<style>
+:root{--bg:#fbfbfa;--fg:#1d1d1f;--mute:#5d5d63;--line:#dedde0;--card:#fff;--acc:#2f5fd0;--good:#1f7a4a;--warn:#9a6200;--bad:#b3261e;--code:#f3f2f5;--pick:#eaf0ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141416;--fg:#e9e9ec;--mute:#a2a2aa;--line:#2e2e33;--card:#1c1c20;--acc:#8fb0ff;--good:#6fd39c;--warn:#f0b75a;--bad:#ff8a80;--code:#232328;--pick:#1d2640}}
+:root[data-theme="dark"]{--bg:#141416;--fg:#e9e9ec;--mute:#a2a2aa;--line:#2e2e33;--card:#1c1c20;--acc:#8fb0ff;--good:#6fd39c;--warn:#f0b75a;--bad:#ff8a80;--code:#232328;--pick:#1d2640}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
+main{max-width:980px;margin:0 auto;padding:28px 16px 80px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin:40px 0 10px;padding-top:8px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:18px 0 6px}
+.sub{color:var(--mute);margin:0 0 18px}
+.verdict{background:var(--pick);border:1px solid var(--line);border-left:4px solid var(--acc);padding:14px 16px;border-radius:8px}
+code,pre{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:6px}
+code{padding:1px 5px}pre{padding:12px 14px;overflow-x:auto;margin:8px 0}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:8px 0}
+@media (max-width:700px){table{display:block;overflow-x:auto}}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:600}
+td.n{text-align:center;font-variant-numeric:tabular-nums}
+tr.pick td{background:var(--pick)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 18px 14px;margin:18px 0}
+.card h2{border:0;margin-top:14px}
+.pc{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:700px){.pc{grid-template-columns:1fr}}
+.pc ul{margin:4px 0;padding-left:18px}
+.plus{color:var(--good);font-weight:600}.minus{color:var(--bad);font-weight:600}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);margin-left:6px;vertical-align:middle}
+.tag.rec{border-color:var(--acc);color:var(--acc)}
+svg text{fill:var(--fg);font:12px -apple-system,Segoe UI,sans-serif}
+svg .box{fill:var(--card);stroke:var(--fg);stroke-width:1.2}
+svg .tr{fill:none;stroke:var(--mute);stroke-width:1.2}
+svg .new{stroke:var(--acc)}
+svg .lbl{fill:var(--mute);font-size:11px}
+svg .newl{fill:var(--acc);font-size:11px}
+.muted{color:var(--mute)}
+</style>
+</head>
+<body><main>
+
+<h1>Component lifecycle for like_keras — 5 proposals</h1>
+<p class="sub">2026-12-12 · based on ROS 2 managed nodes (<code>rclcpp_lifecycle</code>) and Nav2's <code>lifecycle_manager</code> · nothing implemented yet</p>
+
+<div class="verdict">
+<b>Recommendation: Proposal 1 (optional hooks by name) + the Nav2-style manager verbs from Proposal 3, as one amendment.</b>
+A component that only writes <code>forward</code> — or <code>activate</code>/<code>deactivate</code> like every component today — is untouched. A component that wants ROS granularity adds <code>configure</code> / <code>cleanup</code> / <code>shutdown</code> / <code>on_error</code>. The Deployment gets <code>deployment.lifecycle.startup / pause / resume / reset / shutdown</code> on any subtree, plus <code>lk lifecycle NAME get|set</code> mirroring <code>ros2 lifecycle</code>. It scores highest (4.55 / 5) and reuses the A80 per-component restart seam that already exists.
+</div>
+
+<h2>What already exists, and the real gap</h2>
+<p>Challenging the brief a bit: like_keras is not starting from zero. It already has a two-state lifecycle, just collapsed.</p>
+<table>
+<tr><th>ROS 2 managed node</th><th>like_keras today</th><th>Gap</th></tr>
+<tr><td>constructor</td><td><code>__init__</code> (final; Config + State only)</td><td>— same</td></tr>
+<tr><td><code>on_configure</code> (Unconfigured → Inactive)</td><td><i>folded into</i> <code>activate()</code></td><td><b>No Inactive state.</b> You can't have a motor driver connected and configured but torque-off / not stepping.</td></tr>
+<tr><td><code>on_activate</code> (Inactive → Active)</td><td><code>activate()</code> — "create state, open devices"</td><td>Does configure+activate in one go</td></tr>
+<tr><td><code>on_deactivate</code> (Active → Inactive)</td><td><code>deactivate()</code> — "release devices"</td><td>Does deactivate+cleanup in one go</td></tr>
+<tr><td><code>on_cleanup</code> (Inactive → Unconfigured)</td><td>—</td><td>missing</td></tr>
+<tr><td><code>on_shutdown</code> (any → Finalized)</td><td><code>Deployment.stop()</code>, process-wide only</td><td>No per-component shutdown</td></tr>
+<tr><td><code>on_error</code> (ErrorProcessing → Unconfigured | Finalized)</td><td><code>forward_raised(error)</code> hook; group deactivates, health → <code>error</code></td><td>No recovery transition: a raised forward is offline for good</td></tr>
+<tr><td>external transition service <code>/change_state</code></td><td>CONTRACT §5.7 says "through the Deployment and the attach socket" — <b>not actually implemented</b> on the attach socket</td><td>No way to transition one component at runtime (except A80's restart-tier config change)</td></tr>
+<tr><td>Nav2 <code>lifecycle_manager</code>: ordered startup/pause/resume/reset/shutdown + bond</td><td><code>start()</code> activates groups in derived order; <code>stop()</code> reverse. Whole deployment only.</td><td>No subtree bring-up, no pause/resume</td></tr>
+<tr><td><code>ros2 lifecycle get/set/list</code></td><td><code>lk run/start/stop/status</code> — <b>process</b> lifecycle (A79)</td><td>No component-level CLI</td></tr>
+</table>
+<p>The building block we need is already in <code>backends/inproc.py</code>: <code>run.restart(leaf, fn)</code> (A80) deactivates/activates <i>one</i> component holding only its own group's lock while every other group keeps stepping. Every proposal below reuses it.</p>
+
+<h3>Target state machine (ROS 2 primary states; blue = what like_keras gains)</h3>
+<svg viewBox="0 0 900 260" width="100%" role="img" aria-label="ROS 2 lifecycle state machine mapped onto like_keras">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g style="color:var(--mute)">
+<rect class="box new" x="20" y="90" width="150" height="56" rx="8"/><text x="95" y="114" text-anchor="middle">Unconfigured</text><text x="95" y="132" text-anchor="middle" class="lbl">today: "initialization"</text>
+<rect class="box new" x="270" y="90" width="150" height="56" rx="8"/><text x="345" y="114" text-anchor="middle">Inactive</text><text x="345" y="132" text-anchor="middle" class="newl">new: ready, not stepping</text>
+<rect class="box" x="520" y="90" width="150" height="56" rx="8"/><text x="595" y="114" text-anchor="middle">Active</text><text x="595" y="132" text-anchor="middle" class="lbl">today: "operational"</text>
+<rect class="box" x="740" y="90" width="140" height="56" rx="8"/><text x="810" y="114" text-anchor="middle">Finalized</text><text x="810" y="132" text-anchor="middle" class="lbl">today: "offline"</text>
+<rect class="box new" x="340" y="200" width="200" height="44" rx="8"/><text x="440" y="226" text-anchor="middle">ErrorProcessing → on_error()</text>
+<path class="tr new" d="M170,108 L270,108" marker-end="url(#a)" style="color:var(--acc)"/><text x="220" y="100" text-anchor="middle" class="newl">configure</text>
+<path class="tr new" d="M270,130 L170,130" marker-end="url(#a)" style="color:var(--acc)"/><text x="220" y="146" text-anchor="middle" class="newl">cleanup</text>
+<path class="tr" d="M420,108 L520,108" marker-end="url(#a)"/><text x="470" y="100" text-anchor="middle" class="lbl">activate</text>
+<path class="tr" d="M520,130 L420,130" marker-end="url(#a)"/><text x="470" y="146" text-anchor="middle" class="lbl">deactivate</text>
+<path class="tr new" d="M595,90 C595,40 810,40 810,90" marker-end="url(#a)" style="color:var(--acc)"/><text x="700" y="44" text-anchor="middle" class="newl">shutdown (from any)</text>
+<path class="tr new" d="M595,146 C595,190 560,215 540,218" marker-end="url(#a)" style="color:var(--acc)"/><text x="610" y="186" class="newl">forward / hook raised</text>
+<path class="tr new" d="M340,222 C150,222 95,190 95,146" marker-end="url(#a)" style="color:var(--acc)"/><text x="150" y="180" class="newl">on_error → True: recover</text>
+<path class="tr new" d="M540,236 C760,240 810,200 810,146" marker-end="url(#a)" style="color:var(--acc)"/><text x="660" y="252" class="newl">on_error → False</text>
+</g>
+</svg>
+
+<h2>Success criteria (weighted, before the options)</h2>
+<table>
+<tr><th>#</th><th>Criterion</th><th>Weight</th><th>Why</th></tr>
+<tr><td>C1</td><td><b>Zero-cost opt-in</b> — a component with only <code>forward</code>, or <code>activate/deactivate</code>, needs no change and behaves exactly as today</td><td class="n">30%</td><td>your hard requirement</td></tr>
+<tr><td>C2</td><td><b>ROS / Nav2 parity</b> — same state names, transitions, ordered bring-up, <code>ros2 lifecycle</code>-shaped CLI (zero relearning)</td><td class="n">20%</td><td>"base this on ROS lifecycle and Nav2"</td></tr>
+<tr><td>C3</td><td><b>Decentralized</b> — transitioning one component never stalls the others (A80 precedent)</td><td class="n">20%</td><td>Zach 12-11: "shouldn't affect the other components at all"</td></tr>
+<tr><td>C4</td><td><b>Lean core</b> — no new dependency, small public surface (§3 count), base Component stays empty (A75)</td><td class="n">15%</td><td>runtime cores stay dependency-free</td></tr>
+<tr><td>C5</td><td><b>Every backend</b> — inproc, dora, C++ <code>native</code>, attach socket</td><td class="n">15%</td><td>the same deployment runs everywhere</td></tr>
+</table>
+
+<!-- ============================================================ P1 -->
+<div class="card">
+<h2>1 · Optional hooks by name <span class="tag rec">recommended (with 3)</span></h2>
+<p>Exactly the A80 <code>reconfigure</code> pattern: the new hooks are <b>looked up by name, not defined on Component</b>. Present → called; absent → a no-op. <code>activate</code>/<code>deactivate</code> keep their meaning <i>for a component that defines nothing else</i>, so every existing component (robot_components' parts, the CAN bus, cameras) is unchanged.</p>
+<pre><code>class MoteusServo(lk.Component):
+    command = lk.In(JointCommand); feedback = lk.Out(JointState)
+
+    def configure(self):          # Unconfigured → Inactive: open the port, read the config, no torque
+        self.bus = open_fdcanusb(self.config.port)
+    def activate(self):           # Inactive → Active: enable torque; forward() starts being called
+        self.bus.enable(self.config.can_id)
+    def deactivate(self):         # Active → Inactive: torque off, port stays open (fast re-activate)
+        self.bus.stop(self.config.can_id)
+    def cleanup(self):            # Inactive → Unconfigured: close the port
+        self.bus.close()
+    def on_error(self, error) -> bool:   # True: back to Unconfigured (recoverable); False: Finalized
+        return isinstance(error, BusTimeout)
+
+    def forward(self, command): ...</code></pre>
+<pre><code>deployment.start()                                  # = configure all, then activate all (Nav2 order)
+deployment.lifecycle.deactivate(robot.hw.j1)        # j1 alone → Inactive; every other group keeps stepping
+deployment.lifecycle.state(robot.hw.j1)             # "inactive"
+deployment.lifecycle.activate(robot.hw.j1)</code></pre>
+<p><b>Rule that keeps C1 true:</b> a component without <code>configure</code> has its <code>activate</code> run at the configure→…→active edge as one step (today's behaviour), and an Inactive request for it means "deactivated" (resources released) — the same as today's restart tier.</p>
+<div class="pc"><div><span class="plus">For</span><ul>
+<li>Smallest change; one runtime field (<code>mode</code>) gains <code>inactive</code>/<code>finalized</code></li>
+<li>Same names and edges as <code>rclcpp_lifecycle</code></li>
+<li>Per-leaf transitions ride <code>run.restart(leaf, fn)</code>'s lock scope → C3 for free on inproc</li>
+<li>Health <code>mode</code> already published; just more values</li>
+</ul></div><div><span class="minus">Against</span><ul>
+<li>Inactive needs the scheduler to <i>skip</i> a leaf's step (new, small: a flag checked per box)</li>
+<li>Hooks found by name are invisible to type checkers (A80 accepted that trade)</li>
+<li>C++ native boxes need an ABI v2 entry for configure/cleanup (or stay two-state until then)</li>
+</ul></div></div>
+</div>
+
+<!-- ============================================================ P2 -->
+<div class="card">
+<h2>2 · A separate base class <code>lk.ManagedComponent</code></h2>
+<p>The rclpy way: <code>Node</code> vs <code>LifecycleNode</code>. Plain <code>Component</code> keeps two hooks; subclass <code>ManagedComponent</code> to get <code>on_configure / on_activate / on_deactivate / on_cleanup / on_shutdown / on_error</code>, each returning <code>Transition.SUCCESS | FAILURE | ERROR</code> like ROS's <code>CallbackReturn</code>.</p>
+<pre><code>class MoteusServo(lk.ManagedComponent):
+    def on_configure(self, previous: lk.State) -> lk.Transition:
+        self.bus = open_fdcanusb(self.config.port)
+        return lk.Transition.SUCCESS
+    def on_activate(self, previous): ...
+    def on_error(self, previous): return lk.Transition.SUCCESS   # → Unconfigured</code></pre>
+<div class="pc"><div><span class="plus">For</span><ul>
+<li>Most literal ROS port; explicit, type-checkable, documented in one class</li>
+<li>FAILURE vs raise distinction (refuse vs broken) is explicit</li>
+</ul></div><div><span class="minus">Against</span><ul>
+<li>Two base classes is ROS's own regret: libraries must pick one, wrappers can't mix (robot_components' <code>RobotComponent</code> would have to choose or double)</li>
+<li>Conflicts with A75 "base Component stays empty" spirit — the class carries the protocol, not the domain</li>
+<li>Return codes in Python where raise already means "refuse" (§5.7) — two ways to say no</li>
+</ul></div></div>
+</div>
+
+<!-- ============================================================ P3 -->
+<div class="card">
+<h2>3 · A Nav2-style lifecycle manager over any subtree <span class="tag rec">recommended (with 1)</span></h2>
+<p>No change to Component at all on its own: a manager drives a <b>named, ordered set</b> of components through Nav2's five verbs. It is the orchestration half; Proposal 1 is the per-component half. Ordering comes from the System's derived order (already computed for <code>start()</code>), overridable.</p>
+<pre><code>vision = deployment.lifecycle.manager("vision", [cell.overhead_cam, cell.depth_filter, cell.detector])
+vision.startup()     # configure all in order, then activate all (Nav2: autostart)
+vision.pause()       # deactivate in reverse order — arm stack keeps running
+vision.resume()      # activate in order
+vision.reset()       # deactivate + cleanup → Unconfigured
+vision.shutdown()    # → Finalized
+vision.state()       # {"overhead_cam": "active", ...}</code></pre>
+<pre><code># CLI, mirrors `ros2 lifecycle` / Nav2's manage_nodes service, through the attach socket
+lk lifecycle cell get                        # every component and its state
+lk lifecycle cell set robot.hw.j1 deactivate
+lk lifecycle cell manage vision pause</code></pre>
+<p><b>Bond:</b> Nav2's bond is a heartbeat; we already have one — the component's health stream. If a managed member goes <code>error</code>/<code>offline</code>, the manager (opt-in <code>bond=True</code>) pauses the rest of its set, which is Nav2's behaviour.</p>
+<div class="pc"><div><span class="plus">For</span><ul>
+<li>Subtree bring-up is what Nav2 actually buys you (bring the vision stack down without touching the arm)</li>
+<li>Works with today's two-hook components too (pause = deactivate)</li>
+<li>Gives §5.7's promised "lifecycle through the attach socket" a real implementation</li>
+</ul></div><div><span class="minus">Against</span><ul>
+<li>Alone it can't express Inactive (configured but idle) — needs 1 for that</li>
+<li>A second notion of grouping next to scheduling groups; must be clear it's a set, not a thread</li>
+</ul></div></div>
+</div>
+
+<!-- ============================================================ P4 -->
+<div class="card">
+<h2>4 · Lifecycle as ports (domain-owned, BT-driven)</h2>
+<p>A75 kept the base Component portless, so this lives in <code>robot_components.RobotComponent</code>: a standard <code>lifecycle_request: In[LifecycleRequest]</code> and <code>lifecycle_state: Out[LifecycleState]</code> (robot_msgs types). The runtime intercepts the request before <code>forward</code> and runs the hook. A behaviour tree (robot_behaviour_tree) or the cell's SCXML machine drives bring-up by publishing requests.</p>
+<pre><code>with lk.System("cell") as cell:
+    bringup = CommissioningTree()
+    j1(lifecycle_request=bringup.j1_lifecycle)      # wired like any other port
+    bringup(j1_state=j1.lifecycle_state)</code></pre>
+<div class="pc"><div><span class="plus">For</span><ul>
+<li>Recorded, replayable, visible in Rerun/Foxglove like any message</li>
+<li>Crosses dora processes for free — no new control channel</li>
+<li>A BT doing commissioning ("configure bus, then servos, then activate") is a natural fit (~/commissioning_agent)</li>
+</ul></div><div><span class="minus">Against</span><ul>
+<li>An Inactive component isn't stepping, so it can't read its own request port — the runtime has to special-case the port anyway</li>
+<li>Only robotics components get it; a generic like_keras component doesn't</li>
+<li>§5.7 explicitly said "no lifecycle data port in v0" — reverses a decision</li>
+</ul></div></div>
+<p class="muted">Best as a <i>later adapter</i> on top of 1+3: a <code>LifecycleBridge</code> component whose forward calls <code>deployment.lifecycle.*</code>.</p>
+</div>
+
+<!-- ============================================================ P5 -->
+<div class="card">
+<h2>5 · The lifecycle as a data machine per component (SCXML)</h2>
+<p>Transitions are a table, not code: like_keras ships the ROS 2 machine as the default; a component may declare its own (adding <code>calibrating</code>, <code>homing</code>, <code>software_update</code> — robot_components already has <code>DRIVER_OWNED = ("initialization", "software_update")</code>). Hooks bind to transition names: <code>on_&lt;transition&gt;</code>.</p>
+<pre><code>class FiveBarArm(RobotComponent):
+    Lifecycle = lk.lifecycle.ros2().extend(
+        states=["homing"], transitions=[("inactive", "home", "homing"), ("homing", "homed", "inactive")])
+    def on_home(self): ...</code></pre>
+<div class="pc"><div><span class="plus">For</span><ul>
+<li>Most expressive; viewable as a diagram; same engine idea as part_status.scxml</li>
+<li>Homing/calibration become first-class states instead of ad-hoc flags</li>
+</ul></div><div><span class="minus">Against</span><ul>
+<li>robot_state_machine pulls python-statemachine → breaks the lean core unless re-implemented as a tiny interpreter</li>
+<li>Custom states fragment the vocabulary — a manager can't reason about "homing" generically; ROS deliberately fixed the primary states for that reason</li>
+<li>Homing is a <i>skill</i> (BT), not a lifecycle state — mixing them is the mistake ROS avoided</li>
+</ul></div></div>
+</div>
+
+<h2>Scoring</h2>
+<table>
+<tr><th>Proposal</th><th>C1 opt-in 30%</th><th>C2 ROS 20%</th><th>C3 decentral 20%</th><th>C4 lean 15%</th><th>C5 backends 15%</th><th>Total /5</th></tr>
+<tr class="pick"><td><b>1 + 3 together</b></td><td class="n">5</td><td class="n">5</td><td class="n">5</td><td class="n">4</td><td class="n">3</td><td class="n"><b>4.55</b></td></tr>
+<tr><td>1 · hooks by name</td><td class="n">5</td><td class="n">4</td><td class="n">5</td><td class="n">5</td><td class="n">3</td><td class="n">4.50</td></tr>
+<tr><td>3 · manager only</td><td class="n">5</td><td class="n">3</td><td class="n">4</td><td class="n">5</td><td class="n">4</td><td class="n">4.25</td></tr>
+<tr><td>2 · ManagedComponent class</td><td class="n">4</td><td class="n">5</td><td class="n">4</td><td class="n">3</td><td class="n">3</td><td class="n">3.90</td></tr>
+<tr><td>4 · ports</td><td class="n">3</td><td class="n">3</td><td class="n">5</td><td class="n">3</td><td class="n">5</td><td class="n">3.70</td></tr>
+<tr><td>5 · SCXML machine</td><td class="n">4</td><td class="n">2</td><td class="n">4</td><td class="n">1</td><td class="n">2</td><td class="n">2.85</td></tr>
+</table>
+<p class="muted">C5 is 3 for the recommendation because dora (A56 still refuses cross-process live changes) and C++ native (ABI v1 has only activate/deactivate) both need follow-up work; inproc and the attach socket get it on day one.</p>
+
+<h2>If you pick 1 + 3: what the amendment would contain</h2>
+<ul>
+<li><b>Frozen red tests first</b> (<code>tests/test_a88_lifecycle.py</code>): a forward-only component and an activate/deactivate-only component behave byte-identically (C1); configure→activate order across a System matches Nav2; deactivating one leaf while a neighbour in another group keeps ≥ half its rate (A80's C3 test reused); <code>on_error → True</code> returns to Unconfigured and re-startup works; <code>lk lifecycle get/set</code> over the attach socket.</li>
+<li><b>Runtime:</b> <code>ComponentState.mode</code> gains <code>unconfigured / inactive / active / finalized / error_processing</code> (published in health; old names kept as aliases for one release); the step loop skips non-active boxes.</li>
+<li><b>Deployment:</b> <code>deployment.lifecycle</code> (get / set / manager) built on <code>run.restart</code>'s per-group lock.</li>
+<li><b>CLI:</b> <code>lk lifecycle</code>, mirroring <code>ros2 lifecycle get/set/list/nodes</code>.</li>
+<li><b>Not in v1:</b> dora cross-process transitions, C++ ABI v2, lifecycle ports (Proposal 4 as an adapter later).</li>
+</ul>
+
+<h2>Sources</h2>
+<ul class="muted">
+<li>ROS 2 design: <i>Managed nodes</i> (design.ros2.org/articles/node_lifecycle.html) — primary states, transition states, callback return codes</li>
+<li>Nav2 <code>nav2_lifecycle_manager</code> — <code>manage_nodes</code> service (STARTUP, PAUSE, RESUME, RESET, SHUTDOWN), autostart, bond heartbeat</li>
+<li>like_keras: <code>src/like_keras/component.py</code> (activate/deactivate, <code>ComponentState.mode</code>), <code>backends/inproc.py</code> (<code>run.restart</code>), <code>docs/CONTRACT.md</code> §5.7 and A75/A79/A80, <code>src/like_keras/lifecycle.py</code> (process-level <code>lk run/start/stop</code>)</li>
+<li>robot_components: <code>status.py</code> (<code>DRIVER_OWNED</code>), <code>hardware.py</code> / <code>can_bus.py</code> activate/deactivate</li>
+</ul>
+</main></body></html>
