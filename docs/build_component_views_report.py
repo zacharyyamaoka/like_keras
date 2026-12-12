@@ -25,9 +25,11 @@ SHOTS = [
     ("rerun-jtc-dx.png", "pendulum.jtc, Dx: its own health records over time (components/pendulum.jtc/health) and its "
      "runtime metrics, one line per name (components/pendulum.jtc/metrics/<name>), no other component's (A83)."),
     ("rerun-jtc-logs.png", "pendulum.jtc, Logs: its own log stream (components/pendulum.jtc/log; empty: it logged nothing "
-     "in this run)."),
+     "in this run). The tab stays where it was clicked: a first capture jumped back to the first component's Overview, "
+     "because each re-sent blueprint is made active; the backend now re-sends only a changed one (fc9451d)."),
     ("rerun-bus-state.png", "pendulum.bus, State: position, velocity and effort from its own state, in degrees, "
      "drawn from the samples the recorder handed the views once the port spoke (graph.samples())."),
+    ("rerun-bus-dx.png", "pendulum.bus, Dx: the health fields of its own state (temperature, fault code)."),
 ]
 
 
