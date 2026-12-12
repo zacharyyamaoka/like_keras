@@ -125,9 +125,9 @@ class LiveView:
             self.stream.spawn(connect=False)
             sinks.append(rr.GrpcSink())
         if sinks:
-            self.stream.set_sinks(*sinks, default_blueprint=self.blueprint())
+            self.stream.set_sinks(*sinks, default_blueprint=self._sent(self.blueprint()))
         elif not memory:
-            self.stream.send_blueprint(self.blueprint())
+            self.stream.send_blueprint(self._sent(self.blueprint()))
         self._log_statics()
         self.positions = layout(graph)
         edges = []
@@ -222,7 +222,7 @@ class LiveView:
         name = _part(self.graph.short(topic))
         if name not in self.images:
             self.images.append(name)
-            self.stream.send_blueprint(self.blueprint())
+            self._resend()
         encoding = str(value.encoding)
         if encoding in DEPTH_METER:
             if data.dtype != np.uint16:  # metres as float32: millimetres as uint16, half the bytes, the same picture
@@ -262,7 +262,7 @@ class LiveView:
                         static=True)
         if component not in self.clouds:
             self.clouds.add(component)
-            self.stream.send_blueprint(self.blueprint())
+            self._resend()
 
     def _values(self, topic: str, value) -> None:
         if not dataclasses.is_dataclass(value):
@@ -289,7 +289,7 @@ class LiveView:
                 if is_state and field_name not in self.state_fields:
                     self.state_fields.append(field_name)
                     self.state_fields.sort(key=_field_order)
-                self.stream.send_blueprint(self.blueprint())
+                self._resend()
             for column, number in columns:
                 self.stream.log(f"values/{_part(field_name)}/{_part(column)}/{port}", rr.Scalars(number * scale))
 
@@ -298,7 +298,7 @@ class LiveView:
         if self._views_stale:  # a port spoke for the first time: its sample may add plots to the views
             self._draw_views()
             self._log_statics()
-            self.stream.send_blueprint(self.blueprint())
+            self._resend()
         self._time(t)
         ids, positions, colours, labels, radii = [], [], [], [], []
         for component in self.graph.components:
@@ -346,6 +346,18 @@ class LiveView:
         return rrb.Blueprint(rrb.Tabs(*self._parts, mine, active_tab=0), rrb.TimePanel(state="collapsed"),
                              rrb.SelectionPanel(state="hidden"), rrb.BlueprintPanel(state="hidden"),
                              collapse_panels=False)
+
+    def _sent(self, blueprint: rrb.Blueprint) -> rrb.Blueprint:
+        self._last_sent = _shape(blueprint.root_container)
+        return blueprint
+
+    def _resend(self) -> None:
+        """Send the blueprint again only when it changed. WHY (seen 2026-12-11 on the pendulum): each send makes it
+        active, so the viewer jumps back to its first tab; a click on a component's Logs tab was undone by the
+        views redrawn, identical, when a late port first spoke."""
+        blueprint = self.blueprint()
+        if _shape(blueprint.root_container) != getattr(self, "_last_sent", None):
+            self.stream.send_blueprint(self._sent(blueprint))
 
     def _draw_views(self) -> None:
         """Call the injected views (A84): their parts go into `blueprint()`; their statics are logged once each."""
@@ -466,6 +478,14 @@ def _columns(raw, names: list[str] | None) -> list[tuple[str, float]]:
         return []
     labels = names if names and len(names) == len(numbers) else [str(i) for i in range(len(numbers))]
     return list(zip(labels, numbers, strict=True))
+
+
+def _shape(item) -> tuple:
+    """A blueprint part's structure (kind, name, origin, active tab, contents, depth first): equal shapes draw alike."""
+    children = getattr(item, "contents", None)
+    nested = tuple(_shape(child) for child in children) if children and not hasattr(item, "origin") else str(children)
+    return (type(item).__name__, str(getattr(item, "name", "")), str(getattr(item, "origin", "")),
+            str(getattr(item, "active_tab", "")), str(getattr(item, "grid_columns", "")), nested)
 
 
 def _nested(raw) -> list[tuple[str, float]]:
