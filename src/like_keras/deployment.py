@@ -449,6 +449,9 @@ class Deployment(System):
             plan = self._plan()
             if (sink := self._sink()) is not None:
                 sink._lk_open(plan.datasheet)  # the graph it draws, before the run's first message
+                # A87: where it streams, for a passive reader of the attach socket (served from this very dict); after
+                # `hash`, never in it: the same deployment hashes the same whatever ports were free
+                plan.datasheet["recorder"] = sink.advertised()
             self._running_plan = plan
             for leaf in [*leaves_of(self._system), *leaves_of(self)]:  # get/set Config, State go through the run (A56)
                 leaf._lk.live = self.live
@@ -489,8 +492,13 @@ class Deployment(System):
             _ending.after_stop()
 
     def describe(self) -> dict[str, Any]:
-        """Run every check (CONTRACT §4.3), then return the plan: the device datasheet."""
-        return self._plan().datasheet
+        """Run every check (CONTRACT §4.3), then return the plan: the device datasheet. While its data recorder runs, the
+        sheet also says where it streams (`recorder`, A87; not in `hash`)."""
+        sheet = self._plan().datasheet
+        sink = self._sink() if self._running_plan is not None else None
+        if sink is not None and (said := sink.advertised()) is not None:
+            sheet["recorder"] = said
+        return sheet
 
     def summary(self) -> str:
         """Print and return the placement: each process, its threads and their rates with the boxes each steps in

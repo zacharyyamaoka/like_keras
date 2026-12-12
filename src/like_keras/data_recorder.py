@@ -24,6 +24,12 @@ A backend is any object with four calls, all made from the recorder's own drain 
     frame(t: float, stats: dict[str, PortStats]) -> None # `hz` times a second: counts, rates, the latest value
     close() -> None
     watched(topic: str) -> bool                          # optional: is anyone consuming this topic right now?
+    advertise() -> dict                                  # optional: where a reader finds it once open (A87)
+
+WHY `advertise` (Zach, 2026-12-11: RobotDx's "Open in Rerun / Open in Foxglove" per device lands on THAT component's
+view): a running deployment's datasheet carries `recorder: {"backends": [backend.advertise(), ...]}` (`kind` plus the
+backend's addresses), so a passive reader of the attach socket (RobotDx, `lk ls`) finds the live viewers without
+being told; the section is outside the datasheet's `hash` (free ports are chosen at start).
 
 WHY `watched` (Zach, 2026-12-11: "if no one's consuming the data recorder stuff, then it should kind of be lazy and not
 be doing computation"): a live backend that knows nobody reads a topic says so, and the recorder then skips its
@@ -325,6 +331,17 @@ class DataRecorder(Component):
     def _lk_params(self) -> dict[str, Any]:
         return {"backends": [type(backend).__name__ for backend in self.params.backends], "hz": self.params.hz}
 
+    def advertised(self) -> dict[str, Any] | None:
+        """The datasheet's `recorder` section while open (A87): each backend's `advertise()` (a backend without one is
+        listed by its class name only); None before open and after close."""
+        if self._thread is None:
+            return None
+        found = []
+        for backend in self.params.backends:
+            said = backend.advertise() if callable(getattr(backend, "advertise", None)) else None
+            found.append(dict(said) if said else {"kind": type(backend).__name__.lower()})
+        return {"backends": found, "hz": self.params.hz}
+
 
 class Mcap:
     """MCAP, like_keras's own writer (like_keras.record, CONTRACT §8): one channel per port, LKF messages."""
@@ -347,6 +364,9 @@ class Mcap:
 
     def frame(self, t: float, stats: dict[str, PortStats]) -> None:
         self._recorder.flush()
+
+    def advertise(self) -> dict[str, Any]:
+        return {"kind": "mcap", "path": self.path}
 
     def close(self) -> None:
         if self._recorder is not None:
@@ -422,6 +442,13 @@ class Rerun:
     def url(self) -> str | None:
         """The web viewer's address once open (None without `web_port`)."""
         return None if self.view is None else self.view.url
+
+    def advertise(self) -> dict[str, Any]:
+        """A87: `web` (the web viewer, None without `web_port`), `grpc` (what `rerun --connect` takes, None without a
+        server), `tabs` (the injected views' names, in the viewer's order: a reader picks a component's tab by name)."""
+        view = self.view
+        return {"kind": "rerun", "web": view and view.url, "grpc": view and view.grpc_url,
+                "tabs": view.tabs() if view is not None else []}
 
 
 class Foxglove:
@@ -506,6 +533,13 @@ class Foxglove:
     @property
     def port(self) -> int | None:
         return None if self.server is None else self.server.port
+
+    def advertise(self) -> dict[str, Any]:
+        """A87: `ws`, `app` (the app.foxglove.dev link), `layouts` {name: the file written, None when no
+        `layouts_dir`}: a layout cannot be passed by URL, so a reader shows the file to import), `lazy`."""
+        return {"kind": "foxglove", "ws": self.url, "app": self.app_url, "lazy": True,
+                "layouts": {name: (os.path.join(self.layouts_dir, f"{name}.json") if self.layouts_dir else None)
+                            for name in self.layouts}}
 
     @property
     def url(self) -> str | None:

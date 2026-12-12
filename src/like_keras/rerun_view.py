@@ -106,7 +106,7 @@ class LiveView:
         self._draw_views()  # before the first blueprint: it already holds them
         self.health: dict[str, str] = {}
         self.fields: list[str] = []
-        self.url = None
+        self.url = self.grpc_url = None
         sinks = []
         if web_port is not None or grpc_port is not None:
             # WHY loopback: a robot's live feed is not public; forward the port to share it
@@ -114,6 +114,7 @@ class LiveView:
             # (sent before the first picture or field arrived) would end up active (seen 2026-12-11 on the real fdcanusb)
             server = rr.GrpcServerSink(bind_ip="127.0.0.1", port=grpc_port or 9876)
             sinks.append(server)
+            self.grpc_url = server.uri
             if web_port is not None:
                 rr.serve_web_viewer(web_port=web_port, open_browser=False, connect_to=server.uri)
                 self.url = f"http://127.0.0.1:{web_port}/?url={server.uri}"
@@ -358,6 +359,10 @@ class LiveView:
         blueprint = self.blueprint()
         if _shape(blueprint.root_container) != getattr(self, "_last_sent", None):
             self.stream.send_blueprint(self._sent(blueprint))
+
+    def tabs(self) -> list[str]:
+        """The names of the injected views' top containers, in the order the viewer shows them (A87)."""
+        return [str(getattr(part, "name", None) or "") for part in self._parts]
 
     def _draw_views(self) -> None:
         """Call the injected views (A84): their parts go into `blueprint()`; their statics are logged once each."""

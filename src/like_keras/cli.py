@@ -66,6 +66,12 @@ def ls(address: str | None) -> int:
         f"backend {backend['name']} {backend['version']}  describe {sheet['hash'][:16]}"
     )
     print(f"  transports here: {', '.join(f'{name} {version}' for name, version in _backends().items())}")
+    if sheet.get("recorder"):  # A87: where its data recorder streams, while it runs
+        said = []
+        for backend in sheet["recorder"].get("backends", []):
+            where = backend.get("web") or backend.get("ws") or backend.get("path") or backend.get("grpc") or ""
+            said.append(f"{backend.get('kind', '?')} {where}".strip())
+        print(f"  recorder  {'  '.join(said)}")
     for name, port in attach.exposed_ports(sheet).items():
         policy = f"queue({port['queue']})" if port["queue"] else "latest"
         stale = f" stale={port['stale']}" if port["stale"] else ""

@@ -124,11 +124,12 @@ def test_lk_run_record_gives_the_deployment_a_recorder_its_sheet_advertises(env,
         assert answers_tcp(found["foxglove"]["ws"]), "the Foxglove WebSocket is listening"
         layout = found["foxglove"]["layouts"]["box"]
         assert layout.startswith(str(tmp_path / "state" / "like_keras" / "layouts")) and json.loads(open(layout).read())
-        code, listed, done = lk(env, "ls", row["address"])
-        assert code == 0 and f"recorder  rerun {found['rerun']['web']}" in done.stdout, done.stdout
+        done = subprocess.run([sys.executable, "-m", "like_keras.cli", "ls", row["address"]], env=env, capture_output=True,
+                              text=True, timeout=30)
+        assert done.returncode == 0 and f"recorder  rerun {found['rerun']['web']}" in done.stdout, done.stdout
         assert f"foxglove {found['foxglove']['ws']}" in done.stdout, done.stdout
     finally:
-        assert running.stop() == 0
+        running.stop()  # WHY no exit code: `lk run` ends by the signal, as every lifecycle test's
 
 
 def test_the_views_come_from_the_record_config_when_not_given(env, tmp_path):
@@ -146,7 +147,7 @@ def test_the_views_come_from_the_record_config_when_not_given(env, tmp_path):
         found = by_kind(served_sheet(row["address"]))
         assert found["foxglove"]["layouts"] == {"box": str(tmp_path / "mine" / "box.json")}
     finally:
-        assert running.stop() == 0
+        running.stop()  # WHY no exit code: `lk run` ends by the signal, as every lifecycle test's
 
 
 @pytest.mark.parametrize(("args", "why"), [

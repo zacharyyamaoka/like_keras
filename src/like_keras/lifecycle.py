@@ -6,6 +6,17 @@
     lk stop NAME|TARGET                  end whoever holds the name (a script too); systemctl's stop for our unit
     lk status [NAME|TARGET] [--json]     running / not-running / held-by-other, read only (`lk list` is the same)
 
+`run` and `start` take `--record rerun,foxglove` (A87): the deployment gets a DataRecorder in its recorder slot, each
+backend on a free loopback port, and its datasheet then says where they stream (`recorder`), so a reader of the attach
+socket (RobotDx, `lk ls`) opens them. `--rerun-views` / `--foxglove-layouts` name the per-component views as
+"module:callable" (A84); when not given they come from $XDG_CONFIG_HOME/like_keras/record.toml (`rerun_views`,
+`foxglove_layouts`, `pythonpath` = folders to import them from, `layouts_dir`), so like_keras still imports no view
+package (config, not code):
+
+    rerun_views = "robot_component_viz.rerun:recorder_views"
+    foxglove_layouts = "robot_component_viz.foxglove:recorder_layouts"
+    pythonpath = ["/home/bam/robot_component_viz/src"]
+
 TARGET is "module:callable" (a builder taking no arguments that returns an unstarted Deployment; the name defaults to
 TARGET itself), or anything a registered resolver understands (entry point group `like_keras.targets`, plus the
 "module:callable" resolvers in $LK_TARGETS): robot_drivers resolves a device key such as `usb:8086:0b5b:130523071221`.
@@ -227,16 +238,129 @@ def status_all() -> list[dict]:
     return [rows[name] for name in sorted(rows)]
 
 
+# ---------------------------------------------------------------- --record (A87)
+
+RECORD_BACKENDS = ("rerun", "foxglove")
+RECORD_CONFIG = ("like_keras", "record.toml")  # under $XDG_CONFIG_HOME (default ~/.config)
+RECORD_KEYS = ("rerun_views", "foxglove_layouts", "pythonpath", "layouts_dir")
+SDK = {"rerun": ("rerun", "rerun-sdk"), "foxglove": ("foxglove", "foxglove-sdk")}
+
+
+@dataclasses.dataclass(frozen=True)
+class Record:
+    """What `--record` asked for, the config's defaults filled in and every name resolved (so a refusal comes before the
+    name is taken)."""
+
+    backends: tuple[str, ...]
+    rerun_views: Callable | None = None
+    foxglove_layouts: Callable | None = None
+    layouts_dir: str = ""
+
+
+def _config_home() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+
+
+def record_config() -> dict:
+    """$XDG_CONFIG_HOME/like_keras/record.toml, {} when there is none. Refused: a file that does not parse, an unknown key."""
+    import tomllib
+
+    path = _config_home().joinpath(*RECORD_CONFIG)
+    if not path.is_file():
+        return {}
+    try:
+        found = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise Refused(f"{path}: {error}") from None
+    unknown = sorted(set(found) - set(RECORD_KEYS))
+    if unknown:
+        raise Refused(f"{path}: unknown key(s) {', '.join(unknown)}; known: {', '.join(RECORD_KEYS)}")
+    return found
+
+
+def record_options(record: str, rerun_views: str = "", foxglove_layouts: str = "") -> Record:
+    """`--record WORDS` with its views resolved: the flags, else the config's. Raises Refused naming what is wrong."""
+    words = tuple(dict.fromkeys(word.strip() for word in record.split(",") if word.strip()))
+    wrong = [word for word in words if word not in RECORD_BACKENDS]
+    if not words or wrong:
+        raise Refused(f"--record {record!r}: {', '.join(wrong) or 'nothing'} is not a backend; give "
+                      f"{', '.join(RECORD_BACKENDS)} (comma separated)")
+    import importlib.util
+
+    for word in words:
+        module, package = SDK[word]
+        if importlib.util.find_spec(module) is None:
+            raise Refused(f"--record {word}: {sys.executable} has no {package} (install like_keras[{word}] into its env)")
+    config = record_config()
+    for folder in reversed(config.get("pythonpath") or []):
+        folder = os.path.expanduser(str(folder))
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+
+    def named(spec: str, what: str) -> Callable | None:
+        if not spec:
+            return None
+        try:
+            found = _load(spec)
+        except (ImportError, AttributeError, ValueError) as error:
+            raise Refused(f"{what} {spec}: {type(error).__name__}: {error}") from None
+        if not callable(found):
+            raise Refused(f"{what} {spec} is not callable")
+        return found
+
+    return Record(words, named(rerun_views or config.get("rerun_views", "") if "rerun" in words else "", "--rerun-views"),
+                  named(foxglove_layouts or config.get("foxglove_layouts", "") if "foxglove" in words else "",
+                        "--foxglove-layouts"),
+                  os.path.expanduser(str(config.get("layouts_dir") or "")))
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def with_recorder(deployment: Any, name: str, record: Record) -> Any:
+    """`deployment` with a DataRecorder of `record`'s backends in its recorder slot (refused when it has one already)."""
+    from like_keras.data_recorder import DataRecorder, Foxglove, Rerun
+
+    if getattr(deployment, "recorder", None) is not None:
+        raise Refused(f"{name} has a data recorder of its own already: run it without --record")
+    safe = re.sub(r"[^A-Za-z0-9_.@-]+", "_", name)
+    backends = []
+    if "rerun" in record.backends:
+        backends.append(Rerun(web_port=_free_port(), grpc_port=_free_port(), application_id=f"lk_{safe}",
+                              recording_id=safe, views=record.rerun_views))
+    if "foxglove" in record.backends:
+        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+        folder = Path(record.layouts_dir) if record.layouts_dir else state / "like_keras" / "layouts" / safe
+        backends.append(Foxglove(name=name, layouts=record.foxglove_layouts,
+                                 layouts_dir=folder if record.foxglove_layouts else None))
+    deployment.recorder = DataRecorder(*backends)
+    return deployment
+
+
+def record_args(record: str = "", rerun_views: str = "", foxglove_layouts: str = "") -> list[str]:
+    """The same options as `lk run` arguments (what `lk start` hands its unit)."""
+    found = ["--record", record] if record else []
+    found += ["--rerun-views", rerun_views] if rerun_views else []
+    return found + (["--foxglove-layouts", foxglove_layouts] if foxglove_layouts else [])
+
+
 # ---------------------------------------------------------------- the verbs
 
 
-def run(text: str, name: str | None = None, *, emit=print) -> int:
-    """Foreground: hold the name, build, serve until a signal ends the process. Refused/already-running return."""
+def run(text: str, name: str | None = None, *, emit=print, record: str = "", rerun_views: str = "",
+        foxglove_layouts: str = "") -> int:
+    """Foreground: hold the name, build, serve until a signal ends the process. Refused/already-running return.
+    `record` ("rerun,foxglove"): the deployment gets a data recorder (A87)."""
     try:
         target = resolve(text, name)
+        recording = record_options(record, rerun_views, foxglove_layouts) if record else None
     except Refused as refused:
         emit(json.dumps(row(text, name, "refused", why=str(refused))))
         return REFUSED
+    build = target.build if recording is None else (lambda: with_recorder(target.build(), target.name, recording))
     unit = os.environ.get(UNIT_ENV) or None
     by = f"lk start (unit {unit})" if unit else f"lk run pid {os.getpid()}"
 
@@ -245,7 +369,7 @@ def run(text: str, name: str | None = None, *, emit=print) -> int:
         sys.stdout.flush()
 
     try:
-        return names.own(target.name, target.build, ready=ready, by=by)
+        return names.own(target.name, build, ready=ready, by=by)
     except names.NameTaken as taken:
         holder = taken.holder or {}
         emit(json.dumps(row(text, target.name, "already-running", address=names.address(target.name),
@@ -257,11 +381,18 @@ def run(text: str, name: str | None = None, *, emit=print) -> int:
     except Refused as refused:
         emit(json.dumps(row(text, target.name, "refused", why=str(refused))))
         return REFUSED
+    except ImportError as error:  # WHY: a recorder backend or view whose package this interpreter lacks (A87)
+        if recording is None:
+            raise
+        emit(json.dumps(row(text, target.name, "refused", why=f"--record: {sys.executable}: {error}")))
+        return REFUSED
 
 
-def start(text: str, name: str | None = None, *, timeout_s: float = START_TIMEOUT_S) -> tuple[int, dict]:
+def start(text: str, name: str | None = None, *, timeout_s: float = START_TIMEOUT_S, record: str = "",
+          rerun_views: str = "", foxglove_layouts: str = "") -> tuple[int, dict]:
     """`lk run TARGET` as a systemd transient user unit (it outlives the caller, logs go to the journal, stop is
-    systemctl's). Refuses a running name: no replace, ever. Waits until the name answers."""
+    systemctl's). Refuses a running name: no replace, ever. Waits until the name answers. `record` and its views are
+    handed to the unit's `lk run` as they are (A87)."""
     try:
         target = resolve(text, name)
     except Refused as refused:
@@ -278,14 +409,17 @@ def start(text: str, name: str | None = None, *, timeout_s: float = START_TIMEOU
                             why=f"{unit} is {_unit_state(unit).get('ActiveState')} but holds no name: "
                                 f"systemctl --user stop {unit}")
     _systemctl("reset-failed", unit)  # a failed run of the same name would block the unit name
-    env = {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", TARGETS_ENV) if os.environ.get(key)}
+    # WHY the config and state homes too (A87): `--record` reads record.toml and writes layouts where the caller would
+    env = {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", TARGETS_ENV, "XDG_CONFIG_HOME", "XDG_STATE_HOME")
+           if os.environ.get(key)}
     env.update(target.env)
     env[UNIT_ENV] = unit
     command = ["systemd-run", "--user", f"--unit={unit}", "--collect", "--quiet", "--property=KillSignal=SIGTERM",
                f"--property=TimeoutStopSec={int(STOP_TIMEOUT_S)}", f"--working-directory={os.getcwd()}",
                f"--description=like_keras deployment {target.name} (lk start {text})",
                *[f"--setenv={key}={value}" for key, value in sorted(env.items())],
-               "--", target.python or sys.executable, "-m", "like_keras.cli", "run", text, "--name", target.name]
+               "--", target.python or sys.executable, "-m", "like_keras.cli", "run", text, "--name", target.name,
+               *record_args(record, rerun_views, foxglove_layouts)]
     try:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError) as error:
@@ -354,6 +488,11 @@ def add_commands(commands) -> None:
     for parser in (running, starting):
         parser.add_argument("target", help='"module:callable", or a target a resolver knows (a device key)')
         parser.add_argument("--name", help="the name to serve under (default: the resolver's, or TARGET)")
+        parser.add_argument("--record", default="", help="give it a data recorder: rerun,foxglove (A87)")
+        parser.add_argument("--rerun-views", default="", help="module:callable drawing per-component Rerun views "
+                                                              "(default: record.toml's rerun_views)")
+        parser.add_argument("--foxglove-layouts", default="", help="module:callable drawing per-component Foxglove "
+                                                                   "layouts (default: record.toml's foxglove_layouts)")
     starting.add_argument("--timeout", type=float, default=START_TIMEOUT_S, help="seconds to wait for it to answer")
     stopping = commands.add_parser("stop", help="stop whoever runs NAME (a script too)")
     stopping.add_argument("target", help="NAME, or a TARGET that resolves to it")
@@ -372,9 +511,11 @@ def _say(reply: dict) -> None:
 
 def run_command(arguments) -> int:
     if arguments.command == "run":
-        return run(arguments.target, arguments.name, emit=lambda line: print(line, flush=True))
+        return run(arguments.target, arguments.name, emit=lambda line: print(line, flush=True), record=arguments.record,
+                   rerun_views=arguments.rerun_views, foxglove_layouts=arguments.foxglove_layouts)
     if arguments.command == "start":
-        code, reply = start(arguments.target, arguments.name, timeout_s=arguments.timeout)
+        code, reply = start(arguments.target, arguments.name, timeout_s=arguments.timeout, record=arguments.record,
+                            rerun_views=arguments.rerun_views, foxglove_layouts=arguments.foxglove_layouts)
         _say(reply)
         return code
     if arguments.command == "stop":
@@ -393,5 +534,5 @@ def run_command(arguments) -> int:
     return OK
 
 
-__all__ = ["GROUP", "Refused", "Target", "name_of", "resolve", "run", "start", "status", "status_all", "stop",
+__all__ = ["GROUP", "Record", "Refused", "Target", "record_options", "with_recorder", "name_of", "resolve", "run", "start", "status", "status_all", "stop",
            "unit_of"]
