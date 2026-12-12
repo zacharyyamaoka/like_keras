@@ -229,10 +229,84 @@ lk lifecycle cell manage vision pause</code></pre>
 </table>
 <p class="muted">C5 is 3 for the recommendation because dora (A56 still refuses cross-process live changes) and C++ native (ABI v1 has only activate/deactivate) both need follow-up work; inproc and the attach socket get it on day one.</p>
 
+<h2>Lifecycle vs the component's status machine: one hierarchy, two owners</h2>
+<p class="muted">Added after Zach's question (2026-12-12): "it's like a hierarchical state machine… this one is good for the outer thing, the lifecycle of the component, but within that lifecycle the within-component things provide the specifics?"</p>
+<p><b>Yes. In statechart terms (Harel, and SCXML's compound states), the status machine is a substate nested inside the lifecycle's <code>Active</code> state.</b> The two machines answer different questions, change for different reasons and belong to different packages:</p>
+<table>
+<tr><th></th><th>Outer: lifecycle (like_keras)</th><th>Inner: status (robot_components <code>part_status.scxml</code>)</th></tr>
+<tr><td>Question</td><td>Is the runtime running this box, and what has it acquired?</td><td>Is it ready to do its job right now, and if not, why?</td></tr>
+<tr><td>States</td><td>unconfigured · inactive · active · finalized (+ error processing)</td><td>robot_msgs <code>std.MODES</code>: initialization · operational · maintenance · software_update · offline</td></tr>
+<tr><td>Who moves it</td><td><b>Commanded</b> from outside: the manager, <code>lk lifecycle set</code>, a behaviour tree</td><td><b>Computed</b> on every tick from its inputs (driver status, error, <code>control</code>, diagnostics level), as a pure function (PEP 0003)</td></tr>
+<tr><td>What runs</td><td>A hook per transition: <code>configure</code>, <code>activate</code>…</td><td>Nothing: the state is the published status</td></tr>
+<tr><td>Vocabulary</td><td>Generic, the same for every component (ROS fixed it so that managers can reason about any node)</td><td>Domain-owned (A75), and each part may add its own rows: <code>transition(machine=...)</code></td></tr>
+<tr><td>Exists when</td><td>Always</td><td>Only while Active: it is stepped once per <code>forward</code></td></tr>
+</table>
+
+<svg viewBox="0 0 900 330" width="100%" role="img" aria-label="Status machine nested inside the lifecycle's Active state, with an activity region in parallel">
+<defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g style="color:var(--mute)">
+<rect class="box" x="10" y="30" width="130" height="44" rx="8"/><text x="75" y="57" text-anchor="middle">Unconfigured</text>
+<rect class="box" x="10" y="130" width="130" height="44" rx="8"/><text x="75" y="157" text-anchor="middle">Inactive</text>
+<rect class="box" x="10" y="250" width="130" height="44" rx="8"/><text x="75" y="277" text-anchor="middle">Finalized</text>
+<path class="tr" d="M75,74 L75,130" marker-end="url(#b)"/><text x="82" y="106" class="lbl">configure</text>
+<path class="tr" d="M140,152 L190,152" marker-end="url(#b)"/><text x="146" y="144" class="lbl">activate</text>
+<rect class="box new" x="190" y="10" width="700" height="310" rx="12" style="fill:none"/>
+<text x="206" y="32" class="newl" style="font-size:13px;font-weight:600">Active  (outer: like_keras lifecycle)</text>
+<rect class="box" x="206" y="44" width="420" height="262" rx="10" style="fill:none;stroke-dasharray:4 3"/>
+<text x="218" y="64" style="font-weight:600">Status region: part_status.scxml (std.MODES)</text>
+<rect class="box" x="220" y="80" width="120" height="36" rx="6"/><text x="280" y="103" text-anchor="middle">initialization</text>
+<rect class="box" x="370" y="80" width="120" height="36" rx="6"/><text x="430" y="103" text-anchor="middle">operational</text>
+<rect class="box" x="220" y="150" width="120" height="36" rx="6"/><text x="280" y="173" text-anchor="middle">software_update</text>
+<rect class="box" x="370" y="150" width="120" height="36" rx="6"/><text x="430" y="173" text-anchor="middle">maintenance</text>
+<rect class="box" x="510" y="80" width="100" height="36" rx="6"/><text x="560" y="103" text-anchor="middle">offline</text>
+<path class="tr" d="M340,98 L370,98" marker-end="url(#b)"/>
+<rect class="box new" x="380" y="210" width="230" height="84" rx="6" style="fill:none;stroke-dasharray:3 3"/>
+<text x="390" y="228" class="newl">optional deeper level (a part's own rows):</text>
+<text x="390" y="246" class="newl">maintenance.calibrating</text>
+<text x="390" y="262" class="newl">maintenance.homing</text>
+<text x="390" y="278" class="newl">software_update.flashing / verifying</text>
+<path class="tr new" d="M430,186 L460,210" marker-end="url(#b)" style="color:var(--acc)"/>
+<text x="224" y="222" class="lbl">initial state on every</text><text x="224" y="238" class="lbl">entry to Active: initialization</text>
+<line x1="640" y1="50" x2="640" y2="300" style="stroke:var(--line);stroke-dasharray:6 4"/>
+<text x="652" y="64" style="font-weight:600">Activity region (parallel)</text>
+<text x="652" y="84" class="lbl">robot_activity / the skill's BT</text>
+<rect class="box" x="660" y="100" width="100" height="34" rx="6"/><text x="710" y="122" text-anchor="middle">idle</text>
+<rect class="box" x="660" y="150" width="100" height="34" rx="6"/><text x="710" y="172" text-anchor="middle">processing</text>
+<path class="tr" d="M710,134 L710,150" marker-end="url(#b)"/>
+<text x="652" y="216" class="lbl">busy vs idle is a different</text><text x="652" y="232" class="lbl">axis from ready vs not,</text><text x="652" y="248" class="lbl">so it runs beside status,</text><text x="652" y="264" class="lbl">not under it</text>
+<path class="tr" d="M190,280 L140,272" marker-end="url(#b)"/><text x="146" y="300" class="lbl">shutdown</text>
+</g>
+</svg>
+
+<h3>Where each of your examples lands</h3>
+<table>
+<tr><th>Thing</th><th>Level</th><th>Why</th></tr>
+<tr><td><b>Device firmware update</b> (flashing a moteus)</td><td>Inner: <code>software_update</code></td><td>The component stays Active, keeps stepping, talks to the driver and reports progress. That is row 3 of part_status.scxml today, with the driver as the authority.</td></tr>
+<tr><td><b>Updating the component's own code</b> (a new class version)</td><td>Outer: deactivate, then replace, then activate</td><td>The box itself is swapped. That's <code>live.replace</code> / A67 warm rollback / the A80 restart tier, not a status.</td></tr>
+<tr><td><b>Maintenance</b> (disabled on purpose, a calibration utility)</td><td>Inner: <code>maintenance</code> (substates if a part wants them)</td><td>Reads and diagnostics keep running, so it's still Active. DroneCAN: "not doing its job on purpose".</td></tr>
+<tr><td><b>Paused on purpose, resources kept</b> (torque off, port open)</td><td>Outer: <code>Inactive</code></td><td>forward isn't called, so the inner machine isn't stepped. The runtime has to publish its status for it (projection below).</td></tr>
+<tr><td><b>Processing / busy</b></td><td>Parallel region, not deeper nesting</td><td>PEP 0003 keeps status as "readiness, not severity". Busy vs idle is a third axis, beside status and the diagnostics level, owned by robot_activity or the skill's behaviour tree. Folding it into status would hide which axis is wrong.</td></tr>
+<tr><td><b>Homing / calibrating</b></td><td>Inner substate of maintenance, driven by a skill</td><td>Proposal 5 rejected these as <i>lifecycle</i> states. As <i>status</i> substates they're fine: domain-owned, and a reader that only knows MODES still sees <code>maintenance</code>.</td></tr>
+</table>
+
+<h3>Three rules that make the nesting hold together</h3>
+<ol>
+<li><b>Don't reuse the same words at both levels.</b> Today like_keras's <code>ComponentState.mode</code> uses <code>initialization / operational / offline</code>, the same words as std.MODES, so "operational" means two things. With the lifecycle amendment the outer level takes ROS's names (unconfigured / inactive / active / finalized) and publishes them as their own field (<code>lifecycle</code>), and <code>DiagnosticRecord.mode</code> carries only the inner status.</li>
+<li><b>Project the outer state onto status when the inner one can't run.</b> An Inactive or Unconfigured component isn't stepped, so it can't publish its own status. The runtime fills it in, so a dashboard that reads only status still shows one honest answer:
+<table>
+<tr><th>Lifecycle</th><th>Published status</th></tr>
+<tr><td>unconfigured, finalized, error processing</td><td><code>offline</code></td></tr>
+<tr><td>inactive</td><td><code>maintenance</code> (deliberately not doing its job: the same meaning as <code>control=False</code> today)</td></tr>
+<tr><td>active</td><td>whatever the inner machine computes, starting at <code>initialization</code> on every entry (SCXML's initial substate; row 5's "one clean step before operational")</td></tr>
+</table></li>
+<li><b>The inner level can't command the outer one; it can only fail upward.</b> The status machine is computed and never sets the lifecycle. If the core raises, the inner state goes <code>offline</code> (row 4). If it keeps raising, or a hook raises, the outer level enters error processing and <code>on_error</code> decides whether to recover. The lifecycle stays under outside control (the manager, the CLI, a behaviour tree), as in ROS, and the status stays a pure function, as in PEP 0003.</li>
+</ol>
+<p>This also explains the package split. like_keras owns the outer machine because it's generic and has no dependencies. robot_components owns the inner one (SCXML on robot_state_machine) because it's domain vocabulary. That's the reason Proposal 5, which put SCXML into like_keras, scored last: the hierarchy already splits across the two packages along the A75 line.</p>
+
 <h2>If you pick 1 + 3: what the amendment would contain</h2>
 <ul>
 <li><b>Frozen red tests first</b> (<code>tests/test_a88_lifecycle.py</code>): a forward-only component and an activate/deactivate-only component behave byte-identically (C1); configure→activate order across a System matches Nav2; deactivating one leaf while a neighbour in another group keeps ≥ half its rate (A80's C3 test reused); <code>on_error → True</code> returns to Unconfigured and re-startup works; <code>lk lifecycle get/set</code> over the attach socket.</li>
-<li><b>Runtime:</b> <code>ComponentState.mode</code> gains <code>unconfigured / inactive / active / finalized / error_processing</code> (published in health; old names kept as aliases for one release); the step loop skips non-active boxes.</li>
+<li><b>Runtime:</b> a new <code>ComponentState.lifecycle</code> field with <code>unconfigured / inactive / active / finalized / error_processing</code>, published beside the status and never mixed into it. While not Active, the status is projected as in the table above. The step loop skips boxes that aren't active.</li>
 <li><b>Deployment:</b> <code>deployment.lifecycle</code> (get / set / manager) built on <code>run.restart</code>'s per-group lock.</li>
 <li><b>CLI:</b> <code>lk lifecycle</code>, mirroring <code>ros2 lifecycle get/set/list/nodes</code>.</li>
 <li><b>Not in v1:</b> dora cross-process transitions, C++ ABI v2, lifecycle ports (Proposal 4 as an adapter later).</li>
