@@ -45,6 +45,11 @@ we keep our fundamental classes pure"*; *"so yes I agree with 1 and 3"*.
 - `mode` keeps today's values for every path that exists today (`initialization` before start, `operational` while
   active, `offline` after stop or an error). New: an **inactive** component reports mode `maintenance` (DroneCAN's
   "not doing its job on purpose"; the same word robot_msgs std.MODES and robot_components use).
+- **like_keras's `mode` is a default a domain may override.** robot_components' RobotComponent replaces it with its type
+  machine's box (PEP 0007) and projects the lifecycle through machine rows (`unconfigured` → `initialization`,
+  `inactive` → `maintenance`, `finalized`/`error_processing` → `offline`). like_keras tests assert `mode` only on plain
+  Components. On the wire the lifecycle rides in `header.meta["lifecycle"]`, not a new robot_msgs field (agreed with the
+  component state machine session, 2026-12-12).
 - `runtime_report` keeps being called (about once a second) while a component is inactive, with
   `report.lifecycle == "inactive"`, so a domain component can publish its status for it.
 
