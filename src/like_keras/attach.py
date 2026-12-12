@@ -7,8 +7,9 @@ listener when one is configured (CONTRACT §15 A74: `LK_ATTACH_TCP=127.0.0.1:744
 
 Frames: `u32 length (kind + payload) | u8 kind | payload`. HELLO and DESCRIBE carry JSON, SUB a JSON list of port
 names, DATA and WRITE a u16 port index (into the datasheet's `exposed`, in order) and one LKF message, LEASE nothing,
-REFUSED JSON {reason, holder, port}. A subscriber gets each Out's cached latest value at once; a client whose 16-frame
-send queue fills is dropped; the deployment never waits on a client. Each exposed input has its own write lease
+REFUSED JSON {reason, holder, port}. A subscriber gets each Out's cached latest value at once; a reader behind on a port
+gets that port's newest value (a queued, not yet started DATA frame of the port is replaced: keep last, A81); a client whose
+16-frame send queue still fills is dropped; the deployment never waits on a client. Each exposed input has its own write lease
 (CONTRACT §15 A36): one client at a time writes it (its first WRITE on it takes it; every WRITE and the proxy's
 heartbeat LEASE, each lease_s / 3, renew every lease the client holds); a holder silent for lease_s loses them, and
 each input it held is retracted, so the controller holds (R5).
@@ -166,7 +167,8 @@ def request(address: str, timeout_s: float = 1.0) -> tuple[dict, dict, socket.so
 
 class _Client:
     def __init__(self, connection: socket.socket) -> None:
-        self.connection, self.inbox, self.outbox = connection, bytearray(), collections.deque()
+        # outbox: [port index or None, frame bytes]; head_sent: bytes of the first already sent (it is never replaced)
+        self.connection, self.inbox, self.outbox, self.head_sent = connection, bytearray(), collections.deque(), 0
         self.name, self.lease_s, self.subscribed = "?", 0.25, set()
         self.gone = False  # left or dropped: a lease it held lives on only by its hold
 
@@ -332,7 +334,7 @@ class Server:
             data = self._data(index, value) if readers else None
             if data is not None:
                 for client in readers:
-                    self._send(client, data)
+                    self._send(client, data, port=index)
         readers = [client for client in clients if FACILITIES in client.subscribed]
         for value in records if readers else ():
             data = frame(DATA, struct.pack("<H", FACILITY_PORT) + codec.lkf(value))
@@ -489,7 +491,15 @@ class Server:
             else:
                 slot.write(None, self.clock())
 
-    def _send(self, client: _Client, data: bytes) -> None:
+    def _send(self, client: _Client, data: bytes, port: int | None = None) -> None:
+        if port is not None:
+            # A81 keep last: a reader behind on this port gets its newest value, not every value; the frame already being
+            # written (the head, once a byte of it is sent) is never touched, so the stream stays whole
+            for at in range(1 if client.head_sent else 0, len(client.outbox)):
+                if client.outbox[at][0] == port:
+                    client.outbox[at] = [port, data]
+                    self._flush(client)
+                    return
         if len(client.outbox) >= QUEUE_FRAMES:
             print(
                 f"like_keras attach {self.sheet['system']}: dropped {client.name}: {QUEUE_FRAMES} frames unread",
@@ -498,17 +508,19 @@ class Server:
             )
             self._drop(client)  # a slow client is dropped; the deployment never waits on one
             return
-        client.outbox.append(data)
+        client.outbox.append([port, data])
         self._flush(client)
 
     def _flush(self, client: _Client) -> None:
         try:
             while client.outbox:
-                sent = client.connection.send(client.outbox[0])
-                if sent < len(client.outbox[0]):
-                    client.outbox[0] = client.outbox[0][sent:]
+                data = client.outbox[0][1]
+                # WHY a view and an offset (A81): a big frame sent in pieces was re-copied after every partial send
+                client.head_sent += client.connection.send(memoryview(data)[client.head_sent:])
+                if client.head_sent < len(data):
                     break
                 client.outbox.popleft()
+                client.head_sent = 0
         except (BlockingIOError, InterruptedError):
             pass
         except OSError:
