@@ -312,7 +312,7 @@ lk lifecycle cell manage vision pause</code></pre>
 <li><b>Lifecycle on the wire:</b> <code>header.meta["lifecycle"]</code>, not a new DiagnosticRecord field. A new field would change the cross-process layout (golden hashes, C++ views); bump robot_msgs only when something filters on it.</li>
 <li><b>like_keras's <code>mode</code> is a default the domain overrides</b> (RobotComponent replaces it with its machine's box), and A88 tests never assert like_keras's mode on a RobotComponent.</li>
 <li><b>No RECOVERING / needs_intervention / suggested_action fields yet:</b> RECOVERING is leaf <code>initialization.restarting</code>; DEGRADED is <code>level=warn</code>; needs-intervention derives from <code>maintenance</code> + code. Add a field when something reads it.</li>
-<li><b>Activity vocabulary</b> (its pitch, Zach's call): BehaviorTree.CPP's idle / running / succeeded / failed as the fixed header, plus code + message + key values. A failed activity is not a faulted part.</li>
+<li><b>Activity vocabulary, decided 12-12 (the default taken; reversible):</b> BehaviorTree.CPP's idle / running / succeeded / failed as the fixed header, plus code + message + key values. A failed activity is not a faulted part.</li>
 </ul>
 
 <h2>If you pick 1 + 3: what the amendment would contain</h2>
