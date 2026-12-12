@@ -11,8 +11,15 @@ Entity paths are robot_bt rerun_view's (the offline BT + recording view), so the
   `values/`): `position_deg/j/bus.state` beside `position_deg/j/guard.safe` overlays measured and commanded.
 - `images/<port>` - an Image message (fields `data` + `encoding`, robot_msgs.sensor.Image's) as a picture, a depth
   encoding (16UC1 mm, 32FC1 m) as a DepthImage; one row per new frame (an attach proxy hands its latest again each step).
+- `components/<component>/` - each component's own records (A83): `health` (level, code, message as text),
+  `health_level` (0 ok, 1 warn, 2 error), `log`, `metrics/<name>`, and `messages` (its low-rate ports' text), so a
+  per-component view shows that component only. `values/<field>/<x|y|z>/<port>` also holds the numbers of a message
+  nested one deep (an IMU's Vector3, a Quaternion).
 - `scene/<component>` - a CameraInfo (`width`, `height`, `k`) as a Pinhole, and that component's depth again under it at
   `scene/<component>/depth`, so a Spatial3DView draws it as a point cloud (Rerun back-projects a DepthImage itself).
+
+Views injected from outside (A84, `Rerun(views=...)`) come first in every blueprint this backend sends, active, with
+its own layout a tab beside them: one blueprint stream, so nothing it re-sends can take the viewer back from them.
 
 Two layouts: "system" (the graph first, then rates and up to three value plots) and "device" (one device's standard
 view, RobotDx's Open in Rerun: its pictures side by side, its point cloud, one plot per field of its state, then the
@@ -31,7 +38,7 @@ import re
 import rerun as rr
 import rerun.blueprint as rrb
 
-from like_keras.data_recorder import OUTSIDE, PortStats, SystemGraph
+from like_keras.data_recorder import OUTSIDE, PortStats, SystemGraph, record_kind
 
 # WHY these (robot_bt rerun_view's palette, the calm-UI rule): grey idle, amber lit while messages flow, red only for
 # a real error
@@ -53,6 +60,8 @@ JPEG_QUALITY = 85  # WHY compress colour: a 1080p camera at 30/s is ~190 MB/s ra
 # backend is the one that keeps everything.
 IMAGE_HZ = 10.0
 LEVELS = {10: "DEBUG", 20: "INFO", 30: "WARN", 40: "ERROR", 50: "CRITICAL"}
+HEALTH_LEVEL = {"ok": 0.0, "unknown": 0.5, "warn": 1.0, "error": 2.0}
+HEALTH_TEXT = {"ok": "INFO", "unknown": "INFO", "warn": "WARN", "error": "ERROR"}
 
 
 def _part(name: object) -> str:
@@ -81,6 +90,9 @@ class LiveView:
                  spawn: bool, memory: bool, application_id: str, recording_id: str | None, degrees: bool,
                  active_s: float, **view: str | None) -> None:
         self.graph, self.degrees, self.active_s = graph, degrees, active_s
+        self.views, self._parts, self._statics_sent, self._views_stale = view.get("views"), [], {}, False
+        self._spoken: set[str] = set()  # topics that have had a first message (the views are redrawn then)
+        self._statics: dict = {}
         # WHY **view: `layout` is this module's own function (the graph's positions), so the option is read by name
         self.layout, self.focus = view.get("layout") or "system", view.get("focus")
         self.image_period = 1.0 / float(view.get("image_hz") or IMAGE_HZ)
@@ -91,6 +103,7 @@ class LiveView:
         self._last_frame: dict[str, tuple] = {}
         self._pinholes: dict[str, tuple[int, int]] = {}  # component -> (height, width) its Pinhole was logged for
         self.stream = rr.RecordingStream(application_id, recording_id=recording_id)
+        self._draw_views()  # before the first blueprint: it already holds them
         self.health: dict[str, str] = {}
         self.fields: list[str] = []
         self.url = None
@@ -115,6 +128,7 @@ class LiveView:
             self.stream.set_sinks(*sinks, default_blueprint=self.blueprint())
         elif not memory:
             self.stream.send_blueprint(self.blueprint())
+        self._log_statics()
         self.positions = layout(graph)
         edges = []
         for topic, readers in graph.ports.items():
@@ -154,21 +168,41 @@ class LiveView:
         if kind == "camera_info":
             self._camera_info(topic, value)
             return
+        if self.views is not None and topic not in self._spoken:
+            self._spoken.add(topic)
+            self._views_stale = True  # redrawn at the next frame, once (WHY not here: many ports speak at once)
         if kind == "health":
             where = getattr(value, "path", "") or topic.rpartition(".")[0]
-            self.health[where] = (getattr(value, "level", "ok"), getattr(value, "code", ""))
+            level, code = getattr(value, "level", "ok"), getattr(value, "code", "")
+            self.health[where] = (level, code)
+            own = self._own(where)
+            message = getattr(value, "message", "")
+            self.stream.log(f"{own}/health", rr.TextLog(f"{level} {code}" + (f": {message}" if message else ""),
+                                                        level=HEALTH_TEXT.get(level, "INFO")))
+            self.stream.log(f"{own}/health_level", rr.Scalars(HEALTH_LEVEL.get(level, 0.5)))
             return
         if kind == "log":
             level = LEVELS.get(getattr(value, "level", 20), "INFO")
-            text = f"{self.graph.short(getattr(value, 'path', '') or topic.rpartition('.')[0])}: {value.message}"
-            self.stream.log("system/log", rr.TextLog(text, level=level))
+            where = getattr(value, "path", "") or topic.rpartition(".")[0]
+            self.stream.log("system/log", rr.TextLog(f"{self.graph.short(where)}: {value.message}", level=level))
+            self.stream.log(f"{self._own(where)}/log", rr.TextLog(value.message, level=level))
             return
         if kind == "metrics":
+            own = self._own(getattr(value, "path", "") or topic.rpartition(".")[0])
+            for name, number in zip(value.names, value.values, strict=False):
+                self.stream.log(f"{own}/metrics/{_part(name)}", rr.Scalars(float(number)))
             return
         self._values(topic, value)
         stats = self._stats.get(topic) if hasattr(self, "_stats") else None
         if stats is None or stats.rate < TEXT_RATE:
-            self.stream.log("system/messages", rr.TextLog(f"{self.graph.short(topic)}: {_text(value)}", level="DEBUG"))
+            text = _text(value)
+            self.stream.log("system/messages", rr.TextLog(f"{self.graph.short(topic)}: {text}", level="DEBUG"))
+            self.stream.log(f"{self._own(topic.rpartition('.')[0])}/messages",
+                            rr.TextLog(f"{topic.rpartition('.')[2]}: {text}", level="DEBUG"))
+
+    def _own(self, component: str) -> str:
+        """A component's own entity path (A83): `components/<path without the system's name>`."""
+        return f"components/{_part(self.graph.short(component))}"
 
     def _image(self, topic: str, value, t: float) -> None:
         import numpy as np
@@ -240,7 +274,7 @@ class LiveView:
             if spec.name in SKIP_FIELDS:
                 continue
             raw = getattr(value, spec.name)
-            columns = _columns(raw, names)
+            columns = _columns(raw, names) or _nested(raw)
             if not columns:
                 continue
             field_name, scale = spec.name, 1.0
@@ -261,6 +295,10 @@ class LiveView:
 
     def frame(self, t: float, stats: dict[str, PortStats]) -> None:
         self._stats = stats
+        if self._views_stale:  # a port spoke for the first time: its sample may add plots to the views
+            self._draw_views()
+            self._log_statics()
+            self.stream.send_blueprint(self.blueprint())
         self._time(t)
         ids, positions, colours, labels, radii = [], [], [], [], []
         for component in self.graph.components:
@@ -297,9 +335,36 @@ class LiveView:
                                                       radii=radii, show_labels=True))
 
     def blueprint(self) -> rrb.Blueprint:
-        if self.layout == "device":
-            return self.device_blueprint()
-        return self.system_blueprint()
+        own = self.device_blueprint() if self.layout == "device" else self.system_blueprint()
+        if not self._parts:
+            return own
+        # WHY one blueprint holding both (A84; robot_component_viz's report: a component view sent beside this
+        # backend lost to its re-sent blueprint, and a late viewer replaying blueprints kept an older one): every
+        # blueprint sent carries the injected views, first and active, and this backend's own view as a tab beside them
+        mine = own.root_container
+        mine.name = f"{self.graph.system} (like_keras, live)"
+        return rrb.Blueprint(rrb.Tabs(*self._parts, mine, active_tab=0), rrb.TimePanel(state="collapsed"),
+                             rrb.SelectionPanel(state="hidden"), rrb.BlueprintPanel(state="hidden"),
+                             collapse_panels=False)
+
+    def _draw_views(self) -> None:
+        """Call the injected views (A84): their parts go into `blueprint()`; their statics are logged once each."""
+        if self.views is None:
+            return
+        drawn = self.views(self.graph)
+        parts, statics = drawn if isinstance(drawn, tuple) else (drawn, {})
+        parts = parts if isinstance(parts, (list, tuple)) else [parts]
+        self._parts = [part.root_container if isinstance(part, rrb.Blueprint) else part for part in parts]
+        self._statics = dict(statics or {})
+        self._views_stale = False
+
+    def _log_statics(self) -> None:
+        """The views' own entities (their notes), each logged once, again only when it changed."""
+        for path, archetype in self._statics.items():
+            key = repr(archetype)
+            if self._statics_sent.get(path) != key:
+                self.stream.log(path, archetype, static=True)
+                self._statics_sent[path] = key
 
     def _graph_view(self) -> rrb.GraphView:
         still = dict(
@@ -403,23 +468,22 @@ def _columns(raw, names: list[str] | None) -> list[tuple[str, float]]:
     return list(zip(labels, numbers, strict=True))
 
 
+def _nested(raw) -> list[tuple[str, float]]:
+    """(sub-field, number) of a message nested one deep whose fields are all numbers (Vector3, Quaternion), else none."""
+    if not dataclasses.is_dataclass(raw) or isinstance(raw, type):
+        return []
+    found = []
+    for spec in dataclasses.fields(raw):
+        number = getattr(raw, spec.name)
+        if isinstance(number, bool) or not isinstance(number, (int, float)):
+            return []
+        found.append((spec.name, float(number)))
+    return found
+
+
 def _text(value) -> str:
     text = repr(value)
     return text if len(text) <= 400 else text[:397] + "..."
 
 
-def _record_kind(value) -> str:
-    """"image", "camera_info", "health", "log" or "metrics" by the record's fields, else "". WHY by fields, never
-    by port name (CONTRACT §15 A75): a domain names those ports as it likes (robotics: `diagnostics`)."""
-    fields = {field.name for field in dataclasses.fields(value)} if dataclasses.is_dataclass(value) else set()
-    if {"data", "encoding"} <= fields:
-        return "image"
-    if {"width", "height", "k"} <= fields:
-        return "camera_info"
-    if {"level", "code", "mode", "path"} <= fields:
-        return "health"
-    if {"level", "message", "path", "tick"} <= fields:
-        return "log"
-    if {"names", "values", "path"} <= fields:
-        return "metrics"
-    return ""
+_record_kind = record_kind  # WHY kept: moved to data_recorder (the Foxglove backend reads it too, A85)

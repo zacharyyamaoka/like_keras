@@ -74,10 +74,35 @@ class SystemGraph:
     kinds: dict[str, type] = dataclasses.field(default_factory=dict)  # topic -> message type, as channels open
     aliases: dict[str, str] = dataclasses.field(default_factory=dict)
     observed: set[str] = dataclasses.field(default_factory=set)  # ports a message can reach the recorder on
+    # A84: what a view injected from outside is drawn from: the datasheet (an attach proxy's: the deployment it reaches)
+    # and, through `samples()`, the latest message of each port (the recorder's PortStats, shared once it opens)
+    sheet: dict = dataclasses.field(default_factory=dict, repr=False)
+    stats: dict = dataclasses.field(default_factory=dict, repr=False)
+    # A86: each exposed In a client may write: `outside.<name>` -> {"address": attach socket, "name": exposed name,
+    # "type": port type}; a live backend that takes client messages writes through the attach socket, under its lease
+    inputs: dict[str, dict] = dataclasses.field(default_factory=dict)
 
     def short(self, name: str) -> str:
         """A path without the system's own name: `pendulum.bus.state` for `pendulum.pendulum.bus.state`."""
         return name.removeprefix(self.system + ".")
+
+    def samples(self) -> dict[str, Any]:
+        """The latest message of each port seen so far, as its `codec.to_json` object ({topic: dict}): the plain-data
+        sample a view injected from outside reads shapes and joint names from (A84). Pictures are left out (a view
+        needs their port, not their pixels)."""
+        import json
+
+        from like_keras import codec
+
+        found = {}
+        for topic, stats in list(self.stats.items()):
+            if stats.latest is None or record_kind(stats.latest) == "image":
+                continue
+            try:
+                found[topic] = json.loads(codec.to_json(stats.latest))
+            except (TypeError, ValueError):  # a value the JSON form refuses: no sample, the view says so
+                continue
+        return found
 
     @classmethod
     def from_sheet(cls, sheet: dict, fetch=None) -> SystemGraph:
@@ -136,7 +161,14 @@ class SystemGraph:
         if any(OUTSIDE in (readers + [writer[topic]]) for topic, readers in ports.items()):
             components.append(OUTSIDE)
             threads[OUTSIDE] = "attach"
-        return cls(sheet.get("system", ""), components, threads, ports, writer)
+        inputs = {}
+        address = sheet.get("attach", {}).get("socket")
+        for name, refs in sheet.get("exposed", {}).items():
+            leaf, _, port = refs.split(", ")[0].rpartition(".")
+            spec = rows.get(leaf, {}).get("ports", {}).get(port, {})
+            if spec.get("dir") == "in" and address:
+                inputs[f"{OUTSIDE}.{name}"] = {"address": address, "name": name, "type": spec.get("type")}
+        return cls(sheet.get("system", ""), components, threads, ports, writer, sheet=sheet, inputs=inputs)
 
     def _splice(self, proxy: str, remote: SystemGraph, sheet: dict) -> None:
         """Put the running deployment's boxes where its proxy was; the proxy's Outs alias the ports they mirror."""
@@ -161,6 +193,25 @@ class SystemGraph:
         if OUTSIDE in remote.components and OUTSIDE not in self.components:
             self.components.append(OUTSIDE)
         self.system = remote.system if len(self.components) > 1 else self.system
+        self.sheet = sheet  # WHY the remote's: a view is of the running deployment, not of the proxy standing for it
+        self.inputs.update(remote.inputs)
+
+
+def record_kind(value: Any) -> str:
+    """"image", "camera_info", "health", "log" or "metrics" by a message's (or its type's) fields, else "". WHY by
+    fields, never by port name (CONTRACT §15 A75): a domain names those ports as it likes (robotics: `diagnostics`)."""
+    fields = {field.name for field in dataclasses.fields(value)} if dataclasses.is_dataclass(value) else set()
+    if {"data", "encoding"} <= fields:
+        return "image"
+    if {"width", "height", "k"} <= fields:
+        return "camera_info"
+    if {"level", "code", "mode", "path"} <= fields:
+        return "health"
+    if {"level", "message", "path", "tick"} <= fields:
+        return "log"
+    if {"names", "values", "path"} <= fields:
+        return "metrics"
+    return ""
 
 
 def _describe(address: str) -> dict:
@@ -203,6 +254,7 @@ class DataRecorder(Component):
         """Before the run's first message: the graph from the datasheet, each backend opened, the drain started."""
         self.close()
         self.graph, self.stats, self._pending = SystemGraph.from_sheet(sheet), {}, collections.deque()
+        self.graph.stats = self.stats  # the same dict: graph.samples() reads what the drain has seen
         for backend in self.params.backends:
             backend.open(self.graph)
         self._stop.clear()
@@ -322,17 +374,31 @@ class Rerun:
     "system" (the graph first, the default) or "device" (one device's standard view: its pictures, its cloud, one plot
     per field of its state, the logs and the graph in tabs). `focus`: keep only the ports of the part of that name (a
     CAN bus deployment's `can14`), for one board's view of a whole bus. `image_hz`: at most this many pictures a second per
-    port (a live view; the MCAP backend keeps every frame)."""
+    port (a live view; the MCAP backend keeps every frame).
+
+    Each component's own records are also under `components/<path>/`: `health` (level, code and message as text),
+    `health_level` (0 ok, 1 warn, 2 error), `log`, `metrics/<name>` and `messages` (its low-rate ports' text), and the
+    numbers of a message nested one deep (an IMU's Vector3) are values `values/<field>/<x|y|z>/<port>` (A83).
+
+    `views`: views drawn from outside (A84), a callable `views(graph) -> parts` or `-> (parts, statics)`: `parts` a
+    rerun blueprint container or view (or a Blueprint, or a list of them), `statics` {entity path: archetype} logged
+    once. Called at open and again once a port has spoken for the first time (`graph.samples()` then has it); the parts
+    come first in every blueprint this backend sends, active, its own view a tab beside them, so a view it re-sends
+    (a new field, a new picture) never takes the viewer back. like_keras never imports the view's package: the
+    caller hands the callable in (robot_component_viz: `Rerun(views=robot_component_viz.rerun.recorder_views)`)."""
 
     def __init__(self, *, web_port: int | None = None, grpc_port: int | None = None, save: str | None = None,
                  spawn: bool = False, memory: bool = False, application_id: str = "like_keras",
                  recording_id: str | None = None, degrees: bool = True, active_s: float = 1.0,
-                 layout: str = "system", focus: str | None = None, image_hz: float = 10.0) -> None:
+                 layout: str = "system", focus: str | None = None, image_hz: float = 10.0,
+                 views: Any = None) -> None:
         if layout not in ("system", "device"):
             raise ValueError(f"Rerun(layout={layout!r}): 'system' or 'device'")
+        if views is not None and not callable(views):
+            raise TypeError(f"Rerun(views={views!r}): a callable taking the SystemGraph")
         self.options = dict(web_port=web_port, grpc_port=grpc_port, save=save, spawn=spawn, memory=memory,
                             application_id=application_id, recording_id=recording_id, degrees=degrees,
-                            active_s=active_s, layout=layout, focus=focus, image_hz=image_hz)
+                            active_s=active_s, layout=layout, focus=focus, image_hz=image_hz, views=views)
         self.view = None
 
     def open(self, graph: SystemGraph) -> None:
@@ -369,20 +435,47 @@ class Foxglove:
 
     `port=None`: a free one (read `port` / `url` once open); a port that is taken raises OSError naming it.
     `host`: 127.0.0.1 by default (WHY loopback: a robot's live feed is not public; forward the port to share it).
-    Needs the `foxglove` extra."""
+    Needs the `foxglove` extra.
 
-    def __init__(self, port: int | None = None, *, host: str = "127.0.0.1", name: str = "like_keras") -> None:
-        self.options = {"port": port, "host": host, "name": name}
+    Foxglove's own schemas where its stock panels need them (A85): a picture (fields `data` + `encoding`) is a
+    foxglove.RawImage (its encoding as it is: rgb8, bgr8, mono8, 16UC1, 32FC1 ...), a log record a foxglove.Log; every other
+    port stays its codec JSON.
+
+    `client_publish=True` (A86; off by default: a viewer only watches unless asked): the server takes client
+    messages (JSON); one on an exposed In's topic (`outside.<name>`, or the bare `<name>`) is written into that In
+    through the deployment's attach socket, under a lease of `publish_lease_s` renewed by each message, so another
+    writer is refused while a client is publishing, and the In is retracted once it stops. Anything else is ignored.
+
+    `layouts`: Foxglove layouts drawn from outside (A84), a callable `layouts(graph) -> {name: layout document}`,
+    called at open; they are `self.layouts`, and with `layouts_dir` also written there as `<name>.json`
+    (Foxglove: Layouts > Import from file)."""
+
+    def __init__(self, port: int | None = None, *, host: str = "127.0.0.1", name: str = "like_keras",
+                 client_publish: bool = False, publish_lease_s: float = 1.0, layouts: Any = None,
+                 layouts_dir: str | os.PathLike | None = None) -> None:
+        self.options = {"port": port, "host": host, "name": name, "client_publish": client_publish,
+                        "publish_lease_s": publish_lease_s}
         self.server = None
         self._graph: SystemGraph | None = None
+        self._layouts, self.layouts_dir = layouts, None if layouts_dir is None else os.fspath(layouts_dir)
+        self.layouts: dict[str, dict] = {}
 
     def open(self, graph: SystemGraph | None) -> None:
         from like_keras import foxglove_view  # WHY here: foxglove is imported only when a Foxglove backend opens
 
         if self.server is not None:
             self.server.close()
-        self.server, self._graph = foxglove_view.Server(**self.options), graph
+        self.server, self._graph = foxglove_view.Server(**self.options, graph=graph), graph
         self._advertise()
+        if self._layouts is not None and graph is not None:
+            self.layouts = dict(self._layouts(graph))
+            if self.layouts_dir:
+                import json
+
+                os.makedirs(self.layouts_dir, exist_ok=True)
+                for name, document in self.layouts.items():
+                    with open(os.path.join(self.layouts_dir, f"{name}.json"), "w", encoding="utf-8") as file:
+                        json.dump(document, file, indent=2)
 
     def _advertise(self) -> None:
         if self._graph is not None:
@@ -395,10 +488,8 @@ class Foxglove:
             self.server.advertise(topic, self._graph.kinds.get(topic) if self._graph else None)
         return self.server.watched(topic)
 
-    def _encode(self, topic: str, value: Any) -> bytes:
-        from like_keras.foxglove_view import encode
-
-        return encode(value)
+    def _encode(self, topic: str, value: Any) -> Any:
+        return self.server.encode(topic, value)
 
     def write(self, topic: str, value: Any, t: float) -> None:
         if topic not in self.server.channels:  # written without `watched` (a caller of its own): advertise first

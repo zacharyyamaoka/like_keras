@@ -1,0 +1,28 @@
+{
+  "what": "Foxglove backend, per message: watched() + write(), 0 vs 1 subscribed client",
+  "measured": "2026-12-11 20:19:49 -0700",
+  "host": "bam-GPU",
+  "cpu": "x86_64",
+  "python": "3.12.3",
+  "foxglove_sdk": "0.32.2",
+  "rows": [
+    {
+      "message": "ServoState, 6 joints (codec JSON)",
+      "schema": "control/ServoState",
+      "messages_per_run": 20000,
+      "runs": 5,
+      "us_per_message_0_subscribers": 0.165,
+      "us_per_message_1_subscriber": 25.66,
+      "ratio": 156.0
+    },
+    {
+      "message": "Image 640x480 rgb8 (foxglove.RawImage)",
+      "schema": "foxglove.RawImage",
+      "messages_per_run": 500,
+      "runs": 5,
+      "us_per_message_0_subscribers": 0.1,
+      "us_per_message_1_subscriber": 404.79,
+      "ratio": 4028.8
+    }
+  ]
+}

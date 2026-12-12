@@ -642,6 +642,61 @@ def attach(address: str, lease_s: float = 0.25) -> Component:
     return cls(address=address, lease_s=lease_s)
 
 
+class Writer:
+    """Writes values into a running deployment's exposed Ins over its attach socket, and nothing else: no SUB, and no
+    heartbeat, so its lease lasts `lease_s` past its last write and the input is then retracted (a live viewer's
+    client publish, A86: the input is held while a client keeps publishing, and released once it stops). A refused
+    write (another writer holds the lease) is kept in `refusals`. Reconnects on its next write if the socket closed."""
+
+    def __init__(self, address: str, lease_s: float = 1.0, name: str = "writer") -> None:
+        self.address, self.lease_s, self.name = address, lease_s, name
+        self.refusals: collections.deque = collections.deque(maxlen=16)
+        self.connection: socket.socket | None = None
+        self.names: list[str] = []
+        self._lock = threading.Lock()
+
+    def _connect(self) -> socket.socket:
+        _, sheet, connection = request(self.address)
+        self.names = list(sheet["exposed"])
+        connection.sendall(frame(HELLO, json.dumps({"client": self.name, "lease_s": self.lease_s}).encode()))
+        connection.settimeout(None)
+        threading.Thread(target=self._read, args=(connection,), name=f"lk-attach-writer-{self.name}", daemon=True).start()
+        return connection
+
+    def _read(self, connection: socket.socket) -> None:
+        buffer = bytearray()
+        try:
+            while chunk := connection.recv(65536):
+                buffer += chunk
+                self.refusals.extend(json.loads(payload) for kind, payload in frames(buffer) if kind == REFUSED)
+        except OSError:
+            pass
+
+    def write(self, name: str, value) -> None:
+        from like_keras import codec
+
+        with self._lock:
+            for attempt in (0, 1):
+                try:
+                    if self.connection is None:
+                        self.connection = self._connect()
+                    self.connection.sendall(frame(WRITE, struct.pack("<H", self.names.index(name)) + codec.lkf(value)))
+                    return
+                except OSError:
+                    self.close()
+                    if attempt:
+                        raise
+
+    def close(self) -> None:
+        connection, self.connection = self.connection, None
+        if connection is not None:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            connection.close()
+
+
 class _Attached(Component):
     """The proxy: each step sends what is new on its inputs and returns what arrived on its outputs. WHY only the
     mirrored ports (`_lk_mirrored`, CONTRACT §15 A75): a domain may subclass the proxy to add ports of its own (a health

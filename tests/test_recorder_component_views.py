@@ -38,7 +38,7 @@ from tests.test_data_recorder import loop, rows_per_entity, run_lockstep
 
 rr = pytest.importorskip("rerun")
 rrb = pytest.importorskip("rerun.blueprint")
-from like_keras.data_recorder import Rerun  # noqa: E402
+from like_keras.data_recorder import Rerun
 
 
 class Inertial(lk.Component):

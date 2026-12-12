@@ -8,6 +8,16 @@ recorder drawing the boxes and ports in Rerun, each port lighting up with its co
 `DataRecorder(Foxglove(port=...))`, or both. Foxglove is lazy: a port no Foxglove client subscribes to is never
 converted or sent (Zach, 2026-12-11), so leaving it up costs about nothing while nobody watches.
 
+`--rerun-views` / `--foxglove-layouts` hand the backends per-component views drawn by another package, named as
+`module:callable` (A84), e.g. robot_component_viz's Overview / State / Config / Logs / Dx tabs:
+
+    bash /home/bam/like_keras/examples/pendulum/live_graph.sh --live both \
+        --rerun-views robot_component_viz.rerun:recorder_views --foxglove-layouts robot_component_viz.foxglove:recorder_layouts
+
+WHY by name: like_keras never imports a view package (the dependency points the other way); the example resolves the
+name only when asked, so it needs that package on the path only then. `--client-publish` lets a Foxglove client write
+the exposed `command` (A86; off by default).
+
 No hardware: the bus is `bind="twin"` (a damped pendulum behind a moteus-like PD). Nothing here imports rerun: the
 recorder's Rerun backend does, behind the deployment's recorder slot (the data recorder rule, .claude/feedback.md).
 The core's state and command stay exposed, so `examples.pendulum.viewer` can attach to it from another process too.
@@ -17,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import importlib
 import json
 import math
 import signal
@@ -78,6 +89,14 @@ def deployment_for(s: lk.System, recorder: DataRecorder) -> lk.Deployment:
     return deployment
 
 
+def named(spec: str):
+    """`module:attribute` -> that attribute (None for an empty spec)."""
+    if not spec:
+        return None
+    module, _, attribute = spec.partition(":")
+    return getattr(importlib.import_module(module), attribute)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--web-port", type=int, default=9096)
@@ -88,15 +107,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mcap", default="", help="also record every port to this .mcap (the same messages)")
     parser.add_argument("--live", choices=("rerun", "foxglove", "both"), default="rerun", help="the live backend(s)")
     parser.add_argument("--foxglove-port", type=int, default=8765, help="Foxglove WebSocket port (0: a free one)")
+    parser.add_argument("--rerun-views", default="", help="module:callable drawing per-component Rerun views (A84)")
+    parser.add_argument("--foxglove-layouts", default="", help="module:callable drawing per-component Foxglove layouts")
+    parser.add_argument("--layouts-dir", default="", help="write the Foxglove layouts here (Layouts > Import from file)")
+    parser.add_argument("--client-publish", action="store_true", help="Foxglove clients may write the exposed command")
     arguments = parser.parse_args(argv)
     backends = []
     rerun = foxglove = None
     if arguments.live in ("rerun", "both"):
         rerun = Rerun(web_port=arguments.web_port, grpc_port=arguments.grpc_port, save=arguments.save or None,
-                      application_id="lk_pendulum_live", recording_id="pendulum-live-graph")
+                      application_id="lk_pendulum_live", recording_id="pendulum-live-graph",
+                      views=named(arguments.rerun_views))
         backends.append(rerun)
     if arguments.live in ("foxglove", "both"):
-        foxglove = Foxglove(port=arguments.foxglove_port or None)
+        foxglove = Foxglove(port=arguments.foxglove_port or None, client_publish=arguments.client_publish,
+                            layouts=named(arguments.foxglove_layouts), layouts_dir=arguments.layouts_dir or None)
         backends.append(foxglove)
     backends += [Mcap(arguments.mcap)] if arguments.mcap else []
     s = system(arguments.every_s)
@@ -104,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     deployment.start()
     print(json.dumps({"ready": True, "web": rerun and rerun.url, "foxglove": foxglove and foxglove.url,
                       "foxglove_app": foxglove and foxglove.app_url, "attach": deployment.describe().get("attach"),
-                      "rrd": arguments.save or None, "mcap": arguments.mcap or None}), flush=True)
+                      "rrd": arguments.save or None, "mcap": arguments.mcap or None,
+                      "foxglove_layouts": foxglove and sorted(foxglove.layouts)}), flush=True)
     try:
         if arguments.seconds > 0:
             signal.sigtimedwait({signal.SIGTERM, signal.SIGINT}, arguments.seconds)
