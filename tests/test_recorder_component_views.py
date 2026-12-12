@@ -420,3 +420,31 @@ def test_a_client_message_on_anything_but_an_exposed_in_is_ignored():
         if client is not None:
             client.close()
         deployment.stop()
+
+
+def _shape(item) -> tuple:
+    """A blueprint part's structure: kind, name, origin and contents, depth first (what a viewer would draw)."""
+    children = getattr(item, "contents", None)
+    nested = tuple(_shape(child) for child in children) if children and not hasattr(item, "origin") else str(children)
+    return (type(item).__name__, str(getattr(item, "name", "")), str(getattr(item, "origin", "")),
+            str(getattr(item, "active_tab", "")), nested)
+
+
+def test_a_blueprint_is_never_re_sent_unchanged(tmp_path, monkeypatch):
+    """Each send makes the blueprint active again, so the viewer jumps back to its first tab: seen 2026-12-11 on the
+    pendulum, a click on pendulum.jtc's Logs tab undone by the views redrawn, identical, when a late port spoke."""
+    sent = []
+    real_send = rr.RecordingStream.send_blueprint
+
+    def send(self, blueprint, *args, **kwargs):
+        sent.append(_shape(blueprint.root_container))
+        return real_send(self, blueprint, *args, **kwargs)
+
+    monkeypatch.setattr(rr.RecordingStream, "send_blueprint", send)
+
+    def views(graph):  # the same views whatever the samples say
+        return [rrb.Tabs(rrb.TextDocumentView(origin="/notes/same", name=MARK), name="same views")]
+
+    backend = Rerun(save=str(tmp_path / "same.rrd"), application_id="lk_test", recording_id="same", views=views)
+    run_lockstep(loop("same"), DataRecorder(backend))
+    assert all(a != b for a, b in zip(sent, sent[1:], strict=False)), [i for i, (a, b) in enumerate(zip(sent, sent[1:], strict=False)) if a == b]
