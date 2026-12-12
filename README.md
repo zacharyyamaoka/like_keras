@@ -132,6 +132,32 @@ attached script, ...).
   (`lk.native`, CONTRACT §6), which runs outside the GIL at a real-time priority.
 - **Not on dora 0.5:** changing a running deployment (`deployment.live`), refused by name.
 
+## Start, stop and attach (`lk run / start / stop / status`)
+
+A deployment runs under a name; the CLI starts, stops and looks at it the way `ros2 run` / `ros2 node` do (CONTRACT §15
+A79). v1 is deliberately simple: no hand-over, no auto-start, no queue. To take a name from whatever runs it, stop it
+first.
+
+| like_keras | ROS 2 | what it does |
+|---|---|---|
+| `lk run TARGET [--name NAME]` | `ros2 run pkg exe` | foreground: hold the name, build the Deployment, serve until Ctrl-C / SIGTERM |
+| `lk start TARGET [--name NAME]` | `ros2 launch` (one node) | the same as a systemd user unit; returns once it answers; refuses a running name |
+| `lk stop NAME` | kill the node | systemctl's stop for a unit it started, else SIGTERM to whoever holds the name (a script too) |
+| `lk status [NAME] [--json]` / `lk list` | `ros2 node list` | running, not-running or held-by-other, with pid, address and who started it |
+| `lk ls / echo / pub / call ADDRESS`, `lk attach PART --at ADDRESS` | `ros2 topic list / echo / pub`, `ros2 service call` | attach to what is running (A72, A74) |
+
+TARGET is `"module:callable"` (a builder of an unstarted Deployment), or anything a resolver registered on the entry
+point group `like_keras.targets` understands: robot_drivers resolves a plugged device, so `lk start
+usb:8086:0b5b:130523071221` runs the D405 with its deployed driver. Every verb's last stdout line is one JSON object
+(`device, name, state, address, pid, unit, started_by, why`); exit 0 done, 3 already running, 11 refused, 2 usage.
+
+The two happy paths:
+
+1. **Dev:** plug a device in, `lk start <device>` (or RobotDx's Start button), look at it with `lk echo` or RobotDx,
+   then `lk stop <device>`.
+2. **A deployed script:** it runs its own deployment (`lk run`, or `like_keras.names.own` in-process); RobotDx just
+   attaches. To take a device from a dev run, `lk stop` it first.
+
 ## Across computers
 
 One description, each part placed on a computer, one `start()` on the workstation (CONTRACT §15 A70):

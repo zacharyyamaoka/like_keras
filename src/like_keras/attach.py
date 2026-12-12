@@ -196,7 +196,6 @@ class Server:
         from like_keras import names
 
         self.name, self._own_name = names.take_for_socket(self.path, sheet["system"])
-        self.replacing: dict | None = None  # the replace request this socket is handing over for, once asked
         self.listener = socket.socket(socket.AF_UNIX)
         try:
             self.listener.bind(self.path)
@@ -415,43 +414,17 @@ class Server:
             self._control(client, payload)
 
     def _control(self, client: _Client, payload: bytes) -> None:
-        """CONTROL {"replace": true, "by": ...} (CONTRACT §15 A77): hand the name over. Every write lease is dropped
-        now (each holder reads REFUSED "replaced", not silence) and later writes are refused; the owner (names.own)
-        stops the deployment and releases the name. Refused when this deployment was not started through names.own."""
-        from like_keras import names
-
-        request = names.replace_request(payload)
-        if not request.get("replace"):
-            self._send(client, frame(REFUSED, json.dumps({"reason": "CONTROL serves only {\"replace\": true}",
-                                                          "holder": None}).encode()))
-            return
-        if self.name.on_replace is None:
-            self._send(client, frame(REFUSED, json.dumps({
-                "reason": f"{self.sheet['system']} was started as a plain deployment, which cannot hand its name over; "
-                          "start it through like_keras.names.own to make it replaceable", "holder": None}).encode()))
-            return
-        by = str(request.get("by") or client.name)
-        self.replacing = request
-        self._log(f"name handed over to {by}: every lease is dropped")
-        for name, (holder, _) in list(self.leases.items()):
-            if not holder.gone:
-                self._send(holder, frame(REFUSED, json.dumps({"reason": f"replaced by {by}: reconnect and write again",
-                                                              "holder": by, "port": name}).encode()))
-            self._retract(name)
-        self._send(client, frame(CONTROL, json.dumps({"replacing": True, "pid": os.getpid()}).encode()))
-        self.name.on_replace(request)
+        """CONTROL is refused (CONTRACT §15 A79): a name is never handed over; the running deployment keeps serving.
+        To take a name, stop whoever holds it first (`lk stop NAME`)."""
+        self._send(client, frame(REFUSED, json.dumps({
+            "reason": f"{self.sheet['system']} does not hand its name over (A79): stop it first (lk stop), then start "
+                      "the new one", "holder": None}).encode()))
 
     def _write(self, client: _Client, payload: bytes | None) -> None:
         from like_keras import codec
         from like_keras.component import message_type
 
         name = None
-        if self.replacing is not None:  # A77: handing the name over; nothing more is written here
-            if payload is not None:
-                by = self.replacing.get("by")
-                self._send(client, frame(REFUSED, json.dumps({"reason": f"replaced by {by}: reconnect and write again",
-                                                              "holder": by}).encode()))
-            return
         if payload is not None:
             (index,) = struct.unpack_from("<H", payload)
             name = self.names[index] if index < len(self.names) else None

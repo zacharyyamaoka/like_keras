@@ -1,6 +1,6 @@
 """A tiny owner for tests/test_names.py: holds a name with like_keras.names.own and serves one Echo box under it.
 
-    python tests/names_support/owner.py <name> <rows.jsonl> [--replace] [--no-queue]
+    python tests/names_support/owner.py <name> <rows.jsonl>
 
 Prints "ready <address>" each time it serves the name, "taken <why>" (exit 3) when the name is held, and exits with
 own()'s code otherwise. Echo writes every command it receives as a JSON row {"pid", "stamp"} to <rows.jsonl>.
@@ -46,8 +46,8 @@ def build(rows: str) -> lk.Deployment:
 def main() -> int:
     name, rows, *flags = sys.argv[1:]
     try:
-        return names.own(name, lambda: build(rows), replace="--replace" in flags, queue="--no-queue" not in flags,
-                         ready=lambda address: print("ready", address, flush=True), by=f"test owner {os.getpid()}")
+        return names.own(name, lambda: build(rows), ready=lambda address: print("ready", address, flush=True),
+                         by=f"test owner {os.getpid()}")
     except names.NameTaken as taken:
         print("taken", taken, flush=True)
         return 3

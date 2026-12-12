@@ -11,6 +11,13 @@
     lk echo [ADDRESS] PORT        print each value of any exposed output, one JSON object a line: --once, -n, --field
     lk call [ADDRESS] PORT DATA   write once, print the reply (X_request pairs with X_response; --reply, --timeout)
 
+Start and stop deployments by name (like_keras.lifecycle, A79; `ros2 run` / `ros2 node`): no hand-over, no auto-start.
+
+    lk run TARGET [--name NAME]   foreground: hold the name, build, serve until stopped
+    lk start TARGET [--name NAME] the same as a systemd user unit; refuses a running name (attach to it, or stop it)
+    lk stop NAME|TARGET           end whoever holds the name (a script too)
+    lk status [NAME] [--json]     running / not-running / held-by-other (`lk list` is the same); last line JSON
+
 `send` and `attach` take the address from `--at ADDRESS` or $LK_AT; the line's grammar is like_keras.console's
 (CONTRACT §15 A72). `pub`, `echo` and `call` are like_keras.ports (A74). Exit codes: 0 ok, 2 refused, 3 no gateway or
 no answer, 4 lease held, 5 stale.
@@ -650,7 +657,11 @@ def main(argv: list[str] | None = None) -> int:
                           ("echo", "print each value of any exposed output: lk echo [ADDRESS] PORT"),
                           ("call", "write once, print the reply: lk call [ADDRESS] PORT DATA")):
         commands.add_parser(command, help=text, add_help=False)
+    lifecycle = importlib.import_module("like_keras.lifecycle")
+    lifecycle.add_commands(commands)
     arguments = parser.parse_args(argv)
+    if arguments.command in ("run", "start", "stop", "status", "list"):
+        return lifecycle.run_command(arguments)
     try:
         if arguments.command == "ls":
             return ls(arguments.address)

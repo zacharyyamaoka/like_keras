@@ -1,6 +1,7 @@
-"""CONTRACT §15 A77: name ownership for any deployment (robot_drivers PEP 0006). Holding a name is an flock on
-`<name>.lock` for the process's life plus serving `<name>.sock`; a replace request hands it over; the replaced owner
-waits in line and takes it back; a name may hold `:`. Real processes (tests/names_support/owner.py), real sockets.
+"""CONTRACT §15 A77 + A79: name ownership for any deployment. Holding a name is an flock on `<name>.lock` for the
+process's life plus serving `<name>.sock`; a name may hold `:`. A79 (2026-12-11): there is no hand-over: a second
+starter is refused while the name is held, CONTROL replace is refused and the running deployment keeps serving; to take
+a name, stop its holder first (`lk stop`). Real processes (tests/names_support/owner.py), real sockets.
 
     env -u VIRTUAL_ENV uv run --frozen --directory /home/bam/like_keras --extra test pytest -q tests/test_names.py
 """
@@ -132,103 +133,64 @@ def test_a_plain_deployment_takes_its_system_name_with_the_same_lock(runtime):
         assert held is not None and held["pid"] == os.getpid()
         with pytest.raises(RuntimeError, match="served by another running deployment"):
             second.start()
-        # a plain deployment refuses replacement (D-Bus's default): nothing could rebuild it afterwards
-        with pytest.raises(names.NameTaken, match="plain deployment"):
-            names.Name.take("echo_owner", replace=True, timeout_s=2)
+        with pytest.raises(names.NameTaken, match="held by pid"):
+            names.Name.take("echo_owner")
     finally:
         first.stop()
     assert names.holder("echo_owner") is None
 
 
-class Counter(lk.Component):
-    value = lk.Out(Header)
+def test_v1_has_no_hand_over_api():
+    """A79: replace / queue / EXIT_REPLACED are gone, so no caller can come to depend on a transfer again."""
+    import inspect
 
-    def activate(self) -> None:
-        self.count = 0
-
-    def forward(self):
-        self.count += 1
-        return Header(stamp=float(self.count))
+    assert not hasattr(names, "EXIT_REPLACED") and not hasattr(names.Name, "wait_turn")
+    assert set(inspect.signature(names.own).parameters) == {"name", "build", "ready", "stop", "by"}
+    assert "replace" not in inspect.signature(names.Name.take).parameters
 
 
-def test_replace_hands_over_a_writing_client_reconnects_and_the_queued_owner_takes_it_back(runtime, tmp_path):
+def _refusals(connection: socket.socket, timeout_s: float = 2.0) -> list[dict]:
+    connection.settimeout(timeout_s)
+    buffer, found = bytearray(), []
+    try:
+        while not found and (chunk := connection.recv(65536)):
+            buffer += chunk
+            found += [json.loads(payload) for kind, payload in frames(buffer) if kind == REFUSED]
+    except (TimeoutError, OSError):
+        pass
+    return found
+
+
+def test_control_replace_is_refused_and_the_running_deployment_keeps_serving(runtime, tmp_path):
     rows = tmp_path / "rows.jsonl"
     first = Owner(rows)
     first.wait_line("ready")
-    client_system = lk.System("writer")
-    arm = client_system.add(lk.attach(names.address(NAME)), "arm")
-    counter = client_system.add(Counter(), "counter")
-    client_system.wire(arm, command=counter.value)
-    client = lk.Deployment(client_system)
-    client.place(client_system.counter, client_system.arm, hz=50)
-    client.start()
-    second = None
     try:
-        time.sleep(1.0)
-        before = [json.loads(line) for line in rows.read_text().splitlines()]
-        assert before and {row["pid"] for row in before} == {first.process.pid}, "the client writes to the first owner"
-        second = Owner(rows, "--replace")
-        second.wait_line("ready")
-        assert served_pid() == second.process.pid
-        time.sleep(2.0)
-        after = [json.loads(line) for line in rows.read_text().splitlines()]
-        assert any(row["pid"] == second.process.pid for row in after), (
-            "the client reconnected and took its lease again at the new owner")
-        assert first.process.poll() is None, "the replaced owner waits in line; it does not exit"
-        # the new owner leaves: the queued one takes the name back, and the client follows it
-        assert second.stop() in (0, -signal.SIGTERM)
-        first.wait_line("ready", count=2)
+        connection = socket.socket(socket.AF_UNIX)
+        connection.connect(names.socket_of(NAME))
+        connection.sendall(frame(HELLO, b"{}") + frame(CONTROL, json.dumps({"replace": True, "by": "test"}).encode()))
+        refused = _refusals(connection)
+        connection.close()
+        assert refused and "stop" in refused[0]["reason"], refused
+        assert served_pid() == first.process.pid and first.process.poll() is None
+        second = Owner(rows)  # a second starter: refused, never a hand-over
+        second.wait_line("taken")
+        assert second.process.wait(timeout=20) == 3
         assert served_pid() == first.process.pid
-        mark = len(rows.read_text().splitlines())
-        time.sleep(2.0)
-        back = [json.loads(line) for line in rows.read_text().splitlines()[mark:]]
-        assert back and {row["pid"] for row in back} == {first.process.pid}
     finally:
-        client.stop()
-        if second is not None:
-            second.stop()
         first.stop()
 
 
-def test_a_writer_reads_replaced_not_silence(runtime, tmp_path):
+def test_a_stopped_name_is_free_for_the_next_starter(runtime, tmp_path):
     first = Owner(tmp_path / "rows.jsonl")
     first.wait_line("ready")
-    try:
-        _, sheet, connection = request(names.address(NAME))
-        index = list(sheet["exposed"]).index("command")
-        from like_keras import codec
-        import struct
-
-        connection.sendall(frame(HELLO, json.dumps({"client": "writer", "lease_s": 5.0}).encode())
-                           + frame(5, struct.pack("<H", index) + codec.lkf(Header(stamp=1.0))))  # WRITE: takes it
-        time.sleep(0.3)
-        second = Owner(tmp_path / "rows.jsonl", "--replace")
-        second.wait_line("ready")
-        connection.settimeout(2.0)
-        buffer, refused = bytearray(), []
-        try:
-            while chunk := connection.recv(65536):
-                buffer += chunk
-                refused += [json.loads(payload) for kind, payload in frames(buffer) if kind == REFUSED]
-        except (TimeoutError, OSError):
-            pass
-        connection.close()
-        assert any("replaced" in refusal["reason"] for refusal in refused), refused
-        second.stop()
-    finally:
-        first.stop()
-
-
-def test_without_a_queue_the_replaced_owner_exits_with_the_replaced_code(runtime, tmp_path):
-    first = Owner(tmp_path / "rows.jsonl", "--no-queue")
-    first.wait_line("ready")
-    second = Owner(tmp_path / "rows.jsonl", "--replace")
+    assert first.stop() in (0, -signal.SIGTERM)
+    second = Owner(tmp_path / "rows.jsonl")
     try:
         second.wait_line("ready")
-        assert first.process.wait(timeout=20) == names.EXIT_REPLACED
+        assert served_pid() == second.process.pid
     finally:
         second.stop()
-        first.stop()
 
 
 def test_control_without_replace_is_refused(runtime, tmp_path):
