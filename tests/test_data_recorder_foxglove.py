@@ -235,3 +235,32 @@ def test_nothing_but_the_foxglove_backend_imports_foxglove():
             importers.append(str(path.relative_to(REPO)))
     assert importers == ["src/like_keras/foxglove_view.py"], importers
 
+
+@needs_foxglove
+def test_a_client_that_stops_reading_never_holds_up_stop():
+    """Found 2026-12-11 measuring the cost: foxglove-sdk's server.stop() waits forever on a subscribed client whose
+    socket buffers are full (it stopped reading). Stopping a deployment must never hang on a viewer."""
+    import threading
+
+    import numpy as np
+    from robot_msgs.control import ServoState
+
+    from like_keras.data_recorder import Foxglove, SystemGraph
+
+    topic = "stalled.board.state"
+    graph = SystemGraph("stalled", [], {}, {topic: []}, {topic: "stalled.board"}, kinds={topic: ServoState})
+    backend = Foxglove()
+    backend.open(graph)
+    client = _connect(backend.url)
+    try:
+        channels = _advertised(client, {topic})
+        client.send(json.dumps({"op": "subscribe", "subscriptions": [{"id": 1, "channelId": channels[topic]["id"]}]}))
+        _wait(lambda: backend.watched(topic))
+        value = ServoState(name=tuple(f"j{i}" for i in range(6)), position=np.zeros(6), velocity=np.zeros(6))
+        for _ in range(60000):  # the client reads none of it: the socket buffers fill
+            backend.write(topic, value, time.time())
+        done = threading.Event()
+        threading.Thread(target=lambda: (backend.close(), done.set()), daemon=True).start()
+        assert done.wait(10.0), "Foxglove.close() hung on a client that stopped reading"
+    finally:
+        client.close()
