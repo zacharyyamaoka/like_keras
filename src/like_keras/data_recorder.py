@@ -315,14 +315,23 @@ class Rerun:
     WHY no `watched` (2026-12-11, rerun-sdk 0.45): the SDK exposes no count of connected viewers, and its gRPC server
     buffers the stream so a viewer that connects later sees the history (`serve_grpc`: "late connecting viewers will
     get all the data"); `save` and `memory` want every message too. Skipping while nobody is connected would leave
-    holes a late viewer then shows. For a lazy live view, use `Foxglove`."""
+    holes a late viewer then shows. For a lazy live view, use `Foxglove`.
+
+    An Image message (fields `data` + `encoding`) is a picture at `images/<port>` (a depth encoding a DepthImage), and
+    with a CameraInfo (`width`, `height`, `k`) its depth is also a point cloud under `scene/<component>`. `layout`:
+    "system" (the graph first, the default) or "device" (one device's standard view: its pictures, its cloud, one plot
+    per field of its state, the logs and the graph in tabs). `focus`: keep only the ports of the part of that name (a
+    CAN bus deployment's `can14`), for one board's view of a whole bus."""
 
     def __init__(self, *, web_port: int | None = None, grpc_port: int | None = None, save: str | None = None,
                  spawn: bool = False, memory: bool = False, application_id: str = "like_keras",
-                 recording_id: str | None = None, degrees: bool = True, active_s: float = 1.0) -> None:
+                 recording_id: str | None = None, degrees: bool = True, active_s: float = 1.0,
+                 layout: str = "system", focus: str | None = None) -> None:
+        if layout not in ("system", "device"):
+            raise ValueError(f"Rerun(layout={layout!r}): 'system' or 'device'")
         self.options = dict(web_port=web_port, grpc_port=grpc_port, save=save, spawn=spawn, memory=memory,
                             application_id=application_id, recording_id=recording_id, degrees=degrees,
-                            active_s=active_s)
+                            active_s=active_s, layout=layout, focus=focus)
         self.view = None
 
     def open(self, graph: SystemGraph) -> None:

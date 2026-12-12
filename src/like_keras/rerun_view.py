@@ -9,6 +9,14 @@ Entity paths are robot_bt rerun_view's (the offline BT + recording view), so the
 - `system/rate/<port>` - messages/s; `system/messages` - the low-rate messages' text; `system/log` - every log record.
 - `values/<field>/<column>/<port>` - each message's numbers (robot_msgs.viz.rerun's `/<field>/<column>/<name>`, under
   `values/`): `position_deg/j/bus.state` beside `position_deg/j/guard.safe` overlays measured and commanded.
+- `images/<port>` - an Image message (fields `data` + `encoding`, robot_msgs.sensor.Image's) as a picture, a depth
+  encoding (16UC1 mm, 32FC1 m) as a DepthImage; one row per new frame (an attach proxy hands its latest again each step).
+- `scene/<component>` - a CameraInfo (`width`, `height`, `k`) as a Pinhole, and that component's depth again under it at
+  `scene/<component>/depth`, so a Spatial3DView draws it as a point cloud (Rerun back-projects a DepthImage itself).
+
+Two layouts: "system" (the graph first, then rates and up to three value plots) and "device" (one device's standard
+view, RobotDx's Open in Rerun: its pictures side by side, its point cloud, one plot per field of its state, then the
+logs, messages, rates and graph in tabs).
 
 WHY stock views, not a custom panel (robot_bt rerun_view's reason): GraphView, TimeSeriesView and TextLogView already
 draw this; a custom panel needs a custom Rust viewer build that every viewer must also run.
@@ -35,6 +43,10 @@ TEXT_RATE = 5.0  # a port slower than this has each message's text in system/mes
 ANGULAR = {"position": "deg", "velocity": "deg_s", "acceleration": "deg_s2", "positions": "deg",
            "velocities": "deg_s", "accelerations": "deg_s2"}
 SKIP_FIELDS = {"header", "seq", "name", "truth"}
+COLOUR_MODELS = {"rgb8": "RGB", "bgr8": "BGR", "rgba8": "RGBA", "bgra8": "BGRA", "mono8": "L", "8UC1": "L", "8UC3": "RGB",
+                 "mono16": "L"}
+DEPTH_METER = {"16UC1": 1000.0, "32FC1": 1.0}  # ROS's depth conventions (robot_msgs.sensor.Image): mm, m
+JPEG_QUALITY = 85  # WHY compress colour: a 1080p camera at 30/s is ~190 MB/s raw in the viewer's memory; JPEG ~2 MB/s
 LEVELS = {10: "DEBUG", 20: "INFO", 30: "WARN", 40: "ERROR", 50: "CRITICAL"}
 
 
@@ -62,8 +74,15 @@ def layout(graph: SystemGraph) -> dict[str, tuple[float, float]]:
 class LiveView:
     def __init__(self, graph: SystemGraph, *, web_port: int | None, grpc_port: int | None, save: str | None,
                  spawn: bool, memory: bool, application_id: str, recording_id: str | None, degrees: bool,
-                 active_s: float) -> None:
+                 active_s: float, **view: str | None) -> None:
         self.graph, self.degrees, self.active_s = graph, degrees, active_s
+        # WHY **view: `layout` is this module's own function (the graph's positions), so the option is read by name
+        self.layout, self.focus = view.get("layout") or "system", view.get("focus")
+        self.images: list[str] = []  # entity names under images/, in arrival order
+        self.state_fields: list[str] = []  # fields seen on a state port (the device layout's plots)
+        self.clouds: set[str] = set()  # components whose depth is drawn under a Pinhole
+        self._last_frame: dict[str, tuple] = {}
+        self._pinholes: dict[str, tuple[int, int]] = {}  # component -> (height, width) its Pinhole was logged for
         self.stream = rr.RecordingStream(application_id, recording_id=recording_id)
         self.health: dict[str, str] = {}
         self.fields: list[str] = []
@@ -108,9 +127,24 @@ class LiveView:
         else:
             self.stream.set_time("sim_time", duration=t)
 
+    def in_focus(self, topic: str) -> bool:
+        """Every topic without a focus; with one, the topics of that part (`bus.can14.current_state`, or an attach
+        proxy's flattened `can14__current_state`)."""
+        if not self.focus:
+            return True
+        return any(seg == self.focus or seg.startswith(self.focus + "__") for seg in topic.split("."))
+
     def write(self, topic: str, value, t: float) -> None:
+        if not self.in_focus(topic):
+            return
         self._time(t)
         kind = _record_kind(value)
+        if kind == "image":
+            self._image(topic, value)
+            return
+        if kind == "camera_info":
+            self._camera_info(topic, value)
+            return
         if kind == "health":
             where = getattr(value, "path", "") or topic.rpartition(".")[0]
             self.health[where] = (getattr(value, "level", "ok"), getattr(value, "code", ""))
@@ -126,6 +160,60 @@ class LiveView:
         stats = self._stats.get(topic) if hasattr(self, "_stats") else None
         if stats is None or stats.rate < TEXT_RATE:
             self.stream.log("system/messages", rr.TextLog(f"{self.graph.short(topic)}: {_text(value)}", level="DEBUG"))
+
+    def _image(self, topic: str, value) -> None:
+        import numpy as np
+
+        data = np.asarray(value.data)
+        if data.size == 0:
+            return  # an idle camera's read: nothing to draw
+        header = getattr(value, "header", None)
+        key = (getattr(header, "stamp", None), data.shape, getattr(header, "seq", None))
+        if key[0] is not None and self._last_frame.get(topic) == key:
+            return  # the same frame handed again
+        self._last_frame[topic] = key
+        name = _part(self.graph.short(topic))
+        if name not in self.images:
+            self.images.append(name)
+            self.stream.send_blueprint(self.blueprint())
+        encoding = str(value.encoding)
+        if encoding in DEPTH_METER:
+            depth = rr.DepthImage(data, meter=DEPTH_METER[encoding], colormap="turbo")
+            self.stream.log(f"images/{name}", depth)
+            component = topic.rpartition(".")[0]
+            if self._pinholes.get(component) == data.shape[:2]:
+                self.stream.log(f"scene/{self._component(component)}/depth", depth)
+            return
+        model = COLOUR_MODELS.get(encoding)
+        if model is None:  # a float colour difference (32FC3): shown as it is
+            self.stream.log(f"images/{name}", rr.Image(data))
+            return
+        if model == "BGR":
+            data, model = data[..., ::-1], "RGB"
+        elif model == "BGRA":
+            data, model = data[..., [2, 1, 0, 3]], "RGBA"
+        image = rr.Image(np.ascontiguousarray(data), color_model=model)
+        if data.dtype == np.uint8 and model in ("RGB", "L"):
+            image = image.compress(jpeg_quality=JPEG_QUALITY)
+        self.stream.log(f"images/{name}", image)
+
+    def _component(self, component: str) -> str:
+        return _part(self.graph.short(component))
+
+    def _camera_info(self, topic: str, value) -> None:
+        import numpy as np
+
+        component = topic.rpartition(".")[0]
+        k = np.asarray(value.k, dtype=float).reshape(3, 3)
+        height, width = int(value.height), int(value.width)
+        if self._pinholes.get(component) == (height, width) and component in self.clouds:
+            return
+        self._pinholes[component] = (height, width)
+        self.stream.log(f"scene/{self._component(component)}", rr.Pinhole(image_from_camera=k, resolution=[width, height]),
+                        static=True)
+        if component not in self.clouds:
+            self.clouds.add(component)
+            self.stream.send_blueprint(self.blueprint())
 
     def _values(self, topic: str, value) -> None:
         if not dataclasses.is_dataclass(value):
@@ -143,10 +231,15 @@ class LiveView:
             field_name, scale = spec.name, 1.0
             if self.degrees and names and spec.name in ANGULAR:
                 field_name, scale = f"{spec.name}_{ANGULAR[spec.name]}", 180.0 / math.pi
-            if field_name not in self.fields:
-                self.fields.append(field_name)
-                # WHY this order: the motion first (angles, then effort), then whatever else a message carries
-                self.fields.sort(key=lambda f: (not f.endswith(("_deg", "_deg_s", "_deg_s2")), f != "effort"))
+            is_state = topic.rpartition(".")[2].endswith("state")
+            if field_name not in self.fields or (is_state and field_name not in self.state_fields):
+                if field_name not in self.fields:
+                    self.fields.append(field_name)
+                    # WHY this order: the motion first (angles, then effort), then whatever else a message carries
+                    self.fields.sort(key=_field_order)
+                if is_state and field_name not in self.state_fields:
+                    self.state_fields.append(field_name)
+                    self.state_fields.sort(key=_field_order)
                 self.stream.send_blueprint(self.blueprint())
             for column, number in columns:
                 self.stream.log(f"values/{_part(field_name)}/{_part(column)}/{port}", rr.Scalars(number * scale))
@@ -189,6 +282,49 @@ class LiveView:
                                                       radii=radii, show_labels=True))
 
     def blueprint(self) -> rrb.Blueprint:
+        if self.layout == "device":
+            return self.device_blueprint()
+        return self.system_blueprint()
+
+    def _graph_view(self) -> rrb.GraphView:
+        still = dict(
+            force_link=rrb.archetypes.ForceLink(enabled=False),
+            force_many_body=rrb.archetypes.ForceManyBody(enabled=False),
+            force_position=rrb.archetypes.ForcePosition(enabled=False),
+            force_center=rrb.archetypes.ForceCenter(enabled=False),
+            force_collision_radius=rrb.archetypes.ForceCollisionRadius(enabled=False),
+        )
+        return rrb.GraphView(origin="/system/graph", name=f"{self.graph.system} (like_keras boxes, live)", **still)
+
+    def device_blueprint(self) -> rrb.Blueprint:
+        """One device's standard view: pictures, point cloud, one plot per field of its state (every field when it
+        has no state port), then the logs, messages, rates and the graph in tabs. WHY every field and not three: a
+        board's six (position, velocity, effort, temperature, voltage, fault) are what a person opens it to see."""
+        rows, shares = [], []
+        pictures = [rrb.Spatial2DView(origin=f"/images/{name}", name=_label(name)) for name in self.images]
+        if self.clouds:
+            pictures.append(rrb.Spatial3DView(origin="/scene", name="Point cloud"))
+        if pictures:
+            rows.append(rrb.Horizontal(*pictures))
+            shares.append(3)
+        fields = self.state_fields or self.fields
+        if fields:
+            rows.append(rrb.Grid(*[rrb.TimeSeriesView(origin=f"/values/{_part(f)}", name=_plot_name(f)) for f in fields]))
+            shares.append(3 if not pictures else 2)
+        rows.append(rrb.Tabs(rrb.TextLogView(origin="/system/log", name="Log"),
+                             rrb.TextLogView(origin="/system/messages", name="Messages"),
+                             rrb.TimeSeriesView(origin="/system/rate", name="Messages/s"),
+                             self._graph_view()))
+        shares.append(1)
+        return rrb.Blueprint(
+            rrb.Vertical(*rows, row_shares=shares),
+            rrb.TimePanel(state="collapsed"),
+            rrb.SelectionPanel(state="hidden"),
+            rrb.BlueprintPanel(state="hidden"),
+            collapse_panels=False,
+        )
+
+    def system_blueprint(self) -> rrb.Blueprint:
         still = dict(
             force_link=rrb.archetypes.ForceLink(enabled=False),
             force_many_body=rrb.archetypes.ForceManyBody(enabled=False),
@@ -217,6 +353,19 @@ class LiveView:
         self.stream.flush()
 
 
+def _field_order(name: str) -> tuple[bool, bool]:
+    return (not name.endswith(("_deg", "_deg_s", "_deg_s2")), name != "effort")
+
+
+def _plot_name(field: str) -> str:
+    return field.replace("_deg_s2", " (deg/s²)").replace("_deg_s", " (deg/s)").replace("_deg", " (deg)")
+
+
+def _label(entity: str) -> str:
+    """`owner.part.current_state` -> `current_state`, the port a picture comes from."""
+    return entity.rpartition(".")[2] or entity
+
+
 def _columns(raw, names: list[str] | None) -> list[tuple[str, float]]:
     """(column, number) of one field: a number is one column `value`; a flat array of numbers one per joint name (or
     index); anything else (text, nested messages, 2-D arrays) none."""
@@ -243,9 +392,13 @@ def _text(value) -> str:
 
 
 def _record_kind(value) -> str:
-    """"health", "log" or "metrics" for a health, log or metrics record by its fields, else "". WHY by fields, never
+    """"image", "camera_info", "health", "log" or "metrics" by the record's fields, else "". WHY by fields, never
     by port name (CONTRACT §15 A75): a domain names those ports as it likes (robotics: `diagnostics`)."""
     fields = {field.name for field in dataclasses.fields(value)} if dataclasses.is_dataclass(value) else set()
+    if {"data", "encoding"} <= fields:
+        return "image"
+    if {"width", "height", "k"} <= fields:
+        return "camera_info"
     if {"level", "code", "mode", "path"} <= fields:
         return "health"
     if {"level", "message", "path", "tick"} <= fields:

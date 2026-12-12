@@ -101,7 +101,9 @@ def test_a_camera_is_its_pictures_and_its_point_cloud(tmp_path):
     rows = rows_per_entity(rrd)
     assert rows["/images/part.current_state"] == len(frames) > 5, rows  # one row per new frame, none for the idle one
     assert rows["/images/part.depth"] == len(frames), rows
-    assert rows["/scene/part/depth"] == len(frames), rows  # the same depth under the camera's Pinhole: a point cloud
+    # the same depth under the camera's Pinhole: a point cloud (from the frame after the first CameraInfo; the first
+    # frame's depth reaches the recorder just before its CameraInfo in the same step)
+    assert len(frames) - 1 <= rows["/scene/part/depth"] <= len(frames), rows
     assert rows["/scene/part"] >= 1, rows  # the Pinhole
     assert not [path for path in rows if path.startswith("/values/") and "current_state" in path], rows  # no width/height plots
     kinds = views(backend.view.blueprint())

@@ -744,6 +744,7 @@ class _Link:
         # WHY these two (like_keras.arm.AttachedBackend): a blocking reader waits on `arrived` (set on every DATA, REFUSED
         # and loss) instead of polling, and `lost` counts connections that ended, so it raises instead of reading stale
         self.arrived, self.lost = threading.Event(), 0
+        self.undecodable: dict[str, str] = {}  # port -> why its values could not be decoded (a sender's older message)
         self.wake_read, self.wake_write = socket.socketpair()
         self.first = threading.Event()  # every subscribed Out has its cached latest value
         self.thread = threading.Thread(target=self._loop, name=f"lk-attach-{name}", daemon=True)
@@ -818,8 +819,17 @@ class _Link:
                         if kind == DATA:
                             (index,) = struct.unpack_from("<H", payload)
                             name = self.names[index]
-                            self.latest[name] = codec.decode(payload[2:], message_type(self.ports[name]["type"]))
-                            if not self.first.is_set() and all(out in self.latest for out in self.outs):
+                            try:
+                                self.latest[name] = codec.decode(payload[2:], message_type(self.ports[name]["type"]))
+                            except (ValueError, TypeError, LookupError) as error:
+                                # WHY skip, not die (2026-12-11, RobotDx's Open in Rerun on the real fdcanusb): a deployment
+                                # started before its robot_msgs changed sends values this reader's types refuse (a renamed
+                                # config, a reshaped CameraInfo.k); raising here ended the I/O thread and every other port
+                                # went silent for good. The port is said once in `undecodable` and the rest keep flowing.
+                                if name not in self.undecodable:
+                                    self.undecodable[name] = f"{type(error).__name__}: {error}"
+                                continue
+                            if not self.first.is_set() and all(out in self.latest or out in self.undecodable for out in self.outs):
                                 self.first.set()
                         elif kind == REFUSED:
                             self.refusals.append(json.loads(payload))
