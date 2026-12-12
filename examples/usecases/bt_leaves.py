@@ -1,6 +1,6 @@
 """The pick loop as a behaviour tree whose leaves are components: an executor ticks, each leaf runs where it is placed.
 
-Stands for robot_bt (`/home/bam/robot_bt/src/robot_bt/lk/system.py`): a `BtExecutor`, one `LeafComponent` per leaf
+Stands for robot_bt (`/home/bam/robot_behaviour_tree/src/robot_behaviour_tree/lk/system.py`): a `BtExecutor`, one `LeafComponent` per leaf
 (each wired `request` from the executor and `status` back to it) and a joint controller the acting leaves drive, every
 component its own process. The leaves here are Zach's pick loop (Daily Note 2026-12-02: "Get Grasp / Plan Grasp Motion /
 Execute Grasp Motion"), and the tree's data flows leaf to leaf beside the request/status lines ("now we can wire
