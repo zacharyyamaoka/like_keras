@@ -52,6 +52,8 @@ from like_keras.component import (
     type_name,
     user_site,
 )
+from like_keras.config import ConfigRow, ConfigUpdate, type_problem
+from like_keras.config import tiers as config_tiers
 
 C = TypeVar("C", bound=Component)
 _ORDER = itertools.count()  # binding order across Systems: a cycle is reported at the binding that closed it
@@ -957,43 +959,220 @@ def get_config(top: Component) -> Any:
     return {where: leaf.config for where, leaf in _python_leaves(top).items()}
 
 
-def set_config(top: Component, config: Any) -> None:
-    """Give `top` a new Config: a component a whole frozen Config of its class, a System `{leaf path: Config}` for
-    the leaves to change (the rest keep theirs). On a running deployment it lands at the next step boundary, never
-    in the middle of a callback; called from inside a step, after that step. WHY whole Configs (Zach, 2026-11-29:
-    "Config itself is also data ... Get/set Config, Get/set State"): a config is one value, as calibrate returns
-    it, so a change is never half a config. What activate() built from the old config is not rebuilt: a change
-    to what activate() opens is a replace (a new node)."""
+def set_config(top: Component, changes: Any, *, atomic: bool = True, dry_run: bool = False) -> Any:
+    """Change `top`'s Config, at any time, one field or many (CONTRACT §15 A80; A56 before it).
+
+    `changes` is a whole frozen Config of its class, or `{field: value}` with one or many fields; for a System,
+    `{leaf path: Config or {field: value}}` (the leaves it does not name keep theirs). Each field lands as its
+    component declares (like_keras.config): `live` is swapped in at the next step boundary and the next step reads it
+    by reference (`self.config.gain`), then the component's `reconfigure(old, new, changed)` runs if it defines one;
+    `restart` (also an unmarked field) restarts that component alone, deactivate() then activate(), under its own
+    group's lock, so no other group waits and it sends nothing until activate() returns; `fixed` is refused once it
+    has been activated. A field the Config lacks, a value of the wrong type, one its __post_init__ refuses: refused.
+
+    `atomic=True` (the default): every field is validated first (a new Config made with dataclasses.replace, so the
+    Config's own checks run) and all are applied or none. `atomic=False`: each field that validates is applied, the
+    rest refused one by one. `dry_run=True`: validate only, change nothing (Kubernetes dryRun, V4L2 TRY_FMT).
+
+    Returns a `like_keras.config.ConfigUpdate` (for a System, `{leaf path: ConfigUpdate}`): a row per field
+    (applied, restarted, refused, unchanged, and why), the generation, the Config in effect. On a running deployment
+    it returns once the change has been applied; asked from inside a step it lands right after that step (`landed`
+    False). A refusal leaves the last good Config in effect. A malformed request (not a Config or a mapping, an
+    unknown leaf) raises, naming the fix. WHY (Zach, 2026-12-11): "you should basically be able to set at any time";
+    "it shouldn't affect the other components at all"; "set one or many configurations ... whether it's like atomic
+    ... of course we want feedback"; "just do it by reference"."""
     if isinstance(top, System):
-        if not isinstance(config, dict):
-            raise TypeError(f"set_config({path(top)}, {type(config).__name__}): a System takes {{leaf path: Config}}, "
-                            f'e.g. {{"controller": PdJointController.Config(...)}}. Fix: key each Config by its path')
+        if not isinstance(changes, dict):
+            raise TypeError(f"set_config({path(top)}, {type(changes).__name__}): a System takes {{leaf path: Config}}"
+                            f' or {{leaf path: {{field: value}}}}, e.g. {{"controller": {{"stiffness": 8.0}}}}. Fix: '
+                            "key each change by its leaf's path")
         leaves = _python_leaves(top)
         given = {}
-        for where, value in config.items():
+        for where, value in changes.items():
             if where not in leaves:
                 raise KeyError(f"set_config({path(top)}, ...): it has no leaf {where!r}; its leaves: "
                                f"{', '.join(sorted(leaves)) or 'none'}. Fix: use one of them")
-            given[leaves[where]] = value
+            given[where] = (leaves[where], value)
     else:
-        given = {top: config}
-    for leaf, value in given.items():
-        cls = type(leaf)
-        if not isinstance(value, cls.Params):
-            kind = "a dict (a Config is a frozen dataclass)" if isinstance(value, dict) else type(value).__name__
-            raise TypeError(f"set_config({path(leaf)}, {kind}): it takes a {cls.__name__}.{cls._lk_config_name}. "
-                            f"Fix: {cls.__name__}.{cls._lk_config_name}(...), or dataclasses.replace(get_config(...), "
-                            "field=...)")
+        given = {"": (top, changes)}
+    asked = {where: (leaf, _fields_asked(leaf, value)) for where, (leaf, value) in given.items()}
+    plans = {where: _validate(leaf, fields, atomic) for where, (leaf, fields) in asked.items()}
+    refused = [f"{where + '.' if where else ''}{row[0]}" for where, plan in plans.items() for row in plan.rows
+               if row[1] == "refused"]
+    if atomic and refused:
+        for plan in plans.values():
+            plan.refuse_all(f"atomic: {', '.join(refused)} refused, so nothing was applied")
+    for plan in plans.values():
+        if plan.refusals():
+            plan.leaf.log.warning("config change refused: %s", "; ".join(plan.refusals()))
+    todo = [] if dry_run else [plan for plan in plans.values() if plan.changed]
+    live = _live(top) if todo else None
+    if todo and live is None:
+        for plan in todo:
+            plan.apply()
+    elif todo:
+        swaps = [plan for plan in todo if not plan.restart]
+        if swaps:
+            live._at_boundary(lambda: [plan.apply() for plan in swaps], "set_config", top)
+        for plan in todo:
+            if plan.restart:
+                live._restart(plan.leaf, plan.apply, "set_config")
+    results = {where: plan.result(dry_run) for where, plan in plans.items()}
+    return results if isinstance(top, System) else results[""]
 
-    def apply() -> None:
-        for leaf, value in given.items():
-            leaf.__dict__["config"] = leaf.__dict__["params"] = value
 
-    live = _live(top)
-    if live is None:
-        apply()
+def _fields_asked(leaf: Component, value: Any) -> dict[str, Any]:
+    """A change as {field: value} in the asked order: a whole Config gives every field."""
+    cls = type(leaf)
+    if isinstance(value, cls.Params):
+        return {field.name: getattr(value, field.name) for field in dataclasses.fields(value)}
+    if isinstance(value, dict) and all(isinstance(name, str) for name in value):
+        return dict(value)
+    raise TypeError(f"set_config({path(leaf)}, {type(value).__name__}): it takes a {cls.__name__}."
+                    f"{cls._lk_config_name} or {{field: value}}. Fix: {cls.__name__}.{cls._lk_config_name}(...), "
+                    f'or {{"field": value}} for one or many of its fields')
+
+
+def _same(a: Any, b: Any) -> bool:
+    try:
+        return a is b or bool(a == b)
+    except Exception:  # noqa: BLE001  (an array's ambiguous truth value: treat as changed)
+        return False
+
+
+class _ConfigPlan:
+    """One component's validated change: its rows, the Config it becomes, whether it restarts; `apply` lands it."""
+
+    def __init__(self, leaf: Component) -> None:
+        self.leaf, self.rows, self.new, self.restart, self.landed = leaf, [], leaf.config, False, False
+        self.generation = leaf.__dict__.get("_lk_config_generation", 0)
+
+    @property
+    def changed(self) -> frozenset[str]:
+        return frozenset(row[0] for row in self.rows if row[1] in ("applied", "restarted"))
+
+    def refusals(self) -> list[str]:
+        return [f"{row[0]}: {row[2]}" for row in self.rows if row[1] == "refused"]
+
+    def refuse_all(self, reason: str) -> None:
+        self.rows = [row if row[1] == "refused" else (row[0], "refused", reason) for row in self.rows]
+        self.new, self.restart = self.leaf.config, False
+
+    def apply(self) -> None:
+        """At the boundary (live) or under the component's group lock (restart): put the new Config in; restart the
+        component or call its reconfigure. If either raises, the old Config goes back and every row is refused."""
+        leaf, old, new, changed = self.leaf, self.leaf.config, self.new, self.changed
+        running = leaf._lk.mode == "operational"
+        try:
+            if running and self.restart:
+                leaf._lk.mode = "offline"
+                _deactivate_quietly(leaf)
+                _put_config(leaf, new)
+                try:
+                    leaf.activate()
+                except Exception:
+                    _put_config(leaf, old)
+                    # the last good Config, opened again. If this raises too, the component stays offline and the
+                    # refusal names that error: its forward then runs without what activate() opens (§5.7)
+                    leaf.activate()
+                    leaf._lk.mode = "operational"
+                    raise
+                leaf._lk.mode = "operational"
+            else:
+                _put_config(leaf, new)
+                hook = getattr(leaf, "reconfigure", None)
+                if running and hook is not None:
+                    try:
+                        hook(old, new, changed)
+                    except Exception:
+                        _put_config(leaf, old)
+                        raise
+        except Exception as error:  # noqa: BLE001  (a refusal, fed back; the last good Config stays)
+            self.refuse_all(f"{'activate()' if running and self.restart else 'reconfigure()'} raised "
+                            f"{type(error).__name__}: {error}; the last good Config is back")
+            leaf.log.warning("config change refused: %s", "; ".join(self.refusals()))
+            self.landed = True
+            return
+        self.generation = leaf.__dict__["_lk_config_generation"] = self.generation + 1
+        self.landed = True
+        leaf.log.info("config generation %d: %s", self.generation,
+                      ", ".join(f"{row[0]} {row[1]}" for row in self.rows if row[1] != "unchanged"))
+
+    def result(self, dry_run: bool) -> ConfigUpdate:
+        landed = self.landed and not dry_run
+        generation = self.generation if landed or dry_run or not self.changed else self.generation + 1
+        return ConfigUpdate(path(self.leaf), tuple(ConfigRow(*row) for row in self.rows), self.leaf.config,
+                            generation, dry_run, landed)
+
+
+def _put_config(leaf: Component, config: Any) -> None:
+    leaf.__dict__["config"] = leaf.__dict__["params"] = config
+
+
+def _deactivate_quietly(leaf: Component) -> None:
+    try:
+        leaf.deactivate()
+    except Exception as error:  # deactivate must not raise (§5.7): say so and go on
+        leaf.log.error("deactivate raised: %s", error, exc_info=error)
+
+
+def _validate(leaf: Component, fields: dict[str, Any], atomic: bool) -> _ConfigPlan:
+    """Each asked field's row, in the asked order, and the Config they make (CONTRACT §15 A80)."""
+    plan, cls = _ConfigPlan(leaf), type(leaf).Params
+    tiers = config_tiers(cls)
+    active = leaf._lk.mode != "initialization"  # activated at least once (operational, or offline after a stop)
+    running = leaf._lk.mode == "operational"
+    current, ok = leaf.config, {}
+    for name, value in fields.items():
+        tier = tiers.get(name)
+        if tier is None:
+            fields_there = ", ".join(tiers)
+            plan.rows.append((name, "refused", f"{cls.__qualname__} has no field {name!r}; its fields: {fields_there}"))
+        elif _same(value, getattr(current, name)):
+            plan.rows.append((name, "unchanged", ""))
+        elif (problem := type_problem(cls, name, value)) is not None:
+            plan.rows.append((name, "refused", problem))
+        elif tier == "fixed" and active:
+            why = (f"{name} is fixed: it is what {path(leaf)} is, set before its first activate(). Fix: "
+                   f"deployment.live.replace(component, {type(leaf).__name__}(config=...)) with the new {name}, a new "
+                   "node")
+            plan.rows.append((name, "refused", why))
+        else:
+            plan.rows.append((name, "restarted" if tier != "live" and running else "applied", ""))
+            ok[name] = value
+    if atomic:
+        try:
+            new = dataclasses.replace(current, **ok)
+        except Exception as together:  # noqa: BLE001  (the Config's own check: name the field(s) it refuses)
+            blamed = _blame(current, ok)
+            plan.rows = [(row[0], "refused", blamed.get(row[0], f"{type(together).__name__}: {together}"))
+                         if row[0] in ok and (row[0] in blamed or not blamed) else row for row in plan.rows]
+            new = current
     else:
-        live._at_boundary(apply, "set_config", top)
+        new = current
+        for name in list(ok):
+            try:
+                new = dataclasses.replace(new, **{name: ok[name]})
+            except Exception as error:  # noqa: BLE001
+                plan.rows = [(row[0], "refused", f"{type(error).__name__}: {error}") if row[0] == name else row
+                             for row in plan.rows]
+    plan.new = new
+    plan.restart = running and any(tiers.get(row[0]) != "live" for row in plan.rows
+                                   if row[1] in ("applied", "restarted"))
+    if plan.restart:  # a live field asked beside a restart field is applied by the same restart
+        plan.rows = [(row[0], "restarted") + row[2:] if row[1] == "applied" else row for row in plan.rows]
+    return plan
+
+
+def _blame(current: Any, ok: dict[str, Any]) -> dict[str, str]:
+    """The fields whose value alone the Config refuses, with why."""
+    blamed = {}
+    for name, value in ok.items():
+        try:
+            dataclasses.replace(current, **{name: value})
+        except Exception as error:  # noqa: BLE001
+            blamed[name] = f"{type(error).__name__}: {error}"
+    return blamed
 
 
 def get_state(top: Component) -> Any:

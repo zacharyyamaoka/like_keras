@@ -47,6 +47,8 @@ from like_keras.component import (
     site,
     type_name,
 )
+from like_keras.config import marked as config_marked
+from like_keras.config import tiers as config_tiers
 from like_keras.slot import Robot, Slot
 from like_keras.system import (
     _ORDER,
@@ -1445,6 +1447,24 @@ class Live:
         with self:
             self._batch.boundary.append(apply)
 
+    def _restart(self, leaf: Component, apply, what: str) -> None:
+        """A restart-tier Config change (CONTRACT §15 A80): `apply` restarts `leaf` alone (deactivate, the new
+        Config, activate) while only its own group waits, through the backend's `run.restart(leaf, fn)`. WHY not the
+        boundary of every group: activate() may open a device for seconds, and "it shouldn't affect the other
+        components at all" (Zach, 2026-12-11). At the one boundary instead when the backend has no such seam, when
+        asked from inside a step (its group's lock is held there) or inside a `with deployment.live:` batch."""
+        run = self._deployment._live_run()
+        self._refuse_unless_live(run, what)
+        restart = getattr(run, "restart", None)
+        if run is None or restart is None or run.stepping_here():
+            self._at_boundary(apply, what, leaf)
+            return
+        with self._lock:  # WHY: one change at a time, in the order a batch takes its locks (this one, then groups')
+            if self._depth:
+                self._at_boundary(apply, what, leaf)
+            else:
+                restart(leaf, apply)
+
     def _read(self, read):
         run = self._deployment._live_run()
         self._refuse_unless_live(run, "get_state")
@@ -1758,6 +1778,8 @@ def _datasheet(
         for name, rule in (sync.sheet().items() if sync is not None else ()):
             ports[name]["synced"] = rule
         sheet = {"impl": impl, "language": leaf._lk_language, "params": params, "ports": ports}
+        if config_marked(type(leaf).Params):  # A80: each field's apply tier; only when marked, so old hashes hold
+            sheet["config_apply"] = config_tiers(type(leaf).Params)
         if bound is not None:  # P5: what was bound here and by which key; v0's sheet (no bind=) is unchanged
             sheet.update(bound.get(id(leaf), {"bound_by": "default"}))
         sheet.update((asked or {}).get(id(leaf), {}))  # A68: asked, why (and a swapped node's role, bound_by)

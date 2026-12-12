@@ -22,6 +22,7 @@ from robot_msgs.sensor import JointState
 from robot_msgs.std import Header
 
 import like_keras as lk
+from like_keras.config import live
 from like_keras.system import snapshot
 
 JOINT = "shoulder_j1"
@@ -110,10 +111,11 @@ class PdJointController(lk.Component):
 
     @dataclasses.dataclass(frozen=True)
     class Config:
-        stiffness_nm_rad: float = 4.0
-        damping_nm_s_rad: float = 0.4
-        friction_ff_nm: float = 0.0  # uncalibrated: calibrate() fits it
-        settle_tolerance_rad: float = 0.25 / DEG
+        # A80: read each step by reference, so a set_config swaps them in at the next step, no restart
+        stiffness_nm_rad: float = live(4.0)
+        damping_nm_s_rad: float = live(0.4)
+        friction_ff_nm: float = live(0.0)  # uncalibrated: calibrate() fits it
+        settle_tolerance_rad: float = live(0.25 / DEG)
 
     @dataclasses.dataclass
     class State:

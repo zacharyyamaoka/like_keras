@@ -1041,6 +1041,17 @@ class Run:
             self.threads[-1].start()
         return result
 
+    def restart(self, leaf, fn):
+        """Run `fn` (a restart-tier Config change: deactivate, the new Config, activate) holding only the lock of the
+        group that steps `leaf` (CONTRACT §15 A80): that group, `leaf` and its group-mates, waits between two steps;
+        every other group keeps stepping. Not running, or not in a Python group: at the boundary of every group."""
+        group = next((group for group in self.groups if isinstance(group, Group) and not group.dead
+                      and any(box.component is leaf for box in group.boxes)), None)
+        if self.stopped or group is None:
+            return self.change(fn)
+        with group.lock:
+            return fn()
+
     def release(self, leaf) -> None:
         """Deactivate a warm leaf (kept by `change(..., keep=)`); nothing when it is not warm (any more)."""
         box = self.warm.pop(id(leaf), None)

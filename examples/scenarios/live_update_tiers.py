@@ -33,6 +33,7 @@ from robot_msgs.std import Header
 
 import like_keras as lk
 from examples.scenarios.pd_joint_servo import DEG, DT, JOINT, PdJointController, TwinJointHwi
+from like_keras.config import live
 from like_keras.system import get_config, get_state, set_config, set_state
 
 HZ = 1.0 / DT  # 200 Hz, the twin's own step
@@ -66,7 +67,7 @@ class SetpointSchedule(lk.Component):
 
     @dataclasses.dataclass(frozen=True)
     class Config:
-        target_deg: float = 30.0
+        target_deg: float = live(30.0)  # A80: read each step, so it is swapped in live
 
     @dataclasses.dataclass
     class State:

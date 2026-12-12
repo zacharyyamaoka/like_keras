@@ -30,7 +30,7 @@ PER_PORT_METRICS = ("input_age_s.", "drops.", "refused_writes.")
 MATCH_RULES = ("latest", "nearest", "interpolate")  # In(match=...): like_keras.synced (CONTRACT §15 A65)
 MEMBERS = frozenset({"forward", "Params", "params", "activate", "deactivate", "now", "period", "metric", "update",
                      "batch_wire", "inputs", "outputs", "i", "o", "config", "Config", "State", "migrate", "send",
-                     "runtime_report", "log_record", "forward_raised"})
+                     "runtime_report", "log_record", "forward_raised", "reconfigure"})
 # WHY a native box keeps three streams (CONTRACT §15 A75): the C ABI v1 (cpp/include/like_keras/abi.h) hands the host
 # a log, a health and a metrics record per take round, computed in the C++ runtime. Those are the .so's own outputs, so
 # its proxy class declares them as ordinary Outs; a Python Component declares none. Moving the C++ rounds onto hooks
