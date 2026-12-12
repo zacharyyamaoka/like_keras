@@ -22,7 +22,10 @@ import time
 
 import pytest
 
+from robot_msgs.control import ServoState
+
 import like_keras as lk
+from like_keras import codec
 from like_keras.data_recorder import DataRecorder, Mcap
 
 from tests.test_data_recorder import loop, run_lockstep
@@ -164,7 +167,10 @@ def test_a_foxglove_client_subscribes_to_one_topic_and_receives_it_and_only_that
             return len(received) >= 3
 
         _read(client, data)
-        assert received[-1]["name"] == ["j"] and isinstance(received[-1]["position"], list)
+        # the message as codec.to_json writes it (A51/A76: a shaped array is {dtype, shape, data}), so it reads back
+        message = codec.from_json(ServoState, json.dumps(received[-1]))
+        assert message.name == ("j",) and message.position.shape == (1,)
+        assert received[-1]["position"]["data"] == [float(message.position[0])]
         assert encoded["fox.board.state"] >= 3
         assert encoded["fox.hold.command"] == 0  # never subscribed: never encoded
         assert recorder.stats["fox.hold.command"].count > 20  # and still counted
@@ -228,3 +234,4 @@ def test_nothing_but_the_foxglove_backend_imports_foxglove():
         if re.search(r"^\s*(import foxglove|from foxglove)\b", path.read_text(encoding="utf-8"), re.MULTILINE):
             importers.append(str(path.relative_to(REPO)))
     assert importers == ["src/like_keras/foxglove_view.py"], importers
+

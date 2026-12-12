@@ -1,6 +1,6 @@
 """The data recorder: ONE sink component, wired from outside, with swappable backends behind it (the ROS bag design).
 
-    from like_keras.data_recorder import DataRecorder, Mcap, Rerun
+    from like_keras.data_recorder import DataRecorder, Foxglove, Mcap, Rerun
 
     deployment = lk.Deployment(cell, recorder=DataRecorder(Mcap("run.mcap"), Rerun(web_port=9096)))
     deployment.place(cell.arm, hz=100)
@@ -14,7 +14,8 @@ WHY one sink (Zach, 2026-12-04: "you should never call rr.log though directly we
 datarecorder component basically... We don't want to depend on specfici tehcnologoy in our main code"): components,
 systems and scripts emit on ports (`self.log`, health, metrics, their Outs) and never import a storage or viewer
 technology. This module imports none either: MCAP is like_keras's own writer (like_keras.record), and Rerun is
-imported only inside `like_keras.rerun_view`, when a `Rerun` backend opens (the `rerun` extra).
+imported only inside `like_keras.rerun_view`, when a `Rerun` backend opens (the `rerun` extra), and foxglove only inside
+`like_keras.foxglove_view`, when a `Foxglove` backend opens (the `foxglove` extra).
 
 A backend is any object with four calls, all made from the recorder's own drain thread (never from a box's step):
 
@@ -22,6 +23,12 @@ A backend is any object with four calls, all made from the recorder's own drain 
     write(topic: str, value, t: float) -> None           # every message, in arrival order (t: the run's clock, s)
     frame(t: float, stats: dict[str, PortStats]) -> None # `hz` times a second: counts, rates, the latest value
     close() -> None
+    watched(topic: str) -> bool                          # optional: is anyone consuming this topic right now?
+
+WHY `watched` (Zach, 2026-12-11: "if no one's consuming the data recorder stuff, then it should kind of be lazy and not
+be doing computation"): a live backend that knows nobody reads a topic says so, and the recorder then skips its
+conversion and send for that topic; PortStats (count, rate, latest) are still updated, so `lk top`-style counts stay
+true. A backend without `watched` gets every message: Mcap (recording to disk is deliberate) and Rerun (see there).
 """
 
 from __future__ import annotations
@@ -239,13 +246,15 @@ class DataRecorder(Component):
     def _drain(self) -> None:
         with self._lock:  # WHY: the run's 1 Hz flush and this thread may both drain
             pending, wrote = self._pending, False
+            watchers = [(backend, getattr(backend, "watched", None)) for backend in self.params.backends]
             while pending:
                 topic, value, sent = pending.popleft()
                 stats = self.stats.setdefault(topic, PortStats())
                 stats.count, stats.last_t, stats.latest = stats.count + 1, sent, value
                 stats.window.append(sent)
-                for backend in self.params.backends:
-                    backend.write(topic, value, sent)
+                for backend, watched in watchers:
+                    if watched is None or watched(topic):
+                        backend.write(topic, value, sent)
                 wrote = True
             if self.graph is None or not (wrote or self.stats):
                 return
@@ -293,7 +302,7 @@ class Mcap:
 
 
 class Rerun:
-    """Rerun, live: the system graph (`system/graph`, each port a node that lights up while messages flow, labelled
+    """Rerun, live (always watched: no `watched`, see below): the system graph (`system/graph`, each port a node that lights up while messages flow, labelled
     with its count and rate), `system/rate/<port>`, `system/messages` (the low-rate messages' text), `system/log`,
     and each message's numbers as time series under `values/<field>/<column>/<port>`. The entity paths are robot_bt's
     rerun_view's, so its offline BT view and this live one compose.
@@ -301,7 +310,12 @@ class Rerun:
     `web_port`: serve the web viewer there (open http://127.0.0.1:<web_port>); `grpc_port`: the stream's gRPC server
     (another viewer connects with `rerun --connect rerun+http://127.0.0.1:<grpc_port>/proxy`); `save`: also write an
     .rrd; `spawn`: start the native viewer; `memory`: keep the stream in memory (tests). `degrees`: angles (fields
-    `position`/`velocity`/`acceleration` of a message with joint names) shown in degrees. Needs the `rerun` extra."""
+    `position`/`velocity`/`acceleration` of a message with joint names) shown in degrees. Needs the `rerun` extra.
+
+    WHY no `watched` (2026-12-11, rerun-sdk 0.45): the SDK exposes no count of connected viewers, and its gRPC server
+    buffers the stream so a viewer that connects later sees the history (`serve_grpc`: "late connecting viewers will
+    get all the data"); `save` and `memory` want every message too. Skipping while nobody is connected would leave
+    holes a late viewer then shows. For a lazy live view, use `Foxglove`."""
 
     def __init__(self, *, web_port: int | None = None, grpc_port: int | None = None, save: str | None = None,
                  spawn: bool = False, memory: bool = False, application_id: str = "like_keras",
@@ -332,3 +346,72 @@ class Rerun:
     def url(self) -> str | None:
         """The web viewer's address once open (None without `web_port`)."""
         return None if self.view is None else self.view.url
+
+
+class Foxglove:
+    """Foxglove, live: a WebSocket server (foxglove-sdk) with one JSON channel per port, the message as its
+    `codec.to_json` object (the schema name is the port's type, `control/ServoState`). Open `url` in the Foxglove app
+    (Open connection -> Foxglove WebSocket), or click `app_url`.
+
+    Lazy: `watched(topic)` is true only while a client subscribes to that port's channel, so a port nobody reads is
+    never converted to JSON or sent (Zach, 2026-12-11: "if no one's consuming the data recorder stuff, then it should
+    kind of be lazy and not be doing computation"). Every port is still advertised, so a client can pick any.
+
+    `port=None`: a free one (read `port` / `url` once open); a port that is taken raises OSError naming it.
+    `host`: 127.0.0.1 by default (WHY loopback: a robot's live feed is not public; forward the port to share it).
+    Needs the `foxglove` extra."""
+
+    def __init__(self, port: int | None = None, *, host: str = "127.0.0.1", name: str = "like_keras") -> None:
+        self.options = dict(port=port, host=host, name=name)
+        self.server = None
+        self._graph: SystemGraph | None = None
+
+    def open(self, graph: SystemGraph | None) -> None:
+        from like_keras import foxglove_view  # WHY here: foxglove is imported only when a Foxglove backend opens
+
+        if self.server is not None:
+            self.server.close()
+        self.server, self._graph = foxglove_view.Server(**self.options), graph
+        self._advertise()
+
+    def _advertise(self) -> None:
+        if self._graph is not None:
+            for topic, kind in list(self._graph.kinds.items()):
+                if topic not in self.server.channels:
+                    self.server.advertise(topic, kind)
+
+    def watched(self, topic: str) -> bool:
+        if topic not in self.server.channels:  # a port's first message: advertise it, so a client can subscribe
+            self.server.advertise(topic, self._graph.kinds.get(topic) if self._graph else None)
+        return self.server.watched(topic)
+
+    def _encode(self, topic: str, value: Any) -> bytes:
+        from like_keras.foxglove_view import encode
+
+        return encode(value)
+
+    def write(self, topic: str, value: Any, t: float) -> None:
+        if topic not in self.server.channels:  # written without `watched` (a caller of its own): advertise first
+            self.watched(topic)
+        self.server.send(topic, self._encode(topic, value), t)
+
+    def frame(self, t: float, stats: dict[str, PortStats]) -> None:
+        self._advertise()  # ports whose channel opened since: advertised before their first message
+
+    def close(self) -> None:
+        if self.server is not None:
+            self.server.close()
+
+    @property
+    def port(self) -> int | None:
+        return None if self.server is None else self.server.port
+
+    @property
+    def url(self) -> str | None:
+        """ws://127.0.0.1:<port> once open."""
+        return None if self.server is None else self.server.url
+
+    @property
+    def app_url(self) -> str | None:
+        """The app.foxglove.dev link that opens `url` once open."""
+        return None if self.server is None else self.server.app_url
