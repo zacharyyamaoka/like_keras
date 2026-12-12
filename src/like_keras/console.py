@@ -146,13 +146,16 @@ _KINDS = {
     "conveyor": (LENGTH, LINEAR_VELOCITY, FORCE, "mm", 1e3),
 }
 
-# Settings fields and their units, by the settings type's class name (robot_msgs and robot_models settings types).
+# Config fields and their units, by the config type's class name (robot_msgs and robot_models config types).
+# WHY both names (robot_msgs 0.37.0, 2026-12-11, Zach: "settings are just configuration"): robot_msgs renamed
+# *Settings -> *Config, the old names alias the same class; robot_models' types keep the old names until swept.
 SETTINGS = {
-    "ServoSettings": {"max_effort": TORQUE, "max_velocity": ANGULAR_VELOCITY, "watchdog_timeout": TIME},
-    "ConveyorSettings": {"max_speed": LINEAR_VELOCITY, "acceleration": ACCELERATION},
-    "CameraSettings": {"exposure_time": TIME, "gain": GAIN, "frame_rate": FREQUENCY},
-    "GripperSettings": {"max_effort": FORCE},
+    "ServoConfig": {"max_effort": TORQUE, "max_velocity": ANGULAR_VELOCITY, "watchdog_timeout": TIME},
+    "ConveyorConfig": {"max_speed": LINEAR_VELOCITY, "acceleration": ACCELERATION},
+    "CameraConfig": {"exposure_time": TIME, "gain": GAIN, "frame_rate": FREQUENCY},
+    "GripperConfig": {"max_effort": FORCE},
 }
+SETTINGS.update({name.replace("Config", "Settings"): units for name, units in list(SETTINGS.items())})
 SHORT_NAMES = {"exposure": "exposure_time"}  # the name every camera tool uses for exposure_time
 
 COMMAND_VERBS = {"servo": ("pos", "vel", "effort", "stop", "brake"), "conveyor": ("pos", "vel", "effort", "stop",
