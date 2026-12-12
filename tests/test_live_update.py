@@ -177,8 +177,8 @@ def test_set_config_refusals_name_the_fix():
         set_config(gain_node, GainV2.Config())
     with pytest.raises(TypeError, match=r"Gain\.Config"):
         set_config(gain_node, None)  # every input missing must not pass
-    with pytest.raises(TypeError, match="frozen"):
-        set_config(gain_node, {"gain": 2.0})
+    with pytest.raises(TypeError, match=r"\{field: value\}"):  # A80: a mapping of fields is a change; a list is not
+        set_config(gain_node, [("gain", 2.0)])
     with pytest.raises(KeyError, match="no leaf 'planner'"):
         set_config(system, {"planner": Gain.Config()})
     with pytest.raises(TypeError, match=r"\{leaf path: Config\}"):
